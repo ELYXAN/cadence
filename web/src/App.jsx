@@ -13,6 +13,7 @@ import Styles from "./components/Styles.jsx";
 import Projects from "./components/Projects.jsx";
 import ProjectView from "./components/ProjectView.jsx";
 import References from "./components/References.jsx";
+import Masks from "./components/Masks.jsx";
 
 // Hash-Routing: #/ (Übersicht), #/neu, #/job/<id>, #/plan, #/konten
 function readRoute() {
@@ -23,6 +24,8 @@ function readRoute() {
   if (h === "konten") return { view: "accounts", query };
   if (h === "plan") return { view: "plan", query };
   if (h === "stil") return { view: "styles", query };
+  if (h === "masken") return { view: "masks", query };
+  if (h.startsWith("masken/")) return { view: "masks", id: decodeURIComponent(h.slice(7)), query };
   if (h === "referenzen") return { view: "references", query };
   if (h.startsWith("referenzen/")) return { view: "reference", id: decodeURIComponent(h.slice(11)), query };
   if (h === "longform") return { view: "projects", query };
@@ -68,6 +71,7 @@ export default function App() {
   let page;
   if (route.view === "accounts") page = <Accounts query={route.query} />;
   else if (route.view === "styles") page = <Styles />;
+  else if (route.view === "masks") page = <Masks maskId={route.id} />;
   else if (route.view === "references") page = <References />;
   else if (route.view === "reference") page = <References folderId={route.id} />;
   else if (route.view === "projects") page = <Projects />;

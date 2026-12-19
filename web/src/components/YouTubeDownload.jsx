@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, Link2, Loader2 } from "lucide-react";
 import { api } from "../api.js";
+import { useSessionState } from "../persist.js";
 
 const fmtDur = (s) => {
   if (!s) return "";
@@ -10,16 +11,41 @@ const fmtDur = (s) => {
 
 /** YouTube-Link einfügen → Vorschau → Download in den Upload-Ordner → Video wird ausgewählt. */
 export default function YouTubeDownload({ onDone }) {
-  const [url, setUrl] = useState("");
+  const [url, setUrl] = useSessionState("newjob:yt-url", "");
   const [info, setInfo] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [quality, setQuality] = useState("1440");
-  const [rights, setRights] = useState(false);
-  const [dl, setDl] = useState(null);
+  const [quality, setQuality] = useSessionState("newjob:yt-quality", "1440");
+  const [rights, setRights] = useSessionState("newjob:yt-rights", false);
+  const [dl, setDl] = useSessionState("newjob:yt-dl", null);
   const timer = useRef(null);
 
   useEffect(() => () => clearInterval(timer.current), []);
+  // nach Rückkehr auf die Seite: laufenden Download weiter verfolgen
+  useEffect(() => {
+    if (dl && !["fertig", "fehler"].includes(dl.status)) poll(dl.id);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function poll(id) {
+    clearInterval(timer.current);
+    timer.current = setInterval(async () => {
+      try {
+        const s = await api.ytStatus(id);
+        setDl(s);
+        if (s.status === "fertig") {
+          clearInterval(timer.current);
+          onDone(s.path);
+        } else if (s.status === "fehler") {
+          clearInterval(timer.current);
+          setError(s.error);
+        }
+      } catch (e) {
+        clearInterval(timer.current);
+        setDl(null);  // Server neu gestartet – Download-Stand ist weg
+        setError(e.message);
+      }
+    }, 1000);
+  }
 
   // Vorschau laden, sobald ein Link eingefügt wurde
   useEffect(() => {
@@ -44,22 +70,7 @@ export default function YouTubeDownload({ onDone }) {
     try {
       const d = await api.ytDownload(url.trim(), quality, rights);
       setDl(d);
-      timer.current = setInterval(async () => {
-        try {
-          const s = await api.ytStatus(d.id);
-          setDl(s);
-          if (s.status === "fertig") {
-            clearInterval(timer.current);
-            onDone(s.path);
-          } else if (s.status === "fehler") {
-            clearInterval(timer.current);
-            setError(s.error);
-          }
-        } catch (e) {
-          clearInterval(timer.current);
-          setError(e.message);
-        }
-      }, 1000);
+      poll(d.id);
     } catch (e) {
       setError(e.message);
     }

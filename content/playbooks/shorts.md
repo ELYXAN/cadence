@@ -23,10 +23,13 @@ wenn sich hier eine Regel ändert, prüfen, ob der Code nachgezogen werden muss.
 - Faustregel: etwa alle 3 Sekunden sollte sich etwas im Bild tun (Schnitt, Einblendung, Zoom). In Cadence über den Stil: „Schnitt/Tempo“ → Punch-in-Zooms (z. B. alle 3 s, ~8–10 %).
 
 ## Untertitel
-- Standard-Look **„Clean“** (aus [[content/references/shorts-untertitel]]): 1–2 Wörter, fette Grotesk,
-  Großbuchstaben, ohne Kommas/Punkte, weiß mit feiner Kontur + weichem Schatten; Schlüsselwort allein auf einem
-  Farbbalken.
-- Springen sichtbar rein (Animation „Jump“) – hält Aufmerksamkeit.
+- Standard-Look **„Bunt“** (Wunsch des Users, 2026-12-19): 2–4 Wörter, fette Schrift (Montserrat Black),
+  Großbuchstaben, ohne Kommas/Punkte, weiß mit starker schwarzer Kontur. Das **aktive Wort** ploppt elastisch
+  auf (85 % → ~124 % → ~110 %), kippt/wölbt sich kurz und wird **farbig – die Farbe wechselt von Wort zu Wort**;
+  die anderen Wörter leicht gedimmt. Nachbarwörter dürfen nicht verrutschen.
+- **Keine farbigen Kästen oder Balken hinter Text** (weder Untertitel noch Hook-Text noch Socials) – User mag sie nicht.
+- Erkennungsfehler (z. B. „Chisera“ statt „Schießerei“, Spielnamen) vor dem Rendern ausbessern – Cadence prüft
+  die Clip-Texte automatisch per KI, im Storyboard unter „Untertitel-Korrekturen“ kontrollieren.
 - Schlüsselwörter (Zahlen, Emotionen, Pointe) farbig und größer; laute Momente sparsam betonen.
 - **Keine blinkenden Effektebenen** (Glow, das bei jedem Wort an/aus geht) – wirkt wie Flackern.
 
@@ -40,7 +43,8 @@ wenn sich hier eine Regel ändert, prüfen, ob der Code nachgezogen werden muss.
 
 ## Ende
 - Ziel ist Twitch-Wachstum → Socials-Einblendung mit **Twitch zuerst**; wo passend, Hinweis auf den Stream.
-- Socials-Einblendung über die letzten ~3 s (Loop bleibt), Abspann nur optional.
+- Socials-Einblendung über die letzten ~3 s (Loop bleibt), Abspann nur optional. Look: Plattform-Icon + Handle
+  in weißer, fetter Schrift mit Kontur, **kein farbiger Hintergrund**; nie über den Untertiteln.
 
 ## Gaming-spezifisch
 - Reaktionsclips brauchen 5–15 s Kontext vor dem lauten Moment.

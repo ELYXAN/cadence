@@ -444,7 +444,7 @@ class ProjectManager:
         log("Endmontage: Bild, Ton, Untertitel …")
         from .config import video_encoder
         _ffmpeg(["-i", str(video_tmp), "-i", str(audio_wav), "-map", "0:v", "-map", "1:a",
-                 "-vf", f"ass={ass.name}", *video_encoder(), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+                 "-vf", f"ass={ass.name}{subtitles.fontsdir_option()}", *video_encoder(), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
                  "-shortest", "-movflags", "+faststart", str(out)], cwd=work, timeout=max(600, total * 3))
 
         # Export-Texte

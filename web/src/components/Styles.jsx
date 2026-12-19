@@ -266,12 +266,12 @@ function StyleDetail({ styleId, defaults, hasKey, onChange, onDeleted }) {
                     {[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}
                   </select></label>
                 <label className="field"><span>Animation</span>
-                  <select value={sub.animation || "jump"} onChange={(e) => act(() => api.updateStyle(styleId, { subtitles: { animation: e.target.value } }))}>
-                    <option value="clean">Clean</option><option value="jump">Jump</option><option value="pop">Pop</option><option value="bounce">Bounce</option><option value="typewriter">Typewriter</option><option value="karaoke">Karaoke</option><option value="minimal">Minimal</option>
+                  <select value={sub.animation || "bunt"} onChange={(e) => act(() => api.updateStyle(styleId, { subtitles: { animation: e.target.value } }))}>
+                    <option value="bunt">Bunt</option><option value="clean">Clean</option><option value="jump">Jump</option><option value="pop">Pop</option><option value="bounce">Bounce</option><option value="typewriter">Typewriter</option><option value="karaoke">Karaoke</option><option value="minimal">Minimal</option>
                   </select></label>
                 <label className="field"><span>Schrift</span>
-                  <select value={sub.font || "Arial Black"} onChange={(e) => act(() => api.updateStyle(styleId, { subtitles: { font: e.target.value } }))}>
-                    {["Arial Black", "Impact", "Segoe UI Black", "Bahnschrift", "Verdana"].map((f) => <option key={f} value={f}>{f}</option>)}
+                  <select value={sub.font || "Montserrat Black"} onChange={(e) => act(() => api.updateStyle(styleId, { subtitles: { font: e.target.value } }))}>
+                    {["Montserrat Black", "Montserrat ExtraBold", "Anton", "Inter Black", "Arial Black", "Impact", "Segoe UI Black", "Bahnschrift", "Verdana"].map((f) => <option key={f} value={f}>{f}</option>)}
                   </select></label>
                 <label className="field"><span>Farbe Schlüsselwörter</span>
                   <input type="color" value={sub.emphasis_color || "#FF3B5C"} onChange={(e) => act(() => api.updateStyle(styleId, { subtitles: { emphasis_color: e.target.value } }))} /></label>

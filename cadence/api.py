@@ -82,6 +82,7 @@ class JobIn(BaseModel):
     render_track: int | str | None = "auto"     # Tonspur fürs Video: Nummer, "mix", "auto" oder None
     style_id: str | None = None                 # Stilprofil: ID, "standard" (Voreinstellung) oder "keiner"
     shorts_opts: dict | None = None             # hook_text, teaser, jumpcuts, progress_bar (leer = Einstellungen)
+    mask_id: str | None = None                  # eigene Maske (nur mit layout "mask")
 
 
 class RenderIn(BaseModel):
@@ -150,6 +151,59 @@ def render(job_id: str, body: RenderIn):
     try:
         jobs().render(job_id, body.clip_ids)
         return {"ok": True}
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/broll/suggest")
+def suggest_broll(job_id: str, clip_id: int):
+    try:
+        return jobs().suggest_broll(job_id, clip_id)
+    except JobError as exc:
+        raise _err(exc)
+
+
+class CorrectionIn(BaseModel):
+    falsch: str
+    richtig: str
+
+
+@app.get("/api/jobs/{job_id}/clips/{clip_id}/corrections")
+def clip_corrections(job_id: str, clip_id: int):
+    try:
+        return jobs().corrections(job_id, clip_id)
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/corrections/check")
+def check_clip_corrections(job_id: str, clip_id: int):
+    try:
+        return jobs().check_corrections(job_id, clip_id)
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/corrections")
+def add_clip_correction(job_id: str, clip_id: int, body: CorrectionIn):
+    try:
+        return jobs().add_correction(job_id, clip_id, body.falsch, body.richtig)
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.delete("/api/jobs/{job_id}/clips/{clip_id}/corrections/{item_id}")
+def delete_clip_correction(job_id: str, clip_id: int, item_id: str):
+    try:
+        return jobs().remove_correction(job_id, clip_id, item_id)
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.get("/api/jobs/{job_id}/clips/{clip_id}/words")
+def clip_words(job_id: str, clip_id: int):
+    try:
+        return jobs().clip_words(job_id, clip_id)
     except JobError as exc:
         raise _err(exc)
 
@@ -252,6 +306,126 @@ def job_source(job_id: str):
     return FileResponse(f)
 
 
+# ---------------------------------------------------------------- Masken (eigene Hochformat-Layouts)
+
+def _mask_err(exc: Exception) -> HTTPException:
+    return HTTPException(404 if "nicht gefunden" in str(exc) else 400, str(exc))
+
+
+class MaskIn(BaseModel):
+    name: str = "Neue Maske"
+    copy_from: str | None = None
+
+
+class MaskPreviewIn(BaseModel):
+    mask: dict
+    path: str
+    t: float = 0
+
+
+@app.get("/api/masks")
+def list_masks():
+    from . import masks
+    return masks.list_masks()
+
+
+@app.post("/api/masks")
+def create_mask(body: MaskIn):
+    from . import masks
+    try:
+        return masks.create(body.name, body.copy_from)
+    except masks.MaskError as exc:
+        raise _mask_err(exc)
+
+
+@app.get("/api/masks/source-info")
+def mask_source_info(path: str):
+    from . import masks
+    try:
+        return masks.source_info(path)
+    except (masks.MaskError, Exception) as exc:
+        raise _mask_err(exc)
+
+
+@app.get("/api/masks/frame")
+def mask_frame(path: str, t: float = 0):
+    from . import masks
+    try:
+        return FileResponse(masks.frame(path, t), headers={"Cache-Control": "max-age=3600"})
+    except masks.MaskError as exc:
+        raise _mask_err(exc)
+
+
+@app.get("/api/masks/facecam")
+def mask_facecam(path: str, t: float = 0):
+    """Facecam im Quellvideo suchen (für den Masken-Editor)."""
+    from . import masks
+    try:
+        return {"box": masks.detect_facecam(path, t)}
+    except masks.MaskError as exc:
+        raise _mask_err(exc)
+
+
+@app.get("/api/masks/{mask_id}")
+def get_mask(mask_id: str):
+    from . import masks
+    try:
+        return masks.get(mask_id)
+    except masks.MaskError as exc:
+        raise _mask_err(exc)
+
+
+@app.put("/api/masks/{mask_id}")
+def update_mask(mask_id: str, body: dict):
+    from . import masks
+    try:
+        return masks.update(mask_id, body)
+    except masks.MaskError as exc:
+        raise _mask_err(exc)
+
+
+@app.delete("/api/masks/{mask_id}")
+def delete_mask(mask_id: str):
+    from . import masks
+    try:
+        masks.delete(mask_id)
+        return {"ok": True}
+    except masks.MaskError as exc:
+        raise _mask_err(exc)
+
+
+@app.post("/api/masks/{mask_id}/assets")
+async def upload_mask_asset(mask_id: str, request: Request):
+    """Bild für eine Maske hochladen (Body = Datei, Name im Header X-Filename)."""
+    from . import masks
+    data = await request.body()
+    if len(data) > 25 * 1024 * 1024:
+        raise HTTPException(400, "Bild ist zu groß (max. 25 MB).")
+    try:
+        return {"file": masks.save_asset(mask_id, request.headers.get("x-filename", "bild.png"), data)}
+    except masks.MaskError as exc:
+        raise _mask_err(exc)
+
+
+@app.get("/api/masks/{mask_id}/assets/{name}")
+def mask_asset(mask_id: str, name: str):
+    from . import masks
+    try:
+        return FileResponse(masks.asset_path(mask_id, name))
+    except masks.MaskError as exc:
+        raise _mask_err(exc)
+
+
+@app.post("/api/masks/{mask_id}/preview")
+def mask_preview(mask_id: str, body: MaskPreviewIn):
+    """Echte Vorschau mit dem Render-Filter (ungespeicherte Änderungen werden mitgeschickt)."""
+    from . import masks
+    try:
+        return FileResponse(masks.preview(mask_id, body.mask, body.path, body.t), headers={"Cache-Control": "no-store"})
+    except (masks.MaskError, ValueError) as exc:
+        raise _mask_err(exc)
+
+
 # ---------------------------------------------------------------- Dateien wählen
 
 @app.get("/api/probe")
@@ -308,10 +482,11 @@ async def upload(request: Request):
     if ext not in VIDEO_EXT:
         raise HTTPException(400, f"Dateityp {ext or '?'} wird nicht unterstützt")
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    target = UPLOAD_DIR / f"{slug(stem, 60)}{ext}"
+    from .downloader import file_title
+    target = UPLOAD_DIR / f"{file_title(stem)}{ext}"  # Originalname lesbar lassen (nur verbotene Zeichen weg)
     i = 1
     while target.exists():
-        target = UPLOAD_DIR / f"{slug(stem, 60)}-{i}{ext}"
+        target = UPLOAD_DIR / f"{file_title(stem)} ({i}){ext}"
         i += 1
     tmp = target.with_suffix(target.suffix + ".part")
     with open(tmp, "wb") as f:
@@ -750,6 +925,7 @@ class ProjectIn(BaseModel):
 class ShortsIn(BaseModel):
     layout: str = "face"
     count: int = 6
+    mask_id: str | None = None
 
 
 class VoiceIn(BaseModel):
@@ -851,8 +1027,12 @@ def shorts_from_project(pid: str, body: ShortsIn):
         raise _proj_err(exc)
     if not p.get("output"):
         raise HTTPException(400, "Das Video ist noch nicht fertig.")
-    job = jobs().create_job(str(d / p["output"]["video"]), layout=body.layout, count=body.count,
-                            style_id=p.get("style_id"), analysis_track=None, render_track=None)
+    try:
+        job = jobs().create_job(str(d / p["output"]["video"]), layout=body.layout, count=body.count,
+                                style_id=p.get("style_id"), analysis_track=None, render_track=None,
+                                mask_id=body.mask_id)
+    except JobError as exc:
+        raise _err(exc)
     return job
 
 
@@ -982,6 +1162,8 @@ if WEB_DIST.exists():
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def spa(full_path: str):
+        if full_path.startswith("api/"):  # unbekannte API-Pfade nicht mit der Seite beantworten (z. B. veralteter Server)
+            raise HTTPException(404, "Diese Funktion kennt der laufende Server nicht – bitte Cadence neu starten.")
         f = (WEB_DIST / full_path).resolve()
         if full_path and WEB_DIST in f.parents and f.is_file():
             return FileResponse(f)

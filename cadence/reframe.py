@@ -7,6 +7,7 @@ Layouts:
             Spielbereich ist der Teil neben der Facecam-Spalte (oder --spiel) und wird komplett gezeigt.
   center  – statischer Ausschnitt aus der Mitte.
   fit     – ganzes Bild mittig, darunter/darüber unscharfer Hintergrund.
+  mask    – eigene Maske aus dem Masken-Editor (Ausschnitte, Hintergrund, Bilder; siehe masks.py).
 
 Für die Analyse liefert ffmpeg verkleinerte Einzelbilder in einem Rutsch. Das ist bei AV1/VP9 und
 großen Auflösungen um ein Vielfaches schneller als einzelnes Springen mit OpenCV.
@@ -16,6 +17,7 @@ from __future__ import annotations
 import json
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -246,10 +248,104 @@ def gaming_filter(path: str, start: float, end: float, info: VideoInfo,
             f"[c][g]vstack,setsar=1")
 
 
+# ---------------------------------------------------------------- eigene Masken (siehe masks.py)
+
+def _filter_path(path) -> str:
+    """Pfad für den movie-Filter: Schrägstriche, Doppelpunkt maskiert, in Hochkommas (Leerzeichen erlaubt)."""
+    return "'" + str(path).replace("\\", "/").replace(":", "\\:") + "'"
+
+
+def _mask_file(mask: dict, name: str | None):
+    if not name:
+        return None
+    f = (Path(mask.get("dir") or ".") / Path(name).name).resolve()  # absolut: ffmpeg läuft in einem Arbeitsordner
+    return f if f.is_file() else None
+
+
+def _px(box, w: int, h: int) -> tuple[int, int, int, int]:
+    x, y, bw, bh = box
+    pw, ph = max(2, _even(bw * w)), max(2, _even(bh * h))
+    px, py = min(_even(x * w), w - pw), min(_even(y * h), h - ph)
+    return max(px, 0), max(py, 0), pw, ph
+
+
+def _image_overlays(mask: dict, cur: str, out: str | None) -> tuple[list[str], str]:
+    """Bild-Ebenen (PNG/Logos) über cur legen. Sie liegen immer über den Ausschnitten und werden ins Zielfeld
+    eingepasst (Seitenverhältnis bleibt). Fehlende Dateien werden übersprungen."""
+    parts = []
+    imgs = [(l, _mask_file(mask, l.get("file"))) for l in mask.get("layers", []) if l.get("type") == "image"]
+    imgs = [(l, f) for l, f in imgs if f]
+    for j, (l, f) in enumerate(imgs):
+        dx, dy, dw, dh = _px(l["dst"], OUT_W, OUT_H)
+        nxt = out if (out and j == len(imgs) - 1) else f"mq{j}"
+        parts.append(f"movie={_filter_path(f)},scale={dw}:{dh}:force_original_aspect_ratio=decrease,format=rgba[mi{j}]")
+        parts.append(f"[{cur}][mi{j}]overlay=x={dx}+({dw}-w)/2:y={dy}+({dh}-h)/2[{nxt}]")
+        cur = nxt
+    return parts, cur
+
+
+def mask_filter(mask: dict, info: VideoInfo, images: bool = False) -> str:
+    """Maske → ffmpeg-Filter (nach "[0:v]" einzusetzen, endet unbeschriftet).
+
+    images=False: Bild-Ebenen weglassen – der Renderer legt sie erst in der Endmontage darüber, damit Logos bei
+    Punch-in-Zooms ruhig stehen bleiben (mask_image_chain). Für Vorschau/Storyboard images=True.
+    """
+    crops = [l for l in mask.get("layers", []) if l.get("type") == "crop"]
+    if not crops:
+        raise ValueError("Maske ohne Bildausschnitt")
+    n = len(crops)
+    parts = [f"split={n + 1}[mb]" + "".join(f"[m{i}]" for i in range(n))]
+    bg = mask.get("background") or {}
+    bg_img = _mask_file(mask, bg.get("image")) if bg.get("type") == "image" else None
+    if bg.get("type") == "color":
+        c = (bg.get("color") or "#000000").lstrip("#")
+        parts.append(f"[mb]scale={OUT_W}:{OUT_H},setsar=1,drawbox=x=0:y=0:w=iw:h=ih:color=0x{c}:t=fill[bg]")
+    elif bg_img:
+        parts.append(f"[mb]scale={OUT_W}:{OUT_H},setsar=1[bgr]")
+        parts.append(f"movie={_filter_path(bg_img)},scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=increase,"
+                     f"crop={OUT_W}:{OUT_H},setsar=1[bgi]")
+        parts.append("[bgr][bgi]overlay=0:0[bg]")
+    else:
+        parts.append(f"[mb]scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=increase,crop={OUT_W}:{OUT_H},"
+                     f"boxblur=30:5,setsar=1[bg]")
+    cur = "bg"
+    for i, l in enumerate(crops):
+        sx, sy, sw, sh = _px(l["src"], info.width, info.height)
+        dx, dy, dw, dh = _px(l["dst"], OUT_W, OUT_H)
+        if l.get("fit") == "contain":
+            parts.append(f"[m{i}]crop={sw}:{sh}:{sx}:{sy},scale={dw}:{dh}:force_original_aspect_ratio=decrease:"
+                         f"force_divisible_by=2,setsar=1[c{i}]")
+            parts.append(f"[{cur}][c{i}]overlay=x={dx}+({dw}-w)/2:y={dy}+({dh}-h)/2[o{i}]")
+        else:
+            parts.append(f"[m{i}]crop={sw}:{sh}:{sx}:{sy},scale={dw}:{dh}:force_original_aspect_ratio=increase,"
+                         f"crop={dw}:{dh},setsar=1[c{i}]")
+            parts.append(f"[{cur}][c{i}]overlay={dx}:{dy}[o{i}]")
+        cur = f"o{i}"
+    if images:
+        img_parts, cur = _image_overlays(mask, cur, None)
+        parts += img_parts
+    parts.append(f"[{cur}]setsar=1")
+    return ";".join(parts)
+
+
+def mask_image_chain(mask: dict | None, src: str, out: str) -> str:
+    """Bild-Ebenen für die Endmontage: "[src]…[out];" oder "" ohne Bilder."""
+    if not mask:
+        return ""
+    parts, cur = _image_overlays(mask, src, out)
+    return (";".join(parts) + ";") if parts else ""
+
+
 def build_video_filter(layout: str, path: str, start: float, end: float,
-                       facecam=None, game=None, log=print) -> tuple[str, str]:
+                       facecam=None, game=None, log=print, mask: dict | None = None,
+                       images: bool = False) -> tuple[str, str]:
     """Liefert (ffmpeg-Filter, tatsächlich genutztes Layout)."""
     info = video_info(path)
+    if layout == "mask":
+        if not mask:
+            log("  Maske fehlt im Job – nutze 'fit'.")
+            return fit_filter(), "fit"
+        return mask_filter(mask, info, images=images), "mask"
     if layout == "face":
         return face_track_filter(path, start, end, info), "face"
     if layout == "gaming":

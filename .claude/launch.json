@@ -6,6 +6,12 @@
       "runtimeExecutable": "C:\\Users\\Vincent\\Documents\\Projekte\\cadence\\.venv\\Scripts\\python.exe",
       "runtimeArgs": ["-m", "cadence", "web", "--port", "8000"],
       "port": 8000
+    },
+    {
+      "name": "cadence-web-test",
+      "runtimeExecutable": "C:\\Users\\Vincent\\Documents\\Projekte\\cadence\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": ["-m", "cadence", "web", "--port", "8001"],
+      "port": 8001
     }
   ]
 }

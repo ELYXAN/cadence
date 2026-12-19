@@ -11,6 +11,8 @@ import time
 import uuid
 from pathlib import Path
 
+from glob import escape as glob_escape
+
 from . import config
 from .render import slug
 
@@ -21,6 +23,15 @@ URL_RE = re.compile(r"^https?://(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/", 
 
 class DownloadError(Exception):
     pass
+
+
+def file_title(title: str, max_len: int = 150) -> str:
+    """Originaltitel als Dateiname: nur Zeichen weg, die Windows verbietet (bzw. die ffmpeg-Filter stören).
+    „Trophy Hunter am LIMIT?! Mehr Spiele | Folge 23“ → „Trophy Hunter am LIMIT! Mehr Spiele - Folge 23“"""
+    t = re.sub(r"\s*\|\s*", " - ", title or "")
+    t = re.sub(r'[<>:"/\\?*\x00-\x1f\']', "", t)
+    t = re.sub(r"\s+", " ", t).strip().rstrip(". ")
+    return t[:max_len].rstrip(". ") or "video"
 
 
 def _check_url(url: str) -> str:
@@ -115,24 +126,30 @@ class DownloadManager:
         try:
             meta = info(item["url"])
             item["title"] = meta["title"]
-            name = f"{slug(meta['title'] or meta['id'], 60)}-{meta['id']}"
+            name = file_title(meta["title"] or meta["id"])
             target = DOWNLOAD_DIR / f"{name}.mp4"
-            if target.exists():
-                item.update(status="fertig", progress=1.0, path=str(target))
-                return
+            # schon geladen? (auch unter dem früheren Namensschema „titel-als-slug-<id>“)
+            old = DOWNLOAD_DIR / f"{slug(meta['title'] or meta['id'], 60)}-{meta['id']}.mp4"
+            for done in (target, old):
+                if done.exists():
+                    item.update(status="fertig", progress=1.0, path=str(done))
+                    return
+            if any(DOWNLOAD_DIR.glob(f"{glob_escape(name)}.*")):  # gleicher Titel, anderes Video
+                name = f"{name} ({meta['id']})"
+                target = DOWNLOAD_DIR / f"{name}.mp4"
             opts = {
                 **_base_opts(),
                 # MP4/H.264 + AAC bevorzugen (läuft überall), sonst bestes Format und nach MP4 zusammenführen
                 "format": (f"bv*{limit}[vcodec^=avc1]+ba[ext=m4a]/bv*{limit}[ext=mp4]+ba[ext=m4a]/"
                            f"bv*{limit}+ba/b{limit}/b"),
                 "merge_output_format": "mp4",
-                "outtmpl": str(DOWNLOAD_DIR / f"{name}.%(ext)s"),
+                "outtmpl": str(DOWNLOAD_DIR / f"{name.replace('%', '%%')}.%(ext)s"),
                 "progress_hooks": [hook], "postprocessor_hooks": [post_hook],
                 "retries": 5, "fragment_retries": 5, "concurrent_fragment_downloads": 4,
             }
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.download([meta["url"]])
-            found = target if target.exists() else next(iter(sorted(DOWNLOAD_DIR.glob(f"{name}.*"))), None)
+            found = target if target.exists() else next(iter(sorted(DOWNLOAD_DIR.glob(f"{glob_escape(name)}.*"))), None)
             if not found:
                 raise DownloadError("Download abgeschlossen, aber keine Datei gefunden.")
             item.update(status="fertig", progress=1.0, path=str(found))

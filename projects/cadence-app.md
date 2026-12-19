@@ -11,10 +11,22 @@
   auf Wunsch), YouTube-Download (nur mit Rechte-Bestätigung), **Referenz-Board** (Ordner pro
   Creator/Thema als Markdown), **Stil-Baukasten** (pro Aspekt, Shorts/Long getrennt, Playbook + Stil im
   Prompt, Stil pro Job umschaltbar), **Schnitt/Tempo im Renderer** (Jump-Cut-Stärke, Punch-in-Zooms),
-  **Storyboard vor dem Rendern** (Standard für neue Jobs), Untertitel-Vorlage **„Clean“** (Standard), Hooks standardmäßig aus (pro Clip selbst wählen), Motion Graphics v1 eingebaut, aber **standardmäßig aus** (gefiel dem User nicht), Clip-Suche bei
+  **Storyboard vor dem Rendern** (Standard für neue Jobs), **Masken-Editor** (eigene Hochformat-Layouts pro
+  Szene statt Presets; vom User angesehen, „gefällt richtig gut“), **B-Roll-Einblendungen** im Storyboard
+  (manuell + „KI: Stellen finden“; noch nicht vom User getestet), Untertitel-Vorlage **„Clean“** (Standard), Hooks standardmäßig aus (pro Clip selbst wählen), Motion Graphics v1 eingebaut, aber **standardmäßig aus** (gefiel dem User nicht), Clip-Suche bei
   langen Videos abschnittsweise + Zeitleiste der Clip-Lage. YouTube verbunden mit Testkanal „Vince“
   (erweiterte Berechtigung); TikTok noch nicht verbunden.
 - **Nächste Schritte:**
+  - Masken-Editor vom User testen lassen: echte Maske fürs Trophy-Hour-Overlay bauen, Job damit anlegen.
+    Ideen danach: Maske pro Job umschalten (wie Stil), abgerundete Ecken/Rahmen, Gesichtsverfolgung pro Ausschnitt.
+  - B-Roll Stufe 3 (vom User gewünscht): Cadence sucht zu KI-Vorschlägen selbst auf YouTube (Walkthrough-Kanäle,
+    reines Gameplay ohne Facecam, gute Qualität), zeigt Treffer mit Vorschau; nach Freigabe durch den User wird nur
+    der passende Abschnitt geladen (yt-dlp `--download-sections`) und eingesetzt. Rechte-Risiko (Content ID) ist
+    dem User bekannt – Freigabe bleibt Pflicht. VODs scheiden aus (nach 60 Tagen weg).
+  - Später: B-Roll auch für Long-Form.
+  - Neuen Untertitel-Look „Bunt“, Socials und Korrektur vom User im echten Job prüfen lassen (Job „Trophy Hunter am
+    LIMIT“: im Storyboard „KI prüfen“, dann neu rendern).
+  - Idee: bestätigte Korrekturen (Spielnamen) als Wörterbuch an Whisper geben (initial_prompt/hotwords).
   - User liefert weitere Short-Referenzen (Stil ist ihm noch „zu basic“) → Ordner im Board, Stil im
     Baukasten bauen, „KI-Vorschlag“ und „Stil analysieren“ echt testen (bisher ohne KI-Aufruf geprüft).
   - Referenzen mit sichtbarer Animation sammeln (Zeitstempel + Bildschirmaufnahme/dichte Bildfolgen), dann
@@ -40,6 +52,8 @@
 - [[decisions/2026-12-19-content-os-integrieren|Content OS ins bestehende Projekt integrieren]]
 - [[decisions/2026-12-19-ui-dark-shadcn|Oberfläche im Dark Mode nach shadcn/ui]]
 - [[decisions/2026-12-19-referenz-board|Referenz-Board und Stil-Baukasten]]
+- [[decisions/2026-12-19-eigene-masken|Eigene Masken pro Szene statt nur Presets]]
+- [[decisions/2026-12-19-b-roll-einblendungen|Gameplay als B-Roll pro Clip statt Masken-Hintergrund]]
 
 ## Timeline
 - 2026-12-18 | Phase 1 Pipeline, Phase 2 Weboberfläche, Phase 3 Upload/Planung gebaut.
@@ -68,3 +82,8 @@
 - 2026-12-19 | Feedback: Motion Graphics v1 nicht gut, Video ohne besser → standardmäßig aus.
 - 2026-12-19 | Lange Videos (> 30 min): Clip-Suche abschnittsweise (~20 min) + Schlussrunde, damit jeder Teil gründlich gelesen wird; Zeitleiste „Lage der Clips im Video“ im Job. Anlass: Trophy-Job (87 min) hatte keine Clips aus der zweiten Hälfte.
 - 2026-12-19 | Retro: Stand aufgeräumt, alles committet und gepusht.
+- 2026-12-19 | Masken-Editor: eigene 9:16-Layouts pro Szene (Ausschnitte ziehen/platzieren mit Einrasten, Füllen/Einpassen, Facecam suchen, Hintergrund unscharf/Farbe/Bild, eigene Bilder/Logos, Untertitel-Position, echte ffmpeg-Vorschau). Auswahl bei „Neues Video“, Kopie im Job; Renderer, Storyboard und Untertitel nutzen die Maske. Mit Trophy-Clip getestet (auch mit Zooms). Beispielmaske „Trophy Hour – Beispiel“ angelegt.
+- 2026-12-19 | Masken: Hintergrund „Gameplay“ (Video stumm in Schleife, Startpunkt je Clip verschieden). Getestet mit Trophy-Cam oben + Pokémon-Gameplay unten.
+- 2026-12-19 | Gameplay-Hintergrund wieder ausgebaut (User: Gameplay gehört zum Video, nicht zur Maske). Stattdessen B-Roll-Einblendungen pro Clip im Storyboard: Material, Startpunkt, Länge, Ton, Startwort, freier Platz; „KI: Stellen finden“ mit Spiel/Szene/YouTube-Suchbegriff. Mit Trophy-Clip gerendert (Vollbild + Bild-in-Bild), UI im Testjob geprüft und zurückgesetzt.
+- 2026-12-19 | Untertitel-Stil „Bunt“ als Standard (aktives Wort ploppt farbig auf, Farbe wechselt, keine Kästen), eigene Schriften (Montserrat, Anton, Inter), Socials mit Icons ohne roten Hintergrund, rotes Test-Banner der Beispielmaske ersetzt (auch im Job „Trophy Hunter am LIMIT“), KI-Korrektur der Untertitel vor dem Rendern (getestet: „Chisera → Schießerei“), Download-Dateinamen = Originaltitel, „Neues Video“ merkt sich Eingaben.
+- 2026-12-19 | Retro: Masken, B-Roll, Untertitel „Bunt“, Korrektur, Socials, Download-Namen dokumentiert; alles committet und gepusht.

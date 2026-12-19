@@ -26,5 +26,5 @@
 | `docs/EINRICHTUNG.md` | YouTube/TikTok verbinden |
 | `cadence/` | Python-Backend (Paket `cadence`) |
 | `web/` | React-Oberfläche (Vite) |
-| `data/` | Laufzeitdaten: Jobs (inkl. Storyboard-Cache), Uploads, Stile, Stimmen, `secrets/` – nicht versioniert |
+| `data/` | Laufzeitdaten: Jobs (inkl. Storyboard-Cache), Uploads, Stile, Masken, Stimmen, `secrets/` – nicht versioniert |
 | `Cadence starten.cmd` | Starter für die Weboberfläche |

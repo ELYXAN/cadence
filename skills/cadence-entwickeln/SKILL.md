@@ -11,7 +11,11 @@ description: Ablauf für jede Arbeit am Code der App Cadence – Feature bauen, 
    `npx vite build` im Ordner `web` bauen.
 3. **Vor jedem Server-Neustart prüfen**, dass nichts läuft: `/api/jobs` und `/api/projects` dürfen nur
    „fertig“, „skript“ oder „unbekannt“ melden – der User testet oft parallel. Neustart über die
-   Preview-Konfiguration „cadence-web“ (Port 8000).
+   Preview-Konfiguration „cadence-web“ (Port 8000). Gehört Port 8000 einem Server, den du nicht gestartet
+   hast (Kommandozeile prüfen), nicht beenden – stattdessen „cadence-web-test“ (Port 8001) nutzen und dem
+   User sagen, dass er Cadence für die neue Version neu starten muss.
+   Ein per Vorschau gestarteter Server wird von der App beendet, wenn der Chat-Zug endet – am Ende dem User sagen,
+   dass er Cadence über `Cadence starten.cmd` (neu) startet.
 4. **Echt testen:** an vorhandenen Jobs in `data/jobs/` (z. B. trophaeenjagd-…, podcast_test, obs_test –
    die Pokémon-Jobs waren nur technische Tests, nicht Kilodawes Content). Bei Render-Änderungen Standbilder ziehen und ansehen, ASS-Datei prüfen.
    Ergebnis-Clip an den User schicken – er beurteilt visuell.

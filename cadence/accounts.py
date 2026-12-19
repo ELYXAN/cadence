@@ -38,8 +38,8 @@ DEFAULT_SETTINGS = {
         "jumpcuts": True,             # Pausen herausschneiden
         "progress_bar": False,        # Fortschrittsbalken am unteren Rand
         "motion": False,              # Motion Graphics (v1 gefiel dem User nicht → standardmäßig aus)
-        "animation": "clean",         # Untertitel-Vorlage/Animation (wenn kein Stil gewählt ist)
-        "font": "Arial Black",
+        "animation": "bunt",          # Untertitel-Vorlage/Animation (wenn kein Stil gewählt ist)
+        "font": "Montserrat Black",
         "emphasis_color": "#FF3B5C",
         "socials_on": False,          # Socials am Ende einblenden
         "socials_mode": "overlay",    # overlay = über die letzten Sekunden, outro = kurzer Abspann danach
