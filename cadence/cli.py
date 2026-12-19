@@ -1,8 +1,8 @@
 """Kommandozeile von Cadence.
 
-  python -m contentfabrik verarbeiten VIDEO [--layout face|gaming|center|fit] [--backend claude|openai]
-  python -m contentfabrik rendern JOB_ORDNER [--clips 1,3,5]
-  python -m contentfabrik web [--port 8000] [--browser]
+  python -m cadence verarbeiten VIDEO [--layout face|gaming|center|fit] [--backend claude|openai]
+  python -m cadence rendern JOB_ORDNER [--clips 1,3,5]
+  python -m cadence web [--port 8000] [--browser]
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             pass
 
-    p = argparse.ArgumentParser(prog="contentfabrik", description="Langform-Videos → Shorts")
+    p = argparse.ArgumentParser(prog="cadence", description="Langform-Videos → Shorts")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     v = sub.add_parser("verarbeiten", help="Video transkribieren, beste Stellen finden, Shorts rendern")
@@ -83,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Cadence läuft auf {url}  (beenden mit Strg+C)")
         if a.browser:
             threading.Timer(1.5, lambda: webbrowser.open(url)).start()
-        uvicorn.run("contentfabrik.api:app", host=a.host, port=a.port, log_level="warning")
+        uvicorn.run(f"{__package__}.api:app", host=a.host, port=a.port, log_level="warning")
         return 0
     try:
         return _run(a)

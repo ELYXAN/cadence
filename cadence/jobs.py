@@ -37,7 +37,7 @@ class JobManager:
         self.tasks: queue.Queue = queue.Queue()
         self.current: str | None = None
         self._recover_interrupted()
-        threading.Thread(target=self._worker, name="contentfabrik-worker", daemon=True).start()
+        threading.Thread(target=self._worker, name="cadence-worker", daemon=True).start()
 
     # ------------------------------------------------------------------ Dateien
 
@@ -55,6 +55,8 @@ class JobManager:
             meta["status"] = "fertig" if (d / "clips.json").exists() else "unbekannt"
         meta.setdefault("progress", 1.0 if meta["status"] == "fertig" else 0.0)
         meta.setdefault("created", datetime.fromtimestamp((d / "job.json").stat().st_mtime).isoformat(timespec="seconds"))
+        if meta.get("video"):
+            meta["video"] = str(config.relocate(meta["video"]))  # Projektordner umbenannt? Datei in data/ finden
         return meta
 
     def _write_meta(self, d: Path, meta: dict) -> None:
@@ -138,7 +140,7 @@ class JobManager:
             "backend": backend, "count": int(count), "whisper": whisper, "llm_model": llm_model or None,
             "facecam": list(facecam) if facecam else None, "auto_render": bool(auto_render),
             "analysis_track": analysis_track, "render_track": render_track,
-            "style_id": style_id or "standard",
+            "style_id": styles.fix_choice(style_id, "shorts"),
             "shorts_opts": shorts_opts or None,
             "status": "wartet", "stage": "In der Warteschlange", "progress": 0.0, "error": None,
             "created": datetime.now().isoformat(timespec="seconds"),
@@ -147,6 +149,43 @@ class JobManager:
         self._log(job_id, f"Job angelegt für {path.name}")
         self.tasks.put((job_id, "process", None))
         return meta
+
+    def set_style(self, job_id: str, style_id: str) -> dict:
+        """Stil eines Jobs wechseln. Wirkt beim nächsten Rendern bzw. bei neuen Vorschlägen."""
+        d = self.job_dir(job_id)
+        meta = self._read_meta(d)
+        if meta.get("status") in RUNNING and meta.get("status") != "wartet" or self.current == job_id:
+            raise JobError("Der Job arbeitet gerade. Bitte warten, bis er fertig ist.")
+        try:
+            sid = styles.fix_choice(style_id, "shorts")
+        except styles.StyleError as exc:
+            raise JobError(str(exc))
+        self._set(job_id, style_id=sid)
+        self._log(job_id, f"Stil geändert: {sid}")
+        return self.get_job(job_id, log_lines=0)
+
+    def storyboard(self, job_id: str, clip_id: int) -> dict:
+        """Schnittplan + Standbilder eines Clips (ohne Rendern, ohne KI). Siehe storyboard.py."""
+        from . import accounts, storyboard
+        from .transcribe import all_words
+
+        d = self.job_dir(job_id)
+        meta = self._read_meta(d)
+        clip = next((c for c in self._clips(d) if c["id"] == clip_id), None)
+        if clip is None:
+            raise JobError(f"Clip {clip_id} nicht gefunden")
+        tr = d / "transcript.json"
+        if not tr.exists():
+            raise JobError("Noch kein Transkript – bitte warten, bis die Vorschläge da sind.")
+        words = pipeline.mark_loud_words(all_words(json.loads(tr.read_text(encoding="utf-8"))), d / "audio.json")
+        shorts = accounts.load_settings()["shorts"]
+        opts = meta.get("shorts_opts") or {k: shorts[k] for k in ("hook_text", "teaser", "jumpcuts", "progress_bar")}
+        try:
+            return storyboard.build(d, Path(meta["video"]), clip, words, meta["layout"], opts, self._cut_style(meta),
+                                    facecam=meta.get("facecam"), audio_track=meta.get("render_track"),
+                                    log=lambda m: self._log(job_id, m))
+        except FileNotFoundError as exc:
+            raise JobError(f"Datei fehlt: {exc}")
 
     def restart(self, job_id: str) -> None:
         self._set(job_id, status="wartet", stage="In der Warteschlange", error=None)
@@ -295,16 +334,21 @@ class JobManager:
                 clips = pipeline.load_clips(d)
             pipeline.render_clips(d, video, clips, transcript, layout=meta["layout"], facecam=meta.get("facecam"),
                                   log=log, progress=self._progress(job_id, 0.6, 0.4),
-                                  audio_track=meta.get("render_track"), sub_style=self._sub_style(meta),
+                                  audio_track=meta.get("render_track"), sub_style=self._sub_style(meta), cut_style=self._cut_style(meta),
                                   opts=meta.get("shorts_opts"))
             self._set(job_id, status="fertig", stage="Fertig – Clips prüfen und freigeben", progress=1.0)
         else:
-            self._set(job_id, status="fertig", stage="Vorschläge bereit – zum Rendern auswählen", progress=1.0)
+            self._set(job_id, status="fertig", stage="Vorschläge bereit – Storyboards prüfen, dann rendern", progress=1.0)
 
     @staticmethod
     def _sub_style(meta: dict) -> dict | None:
         style = styles.resolve(meta.get("style_id"))
         return style.get("subtitles") if style else None
+
+    @staticmethod
+    def _cut_style(meta: dict) -> dict:
+        """Schnitt/Tempo aus dem Stil des Jobs (Jump-Cut-Stärke, Punch-in-Zooms)."""
+        return styles.cut_params(styles.resolve(meta.get("style_id")))
 
     def _run_render(self, job_id: str, clip_ids: list[int] | None) -> None:
         d = self.job_dir(job_id)
@@ -317,6 +361,6 @@ class JobManager:
         pipeline.render_clips(d, Path(meta["video"]), clips, transcript, layout=meta["layout"],
                               facecam=meta.get("facecam"), only_ids=set(clip_ids) if clip_ids else None,
                               log=lambda m: self._log(job_id, m), progress=self._progress(job_id, 0.0, 1.0),
-                              audio_track=meta.get("render_track"), sub_style=self._sub_style(meta),
+                              audio_track=meta.get("render_track"), sub_style=self._sub_style(meta), cut_style=self._cut_style(meta),
                               opts=meta.get("shorts_opts"))
         self._set(job_id, status="fertig", stage="Fertig – Clips prüfen und freigeben", progress=1.0)

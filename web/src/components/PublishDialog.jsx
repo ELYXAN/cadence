@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CalendarClock, Send, X, Zap } from "lucide-react";
 import { api, toLocalInput } from "../api.js";
 import { PlatformIcon } from "./Status.jsx";
+import { DateTimePicker } from "./Pickers.jsx";
 
 function nextSlot() {
   const d = new Date();
@@ -85,10 +86,10 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
               <button className={mode === "now" ? "active" : ""} onClick={() => setMode("now")}><Zap size={15} />Sofort</button>
             </div>
             {mode === "later" && (
-              <label className="field">
+              <div className="field">
                 <span>Veröffentlichen am</span>
-                <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
-              </label>
+                <DateTimePicker value={when} onChange={setWhen} min={new Date().toLocaleDateString("sv-SE")} />
+              </div>
             )}
 
             <div className="preview-texts">

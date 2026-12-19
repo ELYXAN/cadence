@@ -239,7 +239,7 @@ class ProjectManager:
                 if p["status"] in RUNNING:
                     p.update(status="unterbrochen", stage="Server wurde neu gestartet")
                     self._write(p)
-        threading.Thread(target=self._worker, name="contentfabrik-projekte", daemon=True).start()
+        threading.Thread(target=self._worker, name="cadence-projekte", daemon=True).start()
 
     # ---------------- Speicher
     def _dir(self, pid: str) -> Path:
@@ -294,7 +294,7 @@ class ProjectManager:
         (PROJECTS_DIR / pid).mkdir(parents=True)
         p = {
             "id": pid, "title": (title or idea[:60]).strip(), "idea": idea,
-            "target_minutes": max(1.0, min(float(target_minutes), 60.0)), "style_id": style_id or "standard",
+            "target_minutes": max(1.0, min(float(target_minutes), 60.0)), "style_id": styles.fix_choice(style_id, "long"),
             "status": "wartet", "stage": "Skript wird vorbereitet", "progress": 0.0, "error": None,
             "created": datetime.now().isoformat(timespec="seconds"), "script": None,
             "material": {"mode": "aufnahme", "recordings": [], "broll": [], "voice_id": None, "subtitles": True,
@@ -325,7 +325,12 @@ class ProjectManager:
                         p["material"][k] = v
                 if "voice_id" in patch["material"]:
                     p["tts_hash"] = None
-            for k in ("title", "target_minutes", "style_id", "idea"):
+            if "style_id" in patch:
+                try:
+                    p["style_id"] = styles.fix_choice(patch["style_id"], "long")
+                except styles.StyleError as exc:
+                    raise ProjectError(str(exc))
+            for k in ("title", "target_minutes", "idea"):
                 if k in patch:
                     p[k] = patch[k]
             return self._write(p)
@@ -382,7 +387,7 @@ class ProjectManager:
         p = self._read(pid)
         self._set(pid, status="skript wird geschrieben", stage="Claude schreibt das Skript", progress=0.1)
         self._log(pid, "Claude schreibt das Skript …")
-        style = styles.resolve(p.get("style_id"))
+        style = styles.resolve(p.get("style_id"), "long")
         prompt = SCRIPT_PROMPT.format(idea=p["idea"], minutes=p["target_minutes"],
                                       words=int(p["target_minutes"] * WORDS_PER_MIN), extra="",
                                       style=styles.prompt_block(style, "long"))
@@ -400,7 +405,7 @@ class ProjectManager:
         log = lambda msg: self._log(pid, msg)  # noqa: E731
         work = d / "work"
         work.mkdir(exist_ok=True)
-        style = styles.resolve(p.get("style_id"))
+        style = styles.resolve(p.get("style_id"), "long")
 
         if m["mode"] == "stimme":
             timeline, words_out, chapters, audio = self._from_voice(p, d, work, log)

@@ -1,7 +1,9 @@
 # Playbook: Shorts (YouTube Shorts & TikTok)
 
+> **Geht wörtlich in jeden KI-Prompt von Cadence** (Clip-Auswahl bzw. Skript) – außer dem Abschnitt „Offene Hypothesen“. Regeln also kurz, eindeutig und umsetzbar formulieren.
+
 Allgemeine Regeln für jeden Short. Wächst aus Feedback (`system/learnings.md`). Die App setzt viele
-dieser Regeln automatisch um (Prompt in `contentfabrik/highlights.py`, Renderer in `render.py`/`subtitles.py`) –
+dieser Regeln automatisch um (Prompt in `cadence/highlights.py`, Renderer in `render.py`/`subtitles.py`) –
 wenn sich hier eine Regel ändert, prüfen, ob der Code nachgezogen werden muss.
 
 ## Hook (erste 1–3 Sekunden)
@@ -16,7 +18,7 @@ wenn sich hier eine Regel ändert, prüfen, ob der Code nachgezogen werden muss.
 ## Schnitt & Tempo
 - Lieber 25 starke Sekunden als 60 mit Durchhängern. Ende genau auf der Pointe (Loop).
 - Jump-Cuts **nie auf Kosten von Wörtern**: nur in gemessener Stille schneiden, lieber weniger Schnitte.
-- Faustregel: etwa alle 3 Sekunden sollte sich etwas im Bild tun (Schnitt, Einblendung, Zoom). _(noch nicht automatisiert)_
+- Faustregel: etwa alle 3 Sekunden sollte sich etwas im Bild tun (Schnitt, Einblendung, Zoom). In Cadence über den Stil: „Schnitt/Tempo“ → Punch-in-Zooms (z. B. alle 3 s, ~8–10 %).
 
 ## Untertitel
 - Springen sichtbar rein (Animation „Jump“) – hält Aufmerksamkeit.

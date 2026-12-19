@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Palette } from "lucide-react";
+import StyleSwitch, { useStyles, styleLabel } from "./StyleSwitch.jsx";
 import { AudioLines, Check, ChevronDown, ChevronRight, Clapperboard, Copy, Download, FileText, Film, Lightbulb, Loader2, Mic, Plus, RefreshCw, Rocket, Scissors, Smartphone, Trash2, Video, Wand2, X } from "lucide-react";
 import { api } from "../api.js";
 import { go } from "../router.js";
@@ -50,6 +52,8 @@ export default function ProjectView({ projectId }) {
     return () => clearInterval(t);
   }, [load, running]);
   useEffect(() => { api.voices().then(setVoices).catch(() => {}); }, []);
+  const styleData = useStyles();
+  const [styleOpen, setStyleOpen] = useState(false);
 
   // Skript automatisch speichern (1,2 s nach der letzten Änderung)
   const editScript = (fn) => {
@@ -96,12 +100,21 @@ export default function ProjectView({ projectId }) {
   return (
     <div className="page">
       <nav className="crumbs"><a href="#/longform">Long-Form</a> <ChevronRight size={14} /> <span>Projekt</span></nav>
+      {styleOpen && (
+        <StyleSwitch kind="long" current={p.style_id} styles={styleData}
+          hint="Wirkt beim nächsten Skript („Neu schreiben“) und beim Produzieren (Untertitel)."
+          onClose={() => setStyleOpen(false)}
+          onApply={async (styleId) => { await act(() => api.updateProject(projectId, { style_id: styleId }), "Stil gespeichert"); setStyleOpen(false); }} />
+      )}
       <header className="job-hero">
         <div className="job-hero-main">
           <h1>{p.title}</h1>
           <div className="meta-chips">
             <span className="meta-chip"><Lightbulb size={13} />{p.idea.length > 80 ? `${p.idea.slice(0, 80)}…` : p.idea}</span>
             <span className="meta-chip"><Clapperboard size={13} />Ziel {p.target_minutes} min</span>
+            <button className="meta-chip chip-btn" onClick={() => setStyleOpen(true)} disabled={running} title="Stil dieses Projekts ansehen oder wechseln">
+              <Palette size={13} />Stil: {styleLabel(p.style_id, styleData, "long")}<ChevronDown size={12} />
+            </button>
             {script && <span className="meta-chip"><FileText size={13} />{words} Wörter ≈ {(words / 140).toFixed(1)} min</span>}
           </div>
         </div>

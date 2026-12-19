@@ -116,6 +116,12 @@ export default function Accounts({ query }) {
           </li>
         </ol>
         {yt.connect_error && <div className="error-text small">{yt.connect_error}</div>}
+        {yt.connected && !yt.can_manage && (
+          <div className="hint warn-hint">
+            <strong>Bitte einmal „Neu verbinden“.</strong> Cadence braucht eine erweiterte Berechtigung, um bereits bei YouTube
+            geplante Videos im Kalender zu verschieben oder den Termin zurückzunehmen (das Video bleibt dann privat).
+          </div>
+        )}
         {!yt.connected && yt.configured && (
           <div className="hint">
             <strong>„Zugriff blockiert … Fehler 403: access_denied“?</strong> Deine Google-App ist im Test-Modus und dein

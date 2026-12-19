@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { Check, Pencil, RotateCcw, Send, Undo2, X } from "lucide-react";
+import { Check, Clapperboard, Pencil, RotateCcw, Send, Undo2, X } from "lucide-react";
 import { fileUrl, formatTime } from "../api.js";
 import { thumbUrl } from "./Sidebar.jsx";
 import { ClipBadge, EnergyMeter, PlatformIcon } from "./Status.jsx";
 
 // Kompakte Karte im Raster: Vorschau, Kennzahlen, Schnellaktionen. Bearbeiten → Seitenpanel.
-export default function ClipCard({ job, clip, posts = [], onEdit, onPublish, onStatus }) {
+export default function ClipCard({ job, clip, posts = [], onEdit, onStoryboard, onPublish, onStatus }) {
   const [playing, setPlaying] = useState(false);
   const approved = clip.status === "freigegeben";
   const rejected = clip.status === "verworfen";
@@ -32,8 +32,8 @@ export default function ClipCard({ job, clip, posts = [], onEdit, onPublish, onS
             </button>
           )
         ) : (
-          <button className="clip-placeholder" onClick={onEdit}>
-            <span>Noch nicht gerendert</span>
+          <button className="clip-placeholder" onClick={onStoryboard || onEdit}>
+            <span className="clip-placeholder-inner"><Clapperboard size={22} /><strong>Storyboard ansehen</strong><span>noch nicht gerendert</span></span>
           </button>
         )}
         {!playing && (
@@ -81,6 +81,7 @@ export default function ClipCard({ job, clip, posts = [], onEdit, onPublish, onS
             <button className="icon-btn" title="Verwerfen" onClick={() => onStatus("verworfen", "Clip verworfen")}><X size={15} /></button>
           </>
         )}
+        {onStoryboard && !rejected && <button className="icon-btn" title="Storyboard – so wird geschnitten" onClick={onStoryboard}><Clapperboard size={15} /></button>}
         <button className="icon-btn" title="Bearbeiten" onClick={onEdit}><Pencil size={15} /></button>
       </div>
     </article>
