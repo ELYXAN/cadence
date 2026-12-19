@@ -1,0 +1,121 @@
+import { useEffect, useState } from "react";
+import { CalendarClock, Send, X, Zap } from "lucide-react";
+import { api, toLocalInput } from "../api.js";
+import { PlatformIcon } from "./Status.jsx";
+
+function nextSlot() {
+  const d = new Date();
+  d.setMinutes(0, 0, 0);
+  d.setHours(d.getHours() < 17 ? 18 : 24 + 18);
+  return d;
+}
+
+export default function PublishDialog({ job, clip, existing, onClose, onDone }) {
+  const [accounts, setAccounts] = useState(null);
+  const [platforms, setPlatforms] = useState({ youtube: true, tiktok: true });
+  const [mode, setMode] = useState("later");
+  const [when, setWhen] = useState(toLocalInput(nextSlot()));
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api.accounts().then((a) => {
+      setAccounts(a);
+      setPlatforms({ youtube: a.youtube.connected, tiktok: a.tiktok.connected });
+    }).catch((e) => setError(e.message));
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const taken = new Set(existing.filter((p) => !["abgebrochen", "fehler", "verpasst"].includes(p.status)).map((p) => p.platform));
+  const chosen = Object.entries(platforms).filter(([p, on]) => on && !taken.has(p)).map(([p]) => p);
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.createPost({ job_id: job.id, clip_id: clip.id, platforms: chosen, scheduled_at: mode === "now" ? null : when });
+      onDone();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const yt = accounts?.youtube;
+  const tt = accounts?.tiktok;
+  const ytTitle = (() => {
+    const t = clip.title || "";
+    return t.toLowerCase().includes("#shorts") || t.length + 8 > 100 ? t.slice(0, 100) : `${t} #shorts`;
+  })();
+  const ttCaption = `${clip.title} ${(clip.hashtags || []).join(" ")}`.trim();
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal publish" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <div>
+            <strong>Veröffentlichen</strong>
+            <div className="muted small">{clip.title}</div>
+          </div>
+          <button className="icon-btn" onClick={onClose} title="Schließen"><X size={16} /></button>
+        </div>
+
+        {!accounts ? <div className="muted">Lade …</div> : (
+          <>
+            <div className="platform-pick">
+              {[["youtube", "YouTube Shorts", yt], ["tiktok", "TikTok", tt]].map(([id, label, acc]) => (
+                <label key={id} className={`platform-option ${platforms[id] && !taken.has(id) ? "active" : ""} ${!acc.connected || taken.has(id) ? "disabled" : ""}`}>
+                  <input type="checkbox" disabled={!acc.connected || taken.has(id)} checked={platforms[id] && !taken.has(id)} onChange={(e) => setPlatforms({ ...platforms, [id]: e.target.checked })} />
+                  <PlatformIcon platform={id} />
+                  <span>
+                    <strong>{label}</strong>
+                    <span className="muted small block">
+                      {taken.has(id) ? "Schon eingeplant" : acc.connected ? (id === "youtube" ? acc.channel || "Verbunden" : `@${acc.username || "verbunden"}`) : <>Nicht verbunden – <a href="#/konten" onClick={onClose}>Konten</a></>}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+
+            <div className="segmented wide">
+              <button className={mode === "later" ? "active" : ""} onClick={() => setMode("later")}><CalendarClock size={15} />Einplanen</button>
+              <button className={mode === "now" ? "active" : ""} onClick={() => setMode("now")}><Zap size={15} />Sofort</button>
+            </div>
+            {mode === "later" && (
+              <label className="field">
+                <span>Veröffentlichen am</span>
+                <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+              </label>
+            )}
+
+            <div className="preview-texts">
+              {chosen.includes("youtube") && (
+                <div>
+                  <div className="muted small">YouTube-Titel · {accounts.settings.youtube.privacy === "public" ? "öffentlich" : accounts.settings.youtube.privacy}</div>
+                  <div className="preview-text">{ytTitle}</div>
+                </div>
+              )}
+              {chosen.includes("tiktok") && (
+                <div>
+                  <div className="muted small">TikTok-Text · {accounts.settings.tiktok.mode === "inbox" ? "als Entwurf ins Postfach" : accounts.settings.tiktok.privacy === "SELF_ONLY" ? "nur für dich sichtbar" : accounts.settings.tiktok.privacy}</div>
+                  <div className="preview-text">{ttCaption}</div>
+                </div>
+              )}
+            </div>
+            <div className="muted small">Texte änderst du direkt auf der Clip-Karte. Maßgeblich ist der Stand beim Hochladen. Standard-Sichtbarkeit unter „Konten“.</div>
+
+            {error && <div className="banner error">{error}</div>}
+            <div className="actions-end">
+              <button className="btn primary" disabled={!chosen.length || busy} onClick={submit}><Send size={16} />
+                {busy ? "…" : mode === "now" ? `Jetzt auf ${chosen.length} Plattform(en) veröffentlichen` : `Auf ${chosen.length} Plattform(en) einplanen`}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,322 @@
+"""Job-Verwaltung für die Weboberfläche.
+
+Jeder Job ist ein Ordner unter data/jobs/<id>/ mit job.json (Einstellungen + Status), log.txt,
+transcript.json, clips.json und clips/. Ein einzelner Worker-Thread arbeitet die Aufgaben
+nacheinander ab, weil sich Whisper und das Rendern dieselbe GPU teilen.
+"""
+from __future__ import annotations
+
+import json
+import queue
+import shutil
+import threading
+import time
+import traceback
+from datetime import datetime
+from pathlib import Path
+
+from . import audio_features, config, highlights, pipeline, styles
+from .render import slug
+from .transcribe import transcribe
+
+RUNNING = {"wartet", "transkribiert", "sucht clips", "rendert"}
+EDITABLE_CLIP_FIELDS = {"title", "description", "hashtags", "start", "end", "status", "hook", "hook_text",
+                        "emphasis", "teaser", "teaser_aus"}
+CLIP_STATES = {"vorgeschlagen", "gerendert", "freigegeben", "verworfen"}
+
+
+class JobError(Exception):
+    pass
+
+
+class JobManager:
+    def __init__(self, root: Path = config.JOBS_DIR):
+        self.root = root
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+        self.tasks: queue.Queue = queue.Queue()
+        self.current: str | None = None
+        self._recover_interrupted()
+        threading.Thread(target=self._worker, name="contentfabrik-worker", daemon=True).start()
+
+    # ------------------------------------------------------------------ Dateien
+
+    def job_dir(self, job_id: str) -> Path:
+        d = (self.root / job_id).resolve()
+        if d.parent != self.root.resolve() or not (d / "job.json").exists():
+            raise JobError(f"Job '{job_id}' nicht gefunden")
+        return d
+
+    def _read_meta(self, d: Path) -> dict:
+        meta = json.loads((d / "job.json").read_text(encoding="utf-8"))
+        meta.setdefault("id", d.name)
+        meta.setdefault("name", Path(meta.get("video", d.name)).stem)
+        if "status" not in meta:  # Job aus der Kommandozeile
+            meta["status"] = "fertig" if (d / "clips.json").exists() else "unbekannt"
+        meta.setdefault("progress", 1.0 if meta["status"] == "fertig" else 0.0)
+        meta.setdefault("created", datetime.fromtimestamp((d / "job.json").stat().st_mtime).isoformat(timespec="seconds"))
+        return meta
+
+    def _write_meta(self, d: Path, meta: dict) -> None:
+        meta["updated"] = datetime.now().isoformat(timespec="seconds")
+        tmp = d / "job.json.tmp"
+        tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(d / "job.json")
+
+    def _set(self, job_id: str, **fields) -> dict:
+        with self.lock:
+            d = self.job_dir(job_id)
+            meta = self._read_meta(d)
+            meta.update(fields)
+            self._write_meta(d, meta)
+            return meta
+
+    def _log(self, job_id: str, msg: str) -> None:
+        line = f"[{datetime.now():%H:%M:%S}] {msg}"
+        print(f"[{job_id}] {msg}")
+        with self.lock, open(self.job_dir(job_id) / "log.txt", "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+
+    def _recover_interrupted(self) -> None:
+        for d in self.root.iterdir():
+            if (d / "job.json").exists():
+                meta = self._read_meta(d)
+                if meta["status"] in RUNNING:
+                    meta.update(status="unterbrochen", stage="Server wurde neu gestartet")
+                    self._write_meta(d, meta)
+
+    # ------------------------------------------------------------------ Lesen
+
+    def list_jobs(self) -> list[dict]:
+        jobs = []
+        for d in self.root.iterdir():
+            if (d / "job.json").exists():
+                try:
+                    meta = self._read_meta(d)
+                except (json.JSONDecodeError, OSError):
+                    continue
+                clips = self._clips(d)
+                meta["clip_count"] = len(clips)
+                meta["approved_count"] = sum(c.get("status") == "freigegeben" for c in clips)
+                jobs.append(meta)
+        return sorted(jobs, key=lambda m: m.get("created", ""), reverse=True)
+
+    def _clips(self, d: Path) -> list[dict]:
+        p = d / "clips.json"
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+
+    def get_job(self, job_id: str, log_lines: int = 200) -> dict:
+        d = self.job_dir(job_id)
+        meta = self._read_meta(d)
+        meta["clips"] = self._clips(d)
+        log = d / "log.txt"
+        meta["log"] = log.read_text(encoding="utf-8").splitlines()[-log_lines:] if log.exists() else []
+        meta["queue_position"] = self._queue_position(job_id)
+        return meta
+
+    def _queue_position(self, job_id: str) -> int | None:
+        if self.current == job_id:
+            return 0
+        pending = [t[0] for t in list(self.tasks.queue)]
+        return pending.index(job_id) + 1 if job_id in pending else None
+
+    # ------------------------------------------------------------------ Schreiben
+
+    def create_job(self, video: str, layout: str = "face", backend: str = "claude",
+                   count: int = config.DEFAULT_CLIP_COUNT, whisper: str = config.DEFAULT_WHISPER_MODEL,
+                   llm_model: str | None = None, facecam=None, auto_render: bool = True,
+                   analysis_track="auto", render_track="auto", style_id: str | None = None,
+                   shorts_opts: dict | None = None) -> dict:
+        path = Path(video).expanduser()
+        if not path.is_file():
+            raise JobError(f"Datei nicht gefunden: {video}")
+        job_id = f"{slug(path.stem, max_len=48)}-{datetime.now():%y%m%d-%H%M%S}"
+        d = self.root / job_id
+        d.mkdir(parents=True)
+        meta = {
+            "id": job_id, "name": path.stem, "video": str(path.resolve()), "layout": layout,
+            "backend": backend, "count": int(count), "whisper": whisper, "llm_model": llm_model or None,
+            "facecam": list(facecam) if facecam else None, "auto_render": bool(auto_render),
+            "analysis_track": analysis_track, "render_track": render_track,
+            "style_id": style_id or "standard",
+            "shorts_opts": shorts_opts or None,
+            "status": "wartet", "stage": "In der Warteschlange", "progress": 0.0, "error": None,
+            "created": datetime.now().isoformat(timespec="seconds"),
+        }
+        self._write_meta(d, meta)
+        self._log(job_id, f"Job angelegt für {path.name}")
+        self.tasks.put((job_id, "process", None))
+        return meta
+
+    def restart(self, job_id: str) -> None:
+        self._set(job_id, status="wartet", stage="In der Warteschlange", error=None)
+        self.tasks.put((job_id, "process", None))
+
+    def resuggest(self, job_id: str) -> None:
+        d = self.job_dir(job_id)
+        clips = self._clips(d)
+        if any(c.get("status") == "freigegeben" for c in clips):
+            raise JobError("Es gibt freigegebene Clips. Bitte erst deren Freigabe zurücknehmen.")
+        shutil.rmtree(d / "clips", ignore_errors=True)
+        (d / "clips.json").unlink(missing_ok=True)
+        self.restart(job_id)
+
+    def render(self, job_id: str, clip_ids: list[int] | None = None) -> None:
+        self.job_dir(job_id)
+        self._set(job_id, status="wartet", stage="Rendern in der Warteschlange", error=None)
+        self.tasks.put((job_id, "render", clip_ids))
+
+    def update_clip(self, job_id: str, clip_id: int, patch: dict) -> dict:
+        with self.lock:
+            d = self.job_dir(job_id)
+            clips = self._clips(d)
+            clip = next((c for c in clips if c["id"] == clip_id), None)
+            if clip is None:
+                raise JobError(f"Clip {clip_id} nicht gefunden")
+            unknown = set(patch) - EDITABLE_CLIP_FIELDS
+            if unknown:
+                raise JobError(f"Nicht änderbar: {', '.join(sorted(unknown))}")
+            if "status" in patch and patch["status"] not in CLIP_STATES:
+                raise JobError(f"Unbekannter Status '{patch['status']}'")
+            if "hashtags" in patch and isinstance(patch["hashtags"], str):
+                patch["hashtags"] = [h if h.startswith("#") else f"#{h}" for h in patch["hashtags"].split() if h.strip("#")]
+            for key in ("start", "end"):
+                if key in patch:
+                    patch[key] = round(float(patch[key]), 2)
+                    if patch[key] != clip.get(key):
+                        clip["veraendert"] = True
+            for key in ("hook_text", "emphasis", "teaser", "teaser_aus"):
+                if key in patch and patch[key] != clip.get(key):
+                    clip["veraendert"] = True  # sichtbare Änderung → neu rendern
+            if isinstance(patch.get("emphasis"), str):
+                patch["emphasis"] = [e.strip() for e in patch["emphasis"].split(",") if e.strip()]
+            if patch.get("start", clip["start"]) >= patch.get("end", clip["end"]):
+                raise JobError("Start muss vor dem Ende liegen")
+            clip.update(patch)
+            pipeline.save_clips(d, clips)
+            if clip.get("datei") and (d / clip["datei"]).exists():
+                pipeline.export_metadata(clip, d / clip["datei"])  # Texte für den Export aktuell halten
+            return clip
+
+    def delete(self, job_id: str) -> None:
+        if self.current == job_id:
+            raise JobError("Der Job läuft gerade und kann nicht gelöscht werden.")
+        d = self.job_dir(job_id)
+        shutil.rmtree(d)
+
+    # ------------------------------------------------------------------ Worker
+
+    def _worker(self) -> None:
+        while True:
+            job_id, kind, arg = self.tasks.get()
+            self.current = job_id
+            try:
+                if kind == "process":
+                    self._run_process(job_id)
+                elif kind == "render":
+                    self._run_render(job_id, arg)
+            except JobError as exc:
+                self._fail(job_id, str(exc))
+            except Exception as exc:  # alles andere landet sichtbar im Job
+                self._fail(job_id, f"{type(exc).__name__}: {exc}", traceback.format_exc())
+            finally:
+                self.current = None
+                self.tasks.task_done()
+
+    def _fail(self, job_id: str, msg: str, tb: str | None = None) -> None:
+        try:
+            self._log(job_id, f"FEHLER: {msg}")
+            if tb:
+                self._log(job_id, tb)
+            self._set(job_id, status="fehler", stage="Fehlgeschlagen", error=msg)
+        except JobError:
+            pass  # Job wurde inzwischen gelöscht
+
+    def _progress(self, job_id: str, base: float, span: float):
+        last = [0.0]
+
+        def cb(frac: float) -> None:
+            now = time.monotonic()
+            if now - last[0] > 0.7 or frac >= 1.0:
+                last[0] = now
+                self._set(job_id, progress=round(base + span * frac, 3))
+        return cb
+
+    def _reuse_transcript(self, job_id: str, meta: dict) -> None:
+        """Gleiches Video schon einmal transkribiert? Dann Transkript übernehmen."""
+        target = self.job_dir(job_id) / "transcript.json"
+        if target.exists():
+            return
+        for other in self.list_jobs():
+            if other["id"] != job_id and other.get("video") == meta["video"] \
+                    and other.get("whisper", config.DEFAULT_WHISPER_MODEL) == meta["whisper"] \
+                    and other.get("analysis_track") == meta.get("analysis_track"):
+                src = self.root / other["id"] / "transcript.json"
+                if src.exists():
+                    shutil.copy2(src, target)
+                    self._log(job_id, f"Transkript aus Job {other['id']} übernommen")
+                    return
+
+    def _run_process(self, job_id: str) -> None:
+        d = self.job_dir(job_id)
+        meta = self._read_meta(d)
+        log = lambda m: self._log(job_id, m)  # noqa: E731
+        video = Path(meta["video"])
+        if not video.is_file():
+            raise JobError(f"Quellvideo nicht gefunden: {video}")
+
+        if "auto" in (meta.get("analysis_track"), meta.get("render_track")):
+            self._set(job_id, status="transkribiert", stage="Tonspuren werden geprüft", progress=0.0)
+            a, r = pipeline.resolve_tracks(video, meta.get("analysis_track", "auto"), meta.get("render_track", "auto"), log=log)
+            meta = self._set(job_id, analysis_track=a, render_track=r)
+        atrack = meta.get("analysis_track")
+        self._reuse_transcript(job_id, meta)
+        self._set(job_id, status="transkribiert", stage="Transkription läuft", progress=0.0)
+        transcript = transcribe(video, d / "transcript.json", model_name=meta["whisper"], log=log,
+                                progress=self._progress(job_id, 0.0, 0.5), track=atrack)
+
+        if (d / "clips.json").exists():
+            clips = pipeline.load_clips(d)
+            log(f"Clip-Vorschläge vorhanden ({len(clips)})")
+        else:
+            self._set(job_id, status="sucht clips", stage="Tonauswertung läuft", progress=0.5)
+            audio = audio_features.load_or_analyze(video, transcript, d / "audio.json", log=log, track=atrack)
+            self._set(job_id, stage="KI sucht die besten Stellen", progress=0.52)
+            clips = highlights.find_highlights(
+                transcript, backend=meta["backend"], count=meta["count"],
+                content_type=pipeline.CONTENT_TYPES.get(meta["layout"], "Video"),
+                model=meta.get("llm_model"), log=log, audio=audio, gaming=meta["layout"] == "gaming",
+                style=styles.resolve(meta.get("style_id")))
+            pipeline.save_clips(d, clips)
+
+        if meta.get("auto_render", True):
+            self._set(job_id, status="rendert", stage=f"{len(clips)} Clips werden gerendert", progress=0.6)
+            with self.lock:
+                clips = pipeline.load_clips(d)
+            pipeline.render_clips(d, video, clips, transcript, layout=meta["layout"], facecam=meta.get("facecam"),
+                                  log=log, progress=self._progress(job_id, 0.6, 0.4),
+                                  audio_track=meta.get("render_track"), sub_style=self._sub_style(meta),
+                                  opts=meta.get("shorts_opts"))
+            self._set(job_id, status="fertig", stage="Fertig – Clips prüfen und freigeben", progress=1.0)
+        else:
+            self._set(job_id, status="fertig", stage="Vorschläge bereit – zum Rendern auswählen", progress=1.0)
+
+    @staticmethod
+    def _sub_style(meta: dict) -> dict | None:
+        style = styles.resolve(meta.get("style_id"))
+        return style.get("subtitles") if style else None
+
+    def _run_render(self, job_id: str, clip_ids: list[int] | None) -> None:
+        d = self.job_dir(job_id)
+        meta = self._read_meta(d)
+        transcript = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
+        with self.lock:
+            clips = pipeline.load_clips(d)
+        n = len(clip_ids) if clip_ids else len(clips)
+        self._set(job_id, status="rendert", stage=f"{n} Clip(s) werden gerendert", progress=0.0)
+        pipeline.render_clips(d, Path(meta["video"]), clips, transcript, layout=meta["layout"],
+                              facecam=meta.get("facecam"), only_ids=set(clip_ids) if clip_ids else None,
+                              log=lambda m: self._log(job_id, m), progress=self._progress(job_id, 0.0, 1.0),
+                              audio_track=meta.get("render_track"), sub_style=self._sub_style(meta),
+                              opts=meta.get("shorts_opts"))
+        self._set(job_id, status="fertig", stage="Fertig – Clips prüfen und freigeben", progress=1.0)

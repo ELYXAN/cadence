@@ -1,0 +1,854 @@
+"""REST-API und Auslieferung der Weboberfläche.
+
+Start:  .venv\\Scripts\\python -m contentfabrik web
+"""
+from __future__ import annotations
+
+import os
+import string
+from pathlib import Path
+from urllib.parse import quote
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import accounts, config, tiktok, youtube
+from .jobs import JobError, JobManager
+from .posts import PostError, PostManager
+from .render import slug
+
+VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".flv", ".ts"}
+UPLOAD_DIR = config.DATA_DIR / "uploads"
+WEB_DIST = config.PROJECT_ROOT / "web" / "dist"
+
+app = FastAPI(title="Cadence", version="0.2.0")
+manager: JobManager | None = None
+
+
+def jobs() -> JobManager:
+    global manager
+    if manager is None:
+        manager = JobManager()
+    return manager
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    jobs()
+    posts()
+    projects()
+
+
+def _err(exc: Exception, code: int = 400) -> HTTPException:
+    return HTTPException(status_code=404 if "nicht gefunden" in str(exc) else code, detail=str(exc))
+
+
+# ---------------------------------------------------------------- Einstellungen
+
+@app.get("/api/config")
+def get_config():
+    return {
+        "layouts": [
+            {"id": "face", "label": "Podcast / Interview", "hint": "Kamera folgt dem Gesicht"},
+            {"id": "gaming", "label": "Gaming mit Facecam", "hint": "Facecam oben, Spiel unten"},
+            {"id": "center", "label": "Talking Head", "hint": "Fester Ausschnitt aus der Mitte"},
+            {"id": "fit", "label": "Ganzes Bild", "hint": "Komplettes Bild, unscharfer Hintergrund"},
+        ],
+        "backends": [
+            {"id": "claude", "label": "Claude (dein Abo über Claude Code)"},
+            {"id": "openai", "label": "OpenAI API", "available": bool(os.environ.get("OPENAI_API_KEY"))},
+        ],
+        "whisper_models": ["large-v3-turbo", "large-v3", "medium", "small"],
+        "defaults": {"layout": "face", "backend": "claude", "count": config.DEFAULT_CLIP_COUNT,
+                     "whisper": config.DEFAULT_WHISPER_MODEL, "auto_render": True},
+    }
+
+
+# ---------------------------------------------------------------- Jobs
+
+class JobIn(BaseModel):
+    video: str
+    layout: str = "face"
+    backend: str = "claude"
+    count: int = Field(default=config.DEFAULT_CLIP_COUNT, ge=1, le=30)
+    whisper: str = config.DEFAULT_WHISPER_MODEL
+    llm_model: str | None = None
+    facecam: list[float] | None = None
+    auto_render: bool = True
+    analysis_track: int | str | None = "auto"   # Tonspur für Transkript/Analyse: Nummer, "auto" oder None
+    render_track: int | str | None = "auto"     # Tonspur fürs Video: Nummer, "mix", "auto" oder None
+    style_id: str | None = None                 # Stilprofil: ID, "standard" (Voreinstellung) oder "keiner"
+    shorts_opts: dict | None = None             # hook_text, teaser, jumpcuts, progress_bar (leer = Einstellungen)
+
+
+class RenderIn(BaseModel):
+    clip_ids: list[int] | None = None
+
+
+@app.get("/api/jobs")
+def list_jobs():
+    return jobs().list_jobs()
+
+
+@app.post("/api/jobs")
+def create_job(body: JobIn):
+    try:
+        return jobs().create_job(**body.model_dump())
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str):
+    try:
+        return jobs().get_job(job_id)
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.delete("/api/jobs/{job_id}")
+def delete_job(job_id: str):
+    try:
+        jobs().delete(job_id)
+        return {"ok": True}
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.post("/api/jobs/{job_id}/restart")
+def restart_job(job_id: str):
+    try:
+        jobs().restart(job_id)
+        return {"ok": True}
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.post("/api/jobs/{job_id}/suggest")
+def resuggest(job_id: str):
+    try:
+        jobs().resuggest(job_id)
+        return {"ok": True}
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.post("/api/jobs/{job_id}/render")
+def render(job_id: str, body: RenderIn):
+    try:
+        jobs().render(job_id, body.clip_ids)
+        return {"ok": True}
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.patch("/api/jobs/{job_id}/clips/{clip_id}")
+def update_clip(job_id: str, clip_id: int, patch: dict):
+    try:
+        return jobs().update_clip(job_id, clip_id, patch)
+    except (JobError, ValueError) as exc:
+        raise _err(exc)
+
+
+@app.get("/api/jobs/{job_id}/files/{path:path}")
+def job_file(job_id: str, path: str, download: bool = False):
+    try:
+        d = jobs().job_dir(job_id)
+    except JobError as exc:
+        raise _err(exc)
+    f = (d / path).resolve()
+    if d not in f.parents or not f.is_file():
+        raise HTTPException(404, "Datei nicht gefunden")
+    return FileResponse(f, filename=f.name if download else None)
+
+
+@app.get("/api/jobs/{job_id}/thumb")
+def job_thumb(job_id: str, clip: int | None = None):
+    """Vorschaubild: vom Originalvideo (Job) oder von einem gerenderten Clip. Wird zwischengespeichert."""
+    import subprocess
+
+    try:
+        d = jobs().job_dir(job_id)
+        meta = jobs().get_job(job_id, log_lines=0)
+    except JobError as exc:
+        raise _err(exc)
+    if clip is not None:
+        c = next((c for c in meta["clips"] if c["id"] == clip), None)
+        if not c or not c.get("datei") or not (d / c["datei"]).exists():
+            raise HTTPException(404, "Clip noch nicht gerendert")
+        src, at, width = d / c["datei"], min(2.0, (c["end"] - c["start"]) / 3), 360
+        target = d / "clips" / f"thumb_{clip}.jpg"
+    else:
+        src, width, target = Path(meta["video"]), 640, d / "thumb.jpg"
+        if not src.exists():
+            raise HTTPException(404, "Quellvideo nicht gefunden")
+        try:
+            dur = float(subprocess.run([config.ffmpeg_bin("ffprobe"), "-v", "error", "-show_entries", "format=duration",
+                                        "-of", "csv=p=0", str(src)], capture_output=True, text=True,
+                                       stdin=subprocess.DEVNULL, timeout=30).stdout.strip() or 0)
+        except ValueError:
+            dur = 0
+        at = dur * 0.2
+    if not target.exists() or target.stat().st_mtime < src.stat().st_mtime:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([config.ffmpeg_bin(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+                        "-ss", f"{at:.2f}", "-i", str(src), "-frames:v", "1", "-vf", f"scale={width}:-2",
+                        "-q:v", "4", str(target)], stdin=subprocess.DEVNULL, timeout=60)
+    if not target.exists():
+        raise HTTPException(500, "Vorschaubild konnte nicht erstellt werden")
+    return FileResponse(target, headers={"Cache-Control": "max-age=300"})
+
+
+@app.get("/api/jobs/{job_id}/source")
+def job_source(job_id: str):
+    try:
+        meta = jobs().get_job(job_id, log_lines=0)
+    except JobError as exc:
+        raise _err(exc)
+    f = Path(meta["video"])
+    if not f.is_file():
+        raise HTTPException(404, "Quellvideo nicht gefunden")
+    return FileResponse(f)
+
+
+# ---------------------------------------------------------------- Dateien wählen
+
+@app.get("/api/probe")
+def probe_video(path: str):
+    """Tonspuren einer Videodatei (für die Spurwahl beim Anlegen eines Jobs)."""
+    from . import audio_tracks
+
+    if not Path(path).is_file():
+        raise HTTPException(404, "Datei nicht gefunden")
+    try:
+        return {"tracks": audio_tracks.probe(path)}
+    except Exception as exc:
+        raise HTTPException(400, f"Datei konnte nicht gelesen werden: {exc}")
+
+
+AUDIO_EXT = {".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aac"}
+
+
+@app.get("/api/browse")
+def browse(path: str | None = None, audio: bool = False):
+    """Lokale Ordner und Videos auflisten, damit große Dateien nicht hochgeladen werden müssen."""
+    if not path:
+        roots = [f"{d}:\\" for d in string.ascii_uppercase if Path(f"{d}:\\").exists()] if os.name == "nt" else ["/"]
+        home = Path.home()
+        quick = [p for p in (home / "Videos", home / "Downloads", home / "Desktop", home / "Documents") if p.exists()]
+        return {"path": None, "parent": None,
+                "dirs": [{"name": str(p), "path": str(p)} for p in quick + [Path(r) for r in roots]], "files": []}
+    p = Path(path)
+    if not p.is_dir():
+        raise HTTPException(404, "Ordner nicht gefunden")
+    dirs, files = [], []
+    try:
+        for e in sorted(p.iterdir(), key=lambda e: e.name.lower()):
+            if e.name.startswith((".", "$")):
+                continue
+            try:
+                if e.is_dir():
+                    dirs.append({"name": e.name, "path": str(e)})
+                elif e.suffix.lower() in VIDEO_EXT or (audio and e.suffix.lower() in AUDIO_EXT):
+                    files.append({"name": e.name, "path": str(e), "size": e.stat().st_size})
+            except OSError:
+                continue
+    except PermissionError:
+        raise HTTPException(403, "Kein Zugriff auf diesen Ordner")
+    parent = str(p.parent) if p.parent != p else None
+    return {"path": str(p), "parent": parent, "dirs": dirs, "files": files}
+
+
+@app.post("/api/upload")
+async def upload(request: Request):
+    """Rohes Hochladen (Body = Datei), Dateiname im Header X-Filename. Wird gestreamt gespeichert."""
+    name = request.headers.get("x-filename", "upload.mp4")
+    stem, ext = Path(name).stem, Path(name).suffix.lower()
+    if ext not in VIDEO_EXT:
+        raise HTTPException(400, f"Dateityp {ext or '?'} wird nicht unterstützt")
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    target = UPLOAD_DIR / f"{slug(stem, 60)}{ext}"
+    i = 1
+    while target.exists():
+        target = UPLOAD_DIR / f"{slug(stem, 60)}-{i}{ext}"
+        i += 1
+    tmp = target.with_suffix(target.suffix + ".part")
+    with open(tmp, "wb") as f:
+        async for chunk in request.stream():
+            f.write(chunk)
+    tmp.replace(target)
+    return {"path": str(target), "size": target.stat().st_size}
+
+
+# ---------------------------------------------------------------- Konten
+
+def _platform_err(exc: Exception) -> HTTPException:
+    return HTTPException(400, str(exc))
+
+
+@app.get("/api/accounts")
+def get_accounts():
+    from . import elevenlabs
+
+    return {"youtube": youtube.status(), "tiktok": tiktok.status(), "elevenlabs": elevenlabs.status(),
+            "settings": accounts.load_settings()}
+
+
+@app.put("/api/settings")
+def put_settings(patch: dict):
+    return accounts.save_settings(patch)
+
+
+@app.post("/api/accounts/youtube/client-secret")
+async def youtube_client_secret(request: Request):
+    try:
+        youtube.save_client_secret(await request.body())
+        return youtube.status()
+    except youtube.YouTubeError as exc:
+        raise _platform_err(exc)
+
+
+@app.post("/api/accounts/youtube/connect")
+def youtube_connect():
+    try:
+        youtube.connect_async()
+        return youtube.status()
+    except youtube.YouTubeError as exc:
+        raise _platform_err(exc)
+
+
+@app.post("/api/accounts/youtube/disconnect")
+def youtube_disconnect():
+    youtube.disconnect()
+    return youtube.status()
+
+
+class TikTokAppIn(BaseModel):
+    client_key: str
+    client_secret: str
+
+
+@app.put("/api/accounts/tiktok/app")
+def tiktok_app(body: TikTokAppIn):
+    try:
+        tiktok.save_app(body.client_key, body.client_secret)
+        return tiktok.status()
+    except tiktok.TikTokError as exc:
+        raise _platform_err(exc)
+
+
+@app.get("/api/accounts/tiktok/login")
+def tiktok_login():
+    try:
+        return RedirectResponse(tiktok.login_url())
+    except tiktok.TikTokError as exc:
+        raise _platform_err(exc)
+
+
+@app.get("/api/auth/tiktok/callback/")
+@app.get("/api/auth/tiktok/callback")
+def tiktok_callback(request: Request):
+    try:
+        tiktok.handle_callback(dict(request.query_params))
+        return RedirectResponse("/#/konten?tiktok=ok")
+    except tiktok.TikTokError as exc:
+        return RedirectResponse(f"/#/konten?tiktok_error={quote(str(exc))}")
+
+
+@app.get("/api/accounts/tiktok/creator")
+def tiktok_creator():
+    try:
+        return tiktok.creator_info()
+    except tiktok.TikTokError as exc:
+        raise _platform_err(exc)
+
+
+@app.post("/api/accounts/tiktok/disconnect")
+def tiktok_disconnect():
+    tiktok.disconnect()
+    return tiktok.status()
+
+
+# ---------------------------------------------------------------- Veröffentlichungen
+
+class PostIn(BaseModel):
+    job_id: str
+    clip_id: int
+    platforms: list[str]
+    scheduled_at: str | None = None  # ISO; ohne Zeitzone = lokale Zeit; leer = sofort
+
+
+class AutoIn(BaseModel):
+    job_id: str | None = None  # leer = alle Jobs
+    platforms: list[str]
+    times: list[str]
+    start: str | None = None   # Datum YYYY-MM-DD
+    per_day: int | None = None
+
+
+class RescheduleIn(BaseModel):
+    scheduled_at: str
+
+
+def posts() -> PostManager:
+    global post_manager
+    if post_manager is None:
+        post_manager = PostManager()
+    return post_manager
+
+
+post_manager: PostManager | None = None
+
+
+@app.get("/api/posts")
+def list_posts(job_id: str | None = None):
+    return posts().list(job_id)
+
+
+@app.post("/api/posts")
+def create_post(body: PostIn):
+    try:
+        return posts().create(body.job_id, body.clip_id, body.platforms, body.scheduled_at)
+    except (PostError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/posts/auto")
+def auto_schedule(body: AutoIn):
+    """Alle freigegebenen, noch nicht eingeplanten Clips auf freie Termine verteilen."""
+    planned = {(p["job_id"], p["clip_id"], p["platform"]) for p in posts().list()
+               if p["status"] not in ("abgebrochen", "fehler", "verpasst")}
+    refs = []
+    for job in jobs().list_jobs():
+        if body.job_id and job["id"] != body.job_id:
+            continue
+        for c in jobs().get_job(job["id"], log_lines=0)["clips"]:
+            if c.get("status") == "freigegeben" and c.get("datei") and \
+                    not all((job["id"], c["id"], pf) in planned for pf in body.platforms):
+                refs.append((job["id"], c["id"]))
+    if not refs:
+        raise HTTPException(400, "Keine freigegebenen Clips, die noch eingeplant werden müssten.")
+    try:
+        missing = [pf for pf in body.platforms]
+        created = []
+        for ref in refs:
+            todo = [pf for pf in missing if (ref[0], ref[1], pf) not in planned]
+            created += posts().auto_schedule([ref], todo, body.times, body.start, body.per_day)
+        return created
+    except (PostError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/posts/{post_id}/cancel")
+def cancel_post(post_id: str):
+    try:
+        return posts().cancel(post_id)
+    except PostError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/posts/{post_id}/retry")
+def retry_post(post_id: str, now: bool = False):
+    try:
+        return posts().retry(post_id, now=now)
+    except PostError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/posts/{post_id}/reschedule")
+def reschedule_post(post_id: str, body: RescheduleIn):
+    try:
+        return posts().reschedule(post_id, body.scheduled_at)
+    except (PostError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+
+
+# ---------------------------------------------------------------- Stil-Lernen
+
+from . import styles as styles_mod  # noqa: E402
+
+
+class ApiKeyIn(BaseModel):
+    key: str
+
+
+class NameIn(BaseModel):
+    name: str
+
+
+class ChannelIn(BaseModel):
+    channel: str
+
+
+class FolderIn(BaseModel):
+    path: str | None = None
+    max_videos: int = 12
+
+
+def _style_err(exc: Exception) -> HTTPException:
+    return HTTPException(404 if "nicht gefunden" in str(exc) else 400, str(exc))
+
+
+@app.put("/api/accounts/youtube-api-key")
+def put_youtube_api_key(body: ApiKeyIn):
+    try:
+        styles_mod.save_api_key(body.key)
+        return {"ok": True}
+    except styles_mod.StyleError as exc:
+        raise _style_err(exc)
+
+
+@app.get("/api/styles")
+def list_styles():
+    lite = []
+    for s in styles_mod.list_styles():
+        s = dict(s)
+        s["channels"] = [{k: v for k, v in c.items() if k != "videos"} | {"video_count_fetched": len(c.get("videos", []))}
+                         for c in s.get("channels", [])]
+        s.pop("log", None)
+        lite.append(s)
+    return {"styles": lite, "default": styles_mod.default_style_id(), "has_api_key": styles_mod.has_api_key()}
+
+
+@app.post("/api/styles")
+def create_style(body: NameIn):
+    return styles_mod.create(body.name)
+
+
+@app.get("/api/styles/{style_id}")
+def get_style(style_id: str):
+    try:
+        s = dict(styles_mod.load(style_id))
+    except styles_mod.StyleError as exc:
+        raise _style_err(exc)
+    s["running"] = style_id in styles_mod._running
+    for c in s.get("channels", []):
+        vids = sorted(c.pop("videos", []), key=lambda v: -v["views"])
+        c["video_count_fetched"] = len(vids)
+        c["top_videos"] = vids[:8]
+    s["log"] = (s.get("log") or [])[-60:]
+    return s
+
+
+@app.put("/api/styles/{style_id}")
+def update_style(style_id: str, patch: dict):
+    try:
+        return styles_mod.update(style_id, patch)
+    except styles_mod.StyleError as exc:
+        raise _style_err(exc)
+
+
+@app.delete("/api/styles/{style_id}")
+def delete_style(style_id: str):
+    styles_mod.delete(style_id)
+    if styles_mod.default_style_id() == style_id:
+        styles_mod.set_default(None)
+    return {"ok": True}
+
+
+@app.post("/api/styles/{style_id}/channels")
+def add_style_channel(style_id: str, body: ChannelIn):
+    try:
+        styles_mod.add_channel(style_id, body.channel)
+        return get_style(style_id)
+    except styles_mod.StyleError as exc:
+        raise _style_err(exc)
+
+
+@app.delete("/api/styles/{style_id}/channels/{channel_id}")
+def remove_style_channel(style_id: str, channel_id: str):
+    try:
+        styles_mod.remove_channel(style_id, channel_id)
+        return get_style(style_id)
+    except styles_mod.StyleError as exc:
+        raise _style_err(exc)
+
+
+@app.put("/api/styles/{style_id}/folder")
+def set_style_folder(style_id: str, body: FolderIn):
+    try:
+        styles_mod.set_folder(style_id, body.path, body.max_videos)
+        return get_style(style_id)
+    except styles_mod.StyleError as exc:
+        raise _style_err(exc)
+
+
+@app.post("/api/styles/{style_id}/analyze")
+def analyze_style(style_id: str):
+    try:
+        styles_mod.analyze_async(style_id)
+        return {"ok": True}
+    except styles_mod.StyleError as exc:
+        raise _style_err(exc)
+
+
+@app.post("/api/styles/{style_id}/default")
+def default_style(style_id: str):
+    styles_mod.set_default(None if style_id == "keiner" else style_id)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- Long-Form-Projekte & Stimmen
+
+from . import voices as voices_mod  # noqa: E402
+from .projects import ProjectError, ProjectManager  # noqa: E402
+
+project_manager: ProjectManager | None = None
+
+
+def projects() -> ProjectManager:
+    global project_manager
+    if project_manager is None:
+        project_manager = ProjectManager()
+    return project_manager
+
+
+class ProjectIn(BaseModel):
+    idea: str
+    target_minutes: float = 8
+    style_id: str | None = None
+    title: str | None = None
+
+
+class ShortsIn(BaseModel):
+    layout: str = "face"
+    count: int = 6
+
+
+class VoiceIn(BaseModel):
+    name: str
+    source: str
+    start: float = 0
+    duration: float = 20
+    consent: bool = False
+    track: int | str | None = None
+    provider: str = "chatterbox"
+
+
+class PreviewIn(BaseModel):
+    voice: str | None = None
+    text: str | None = None
+
+
+def _proj_err(exc: Exception) -> HTTPException:
+    return HTTPException(404 if "nicht gefunden" in str(exc) else 400, str(exc))
+
+
+@app.get("/api/projects")
+def list_projects():
+    return projects().list()
+
+
+@app.post("/api/projects")
+def create_project(body: ProjectIn):
+    try:
+        return projects().create(body.idea, body.target_minutes, body.style_id, body.title)
+    except ProjectError as exc:
+        raise _proj_err(exc)
+
+
+@app.get("/api/projects/{pid}")
+def get_project(pid: str):
+    try:
+        p = projects().get(pid)
+        p["queue_busy"] = projects().current not in (None, pid)
+        return p
+    except ProjectError as exc:
+        raise _proj_err(exc)
+
+
+@app.patch("/api/projects/{pid}")
+def update_project(pid: str, patch: dict):
+    try:
+        return projects().update(pid, patch)
+    except ProjectError as exc:
+        raise _proj_err(exc)
+
+
+@app.post("/api/projects/{pid}/script")
+def regenerate_script(pid: str):
+    try:
+        projects().regenerate_script(pid)
+        return {"ok": True}
+    except ProjectError as exc:
+        raise _proj_err(exc)
+
+
+@app.post("/api/projects/{pid}/produce")
+def produce_project(pid: str):
+    try:
+        projects().produce(pid)
+        return {"ok": True}
+    except ProjectError as exc:
+        raise _proj_err(exc)
+
+
+@app.delete("/api/projects/{pid}")
+def delete_project(pid: str):
+    try:
+        projects().delete(pid)
+        return {"ok": True}
+    except ProjectError as exc:
+        raise _proj_err(exc)
+
+
+@app.get("/api/projects/{pid}/files/{name}")
+def project_file(pid: str, name: str, download: bool = False):
+    try:
+        d = projects()._dir(pid)
+    except ProjectError as exc:
+        raise _proj_err(exc)
+    f = (d / name).resolve()
+    if f.parent != d or not f.is_file():
+        raise HTTPException(404, "Datei nicht gefunden")
+    return FileResponse(f, filename=f.name if download else None)
+
+
+@app.post("/api/projects/{pid}/shorts")
+def shorts_from_project(pid: str, body: ShortsIn):
+    """Aus dem fertigen Langvideo Shorts machen (normaler Job)."""
+    try:
+        d = projects()._dir(pid)
+        p = projects().get(pid)
+    except ProjectError as exc:
+        raise _proj_err(exc)
+    if not p.get("output"):
+        raise HTTPException(400, "Das Video ist noch nicht fertig.")
+    job = jobs().create_job(str(d / p["output"]["video"]), layout=body.layout, count=body.count,
+                            style_id=p.get("style_id"), analysis_track=None, render_track=None)
+    return job
+
+
+@app.get("/api/voices")
+def list_voices():
+    from . import elevenlabs
+
+    el_status = elevenlabs.status()
+    el_voices = []
+    if el_status.get("configured") and not el_status.get("error"):
+        own = {v.get("remote_id") for v in voices_mod.list_voices()}
+        try:
+            el_voices = [v for v in elevenlabs.account_voices() if v["voice_id"] not in own]
+        except elevenlabs.ElevenLabsError as exc:
+            el_status["error"] = str(exc)
+    return {"voices": voices_mod.list_voices(), "available": voices_mod.available(),
+            "elevenlabs": el_status, "elevenlabs_voices": el_voices}
+
+
+@app.post("/api/voices")
+def create_voice(body: VoiceIn):
+    try:
+        return voices_mod.create(body.name, body.source, body.start, body.duration, body.consent, body.track,
+                                 provider=body.provider)
+    except voices_mod.VoiceError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.post("/api/voices/preview")
+def preview_voice(body: PreviewIn):
+    try:
+        return FileResponse(voices_mod.preview(body.voice, body.text or ""), media_type="audio/wav")
+    except voices_mod.VoiceError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.put("/api/accounts/elevenlabs")
+def put_elevenlabs_key(body: ApiKeyIn):
+    from . import elevenlabs
+
+    try:
+        elevenlabs.save_key(body.key)
+        return elevenlabs.status()
+    except elevenlabs.ElevenLabsError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.delete("/api/accounts/elevenlabs")
+def delete_elevenlabs_key():
+    from . import elevenlabs
+
+    elevenlabs.remove_key()
+    return {"ok": True}
+
+
+@app.get("/api/elevenlabs/models")
+def elevenlabs_models():
+    from . import elevenlabs
+
+    try:
+        return elevenlabs.models()
+    except elevenlabs.ElevenLabsError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/voices/{voice_id}/sample")
+def voice_sample(voice_id: str):
+    try:
+        voices_mod.get(voice_id)
+    except voices_mod.VoiceError as exc:
+        raise HTTPException(404, str(exc))
+    return FileResponse(voices_mod.VOICES_DIR / voice_id / "reference.wav")
+
+
+@app.delete("/api/voices/{voice_id}")
+def delete_voice(voice_id: str):
+    try:
+        voices_mod.delete(voice_id)
+        return {"ok": True}
+    except voices_mod.VoiceError as exc:
+        raise HTTPException(404, str(exc))
+
+
+# ---------------------------------------------------------------- YouTube-Download
+
+from . import downloader  # noqa: E402
+
+downloads = downloader.DownloadManager()
+
+
+class DownloadIn(BaseModel):
+    url: str
+    quality: str = "1440"
+    rights: bool = False   # Bestätigung: eigenes Video oder Erlaubnis des Rechteinhabers
+
+
+@app.post("/api/download/info")
+def download_info(body: DownloadIn):
+    try:
+        return downloader.info(body.url)
+    except downloader.DownloadError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/download")
+def download_start(body: DownloadIn):
+    if not body.rights:
+        raise HTTPException(400, "Bitte bestätigen, dass du die Rechte an diesem Video hast.")
+    try:
+        return downloads.start(body.url, body.quality)
+    except downloader.DownloadError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/download/{did}")
+def download_status(did: str):
+    item = downloads.get(did)
+    if not item:
+        raise HTTPException(404, "Download nicht gefunden")
+    return item
+
+
+# ---------------------------------------------------------------- Weboberfläche
+
+if WEB_DIST.exists():
+    app.mount("/assets", StaticFiles(directory=WEB_DIST / "assets"), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def spa(full_path: str):
+        f = (WEB_DIST / full_path).resolve()
+        if full_path and WEB_DIST in f.parents and f.is_file():
+            return FileResponse(f)
+        return FileResponse(WEB_DIST / "index.html")
+

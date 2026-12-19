@@ -1,0 +1,92 @@
+"""Pfade, Werkzeuge und Standardwerte von Cadence."""
+from __future__ import annotations
+
+import os
+import shutil
+import site
+import subprocess
+import sys
+from functools import lru_cache
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = Path(os.environ.get("CF_DATA_DIR", PROJECT_ROOT / "data"))
+JOBS_DIR = Path(os.environ.get("CF_JOBS_DIR", DATA_DIR / "jobs"))
+
+# Zielformat für Shorts
+OUT_W, OUT_H = 1080, 1920
+
+# Standardwerte (später im Dashboard änderbar)
+DEFAULT_WHISPER_MODEL = os.environ.get("CF_WHISPER_MODEL", "large-v3-turbo")
+DEFAULT_LANGUAGE = "de"
+DEFAULT_CLIP_COUNT = 8
+MIN_CLIP_SEC, MAX_CLIP_SEC = 20.0, 75.0
+
+
+def _first_existing(candidates: list[Path]) -> str | None:
+    for c in candidates:
+        if c and Path(c).is_file():
+            return str(c)
+    return None
+
+
+@lru_cache
+def ffmpeg_bin(name: str = "ffmpeg") -> str:
+    """Findet ffmpeg/ffprobe: Umgebungsvariable, PATH oder winget-Installation."""
+    env = os.environ.get(f"CF_{name.upper()}")
+    if env:
+        return env
+    found = shutil.which(name)
+    if found:
+        return found
+    winget = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet"
+    hits = sorted(winget.glob(f"**/bin/{name}.exe")) if winget.exists() else []
+    if hits:
+        return str(hits[-1])
+    raise FileNotFoundError(f"{name} nicht gefunden. Installieren oder CF_{name.upper()} setzen.")
+
+
+@lru_cache
+def claude_bin() -> str:
+    """Findet die native claude.exe (Claude Code CLI)."""
+    env = os.environ.get("CF_CLAUDE")
+    if env:
+        return env
+    appdata = Path(os.environ.get("APPDATA", ""))
+    native = _first_existing([
+        appdata / "npm" / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe",
+        Path.home() / ".local" / "bin" / "claude.exe",
+    ])
+    if native:
+        return native
+    found = shutil.which("claude")
+    if found:
+        return found
+    raise FileNotFoundError("Claude Code CLI nicht gefunden (npm install -g @anthropic-ai/claude-code).")
+
+
+@lru_cache
+def video_encoder() -> list[str]:
+    """NVENC auf der GPU, sonst libx264."""
+    try:
+        out = subprocess.run([ffmpeg_bin(), "-hide_banner", "-encoders"],
+                             capture_output=True, text=True, timeout=30).stdout
+    except Exception:
+        out = ""
+    if "h264_nvenc" in out:
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "21", "-b:v", "0"]
+    return ["-c:v", "libx264", "-preset", "medium", "-crf", "20"]
+
+
+def setup_cuda_dlls() -> None:
+    """Macht die CUDA-DLLs aus den nvidia-*-pip-Paketen für ctranslate2 auffindbar (Windows)."""
+    if sys.platform != "win32":
+        return
+    roots = [Path(p) for p in site.getsitepackages()] + [Path(site.getusersitepackages())]
+    for root in roots:
+        nv = root / "nvidia"
+        if not nv.is_dir():
+            continue
+        for bin_dir in nv.glob("*/bin"):
+            os.add_dll_directory(str(bin_dir))
+            os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")

@@ -1,0 +1,306 @@
+"""Veröffentlichungen (Posts) und Planer.
+
+Ein Post = ein freigegebener Clip auf einer Plattform zu einem Zeitpunkt. Gespeichert in
+data/posts.json. Ein Hintergrund-Thread arbeitet fällige Posts nacheinander ab:
+
+- YouTube: wird sofort nach dem Einplanen hochgeladen, privat mit publishAt. YouTube veröffentlicht
+  selbst zum Termin, der PC muss dann nicht laufen.
+- TikTok: Die API kennt keine Planung. Der Post wird zum Termin hochgeladen, der PC und die
+  Cadence müssen dann laufen. Verpasste Termine werden bis zu `late_limit_hours` nachgeholt,
+  danach als „verpasst“ markiert.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+import traceback
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from . import accounts, config, tiktok, youtube
+
+POSTS_FILE = config.DATA_DIR / "posts.json"
+PLATFORMS = ("youtube", "tiktok")
+
+# Status-Werte
+PLANNED = "geplant"            # wartet auf Upload
+UPLOADING = "lädt hoch"
+SCHEDULED_REMOTE = "bei youtube geplant"
+PROCESSING = "wird verarbeitet"
+INBOX = "im tiktok-postfach"
+PUBLISHED = "veröffentlicht"
+FAILED = "fehler"
+MISSED = "verpasst"
+CANCELLED = "abgebrochen"
+OPEN_STATES = {PLANNED, UPLOADING, FAILED, MISSED}
+
+
+class PostError(Exception):
+    pass
+
+
+def now_utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def parse_when(value: str | None) -> datetime:
+    """ISO-Zeit; ohne Zeitzone gilt die lokale Zeit dieses PCs. Leer = jetzt."""
+    if not value:
+        return now_utc()
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.astimezone()  # lokale Zeitzone
+    return dt.astimezone(timezone.utc)
+
+
+def iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+class PostManager:
+    def __init__(self, jobs_root: Path = config.JOBS_DIR, start_thread: bool = True):
+        self.jobs_root = jobs_root
+        self.lock = threading.RLock()
+        self.wake = threading.Event()
+        self.current: str | None = None
+        self._recover()
+        if start_thread:
+            threading.Thread(target=self._loop, name="contentfabrik-planer", daemon=True).start()
+
+    # ------------------------------------------------------------------ Speicher
+
+    def _load(self) -> list[dict]:
+        return accounts.read_json(POSTS_FILE, []) or []
+
+    def _save(self, posts: list[dict]) -> None:
+        accounts.write_json(POSTS_FILE, posts)
+
+    def _update(self, post_id: str, **fields) -> dict:
+        with self.lock:
+            posts = self._load()
+            for p in posts:
+                if p["id"] == post_id:
+                    p.update(fields)
+                    p["updated"] = iso(now_utc())
+                    self._save(posts)
+                    return p
+        raise PostError(f"Post {post_id} nicht gefunden")
+
+    def _recover(self) -> None:
+        with self.lock:
+            posts = self._load()
+            for p in posts:
+                if p["status"] == UPLOADING:  # Server wurde während des Uploads beendet
+                    p.update(status=FAILED, error="Upload wurde unterbrochen (Server neu gestartet). Bitte erneut versuchen.")
+            self._save(posts)
+
+    # ------------------------------------------------------------------ Lesen
+
+    def list(self, job_id: str | None = None) -> list[dict]:
+        posts = self._load()
+        if job_id:
+            posts = [p for p in posts if p["job_id"] == job_id]
+        return sorted(posts, key=lambda p: p["scheduled_at"])
+
+    def _clip(self, job_id: str, clip_id: int) -> tuple[dict, Path]:
+        job = (self.jobs_root / job_id).resolve()
+        if job.parent != self.jobs_root.resolve() or not (job / "clips.json").exists():
+            raise PostError(f"Job '{job_id}' nicht gefunden")
+        clips = json.loads((job / "clips.json").read_text(encoding="utf-8"))
+        clip = next((c for c in clips if c["id"] == clip_id), None)
+        if clip is None:
+            raise PostError(f"Clip {clip_id} nicht gefunden")
+        return clip, job
+
+    # ------------------------------------------------------------------ Anlegen & Ändern
+
+    def create(self, job_id: str, clip_id: int, platforms: list[str], scheduled_at: str | None = None) -> list[dict]:
+        clip, job = self._clip(job_id, clip_id)
+        if clip.get("status") != "freigegeben":
+            raise PostError("Nur freigegebene Clips können veröffentlicht werden.")
+        if not clip.get("datei") or not (job / clip["datei"]).exists():
+            raise PostError("Der Clip ist noch nicht gerendert.")
+        platforms = [p for p in platforms if p in PLATFORMS]
+        if not platforms:
+            raise PostError("Bitte mindestens eine Plattform wählen.")
+        when = parse_when(scheduled_at)
+        created = []
+        with self.lock:
+            posts = self._load()
+            for platform in platforms:
+                same = [p for p in posts if p["job_id"] == job_id and p["clip_id"] == clip_id and p["platform"] == platform]
+                if any(p["status"] not in (CANCELLED, FAILED, MISSED) for p in same):
+                    raise PostError(f"Dieser Clip ist für {platform} schon eingeplant.")
+                for old in same:  # fehlgeschlagene/verpasste Versuche werden durch den neuen ersetzt
+                    if old["status"] in (FAILED, MISSED):
+                        old.update(status=CANCELLED, error="Durch neuen Termin ersetzt", updated=iso(now_utc()))
+                post = {
+                    "id": uuid.uuid4().hex[:12], "job_id": job_id, "clip_id": clip_id, "platform": platform,
+                    "title": clip.get("title"), "scheduled_at": iso(when), "status": PLANNED,
+                    "error": None, "url": None, "remote_id": None, "progress": 0.0,
+                    "created": iso(now_utc()), "updated": iso(now_utc()),
+                }
+                posts.append(post)
+                created.append(post)
+            self._save(posts)
+        self.wake.set()
+        return created
+
+    def cancel(self, post_id: str) -> dict:
+        post = self._get(post_id)
+        if post["status"] not in (PLANNED, FAILED, MISSED):
+            raise PostError("Nur noch nicht hochgeladene Posts können abgebrochen werden. "
+                            "Bereits hochgeladene Videos bitte direkt auf der Plattform löschen.")
+        return self._update(post_id, status=CANCELLED)
+
+    def retry(self, post_id: str, now: bool = False) -> dict:
+        post = self._get(post_id)
+        if post["status"] not in (FAILED, MISSED, PLANNED, CANCELLED):
+            raise PostError("Dieser Post ist bereits hochgeladen.")
+        fields = {"status": PLANNED, "error": None}
+        if now or parse_when(post["scheduled_at"]) < now_utc():
+            fields["scheduled_at"] = iso(now_utc())
+        post = self._update(post_id, **fields)
+        self.wake.set()
+        return post
+
+    def reschedule(self, post_id: str, scheduled_at: str) -> dict:
+        post = self._get(post_id)
+        if post["status"] not in (PLANNED, FAILED, MISSED):
+            raise PostError("Bereits hochgeladene Posts bitte direkt auf der Plattform umplanen.")
+        post = self._update(post_id, scheduled_at=iso(parse_when(scheduled_at)), status=PLANNED, error=None)
+        self.wake.set()
+        return post
+
+    def _get(self, post_id: str) -> dict:
+        post = next((p for p in self._load() if p["id"] == post_id), None)
+        if not post:
+            raise PostError(f"Post {post_id} nicht gefunden")
+        return post
+
+    def auto_schedule(self, clip_refs: list[tuple[str, int]], platforms: list[str], times: list[str],
+                      start: str | None = None, per_day: int | None = None) -> list[dict]:
+        """Verteilt Clips auf freie Termine: ab `start` (Datum), täglich zu den Uhrzeiten `times`."""
+        if not times:
+            raise PostError("Bitte mindestens eine Uhrzeit angeben.")
+        slots_per_day = sorted(times)[: per_day or len(times)]
+        day = date.fromisoformat(start) if start else date.today()
+        taken = {(p["platform"], p["scheduled_at"]) for p in self._load() if p["status"] not in (CANCELLED,)}
+        created, i = [], 0
+        limit_now = now_utc() + timedelta(minutes=5)
+        for job_id, clip_id in clip_refs:
+            while True:
+                t = slots_per_day[i % len(slots_per_day)]
+                d = day + timedelta(days=i // len(slots_per_day))
+                hh, mm = (int(x) for x in t.split(":"))
+                when = datetime(d.year, d.month, d.day, hh, mm).astimezone().astimezone(timezone.utc)
+                i += 1
+                if when < limit_now or any((pf, iso(when)) in taken for pf in platforms):
+                    continue
+                break
+            created += self.create(job_id, clip_id, platforms, iso(when))
+            for pf in platforms:
+                taken.add((pf, iso(when)))
+        return created
+
+    # ------------------------------------------------------------------ Planer
+
+    def _due(self) -> dict | None:
+        settings = accounts.load_settings()
+        late = timedelta(hours=float(settings["schedule"].get("late_limit_hours", 6)))
+        now = now_utc()
+        with self.lock:
+            posts = self._load()
+            changed = False
+            for p in sorted(posts, key=lambda p: p["scheduled_at"]):
+                if p["status"] != PLANNED:
+                    continue
+                when = parse_when(p["scheduled_at"])
+                if p["platform"] == "youtube":
+                    return p  # YouTube sofort hochladen, Veröffentlichung plant YouTube
+                if when <= now:
+                    if now - when > late:
+                        p.update(status=MISSED, error=f"Termin um mehr als {late.total_seconds() / 3600:.0f} h verpasst "
+                                                      "(PC oder Cadence lief nicht). „Jetzt veröffentlichen“ holt ihn nach.")
+                        changed = True
+                        continue
+                    if changed:
+                        self._save(posts)
+                    return p
+            if changed:
+                self._save(posts)
+        return None
+
+    def _loop(self) -> None:
+        while True:
+            try:
+                post = self._due()
+                if post:
+                    self._run(post)
+                    continue
+                self.refresh_remote_status()
+            except Exception:
+                traceback.print_exc()
+            self.wake.wait(30)
+            self.wake.clear()
+
+    def _run(self, post: dict) -> None:
+        self.current = post["id"]
+        pid = post["id"]
+        try:
+            clip, job = self._clip(post["job_id"], post["clip_id"])
+            if clip.get("status") != "freigegeben":
+                raise PostError("Die Freigabe des Clips wurde zurückgenommen – Post nicht hochgeladen.")
+            video = job / clip["datei"]
+            if not video.exists():
+                raise PostError("Videodatei fehlt – bitte den Clip neu rendern.")
+            self._update(pid, status=UPLOADING, progress=0.0, error=None, title=clip.get("title"))
+            progress = lambda f: self._update(pid, progress=round(float(f), 2))  # noqa: E731
+            settings = accounts.load_settings()
+            if post["platform"] == "youtube":
+                res = youtube.upload(str(video), clip, settings["youtube"], parse_when(post["scheduled_at"]), progress)
+                status = SCHEDULED_REMOTE if res["scheduled_on_platform"] else PUBLISHED
+            else:
+                res = tiktok.publish(str(video), clip, settings["tiktok"], progress)
+                if res.get("pending"):
+                    status = PROCESSING
+                elif res.get("mode") == "inbox":
+                    status = INBOX
+                else:
+                    status = PUBLISHED
+            self._update(pid, status=status, progress=1.0, remote_id=res.get("remote_id"), url=res.get("url"),
+                         uploaded_at=iso(now_utc()), details={k: v for k, v in res.items() if k not in ("remote_id", "url")})
+        except (youtube.NeedsLogin, tiktok.NeedsLogin) as exc:
+            self._update(pid, status=FAILED, error=str(exc), needs_login=True)
+        except (PostError, youtube.YouTubeError, tiktok.TikTokError) as exc:
+            self._update(pid, status=FAILED, error=str(exc))
+        except Exception as exc:
+            traceback.print_exc()
+            self._update(pid, status=FAILED, error=f"{type(exc).__name__}: {exc}")
+        finally:
+            self.current = None
+
+    def refresh_remote_status(self) -> None:
+        """YouTube-Termine in der Vergangenheit als veröffentlicht markieren; TikTok-Verarbeitung nachfragen."""
+        with self.lock:
+            posts = self._load()
+            changed = False
+            for p in posts:
+                if p["status"] == SCHEDULED_REMOTE and parse_when(p["scheduled_at"]) <= now_utc():
+                    p["status"] = PUBLISHED
+                    changed = True
+            if changed:
+                self._save(posts)
+        for p in [p for p in self._load() if p["status"] == PROCESSING and p.get("remote_id")]:
+            try:
+                st = tiktok.check_status(p["remote_id"]).get("status")
+                if st == "PUBLISH_COMPLETE":
+                    self._update(p["id"], status=PUBLISHED)
+                elif st == "SEND_TO_USER_INBOX":
+                    self._update(p["id"], status=INBOX)
+                elif st == "FAILED":
+                    self._update(p["id"], status=FAILED, error="TikTok hat den Post bei der Verarbeitung abgelehnt.")
+            except Exception:
+                pass
