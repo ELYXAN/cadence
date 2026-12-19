@@ -14,6 +14,7 @@ Keine Zugangsdaten in dieser Datei – die liegen in `data/secrets/` (nicht vers
 | TikTok Content Posting API | Upload | noch nicht verbunden |
 | ElevenLabs | KI-Stimme (optional, kostenpflichtig) | Schlüssel in `data/secrets` |
 | Composio CLI | zentrale Tool-Schicht (Kalender, Mail …) aus dem PersonalOS-Workshop | **nicht eingerichtet** |
+| Git + GitHub (privat) | Backup & Versionierung | Repo `ELYXAN/cadence` (**privat**), Branch `main`; `data/` und Zugangsdaten sind per `.gitignore` ausgeschlossen |
 | Obsidian | optional: diesen Ordner als Vault öffnen, Links/Graph ansehen | nicht nötig für Agenten |
 
 ## Regeln

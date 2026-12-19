@@ -17,4 +17,6 @@ description: Wertet einen Chat aus, pflegt system/learnings.md und verbessert Pl
 3. Prüf `system/learnings.md` auf wiederkehrende Muster, die eine Regel oder einen Skill rechtfertigen.
 4. Zeig mir eine kurze Liste: was wohin geschrieben wird, welche Verbesserung du ableitest.
 5. Nach meinem Okay umsetzen. (Sage ich direkt „speicher alles ab“, gilt das als Okay.)
-6. Zum Schluss prüfen, ob `INDEX.md` und das Skill-Verzeichnis in `AGENTS.md` noch stimmen.
+6. Prüfen, ob `INDEX.md` und das Skill-Verzeichnis in `AGENTS.md` noch stimmen.
+7. **Backup:** Änderungen committen und ins private Repo pushen (`git add -A`, Commit mit kurzer Zusammenfassung, `git push`).
+   Vorher `git status` prüfen: keine Dateien aus `data/`, keine Zugangsdaten. Repo muss privat bleiben.

@@ -19,7 +19,6 @@
   - Idee: Cadence liest `content/playbooks/` und `content/references/` direkt in den Prompt ein
     (eine Wahrheit für Content-Regeln).
   - Idee: Statistik-Rückkanal (Plattform-Analytics → `content/pieces/` → Learnings).
-  - Git/privates GitHub-Backup einrichten.
 - **Technik:** siehe `README.md`; Fallen und Lehren in [[system/learnings]].
 - **Status:** aktiv
 
@@ -40,3 +39,4 @@
 - 2026-12-19 | Umbenannt in „Cadence“ (Logo, Texte, Starter). YouTube-Login scheiterte an Google-Test-Modus → Hinweise in App und Doku.
 - 2026-12-19 | Content OS eingerichtet (AGENTS.md, INDEX, Playbooks, Skills, Learnings).
 - 2026-12-19 | Interview: Content-OS-Dateien für Kilodawe befüllt (Trophy Hunting, Ziel Twitch-Wachstum); Pokémon-Beispiele aus Prompt/UI/Wörterbuch entfernt. Pokémon-Testjobs in `data/jobs` bleiben auf Wunsch erhalten (nur Technik-Tests).
+- 2026-12-19 | Privates GitHub-Backup eingerichtet: `ELYXAN/cadence` (privat).

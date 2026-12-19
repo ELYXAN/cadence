@@ -19,3 +19,4 @@ Format: `- JJJJ-MM-TT | Was gelernt | Warum | Was im System geändert`
 - 2026-12-19 | Kontext lag im Claude-Memory statt im Projekt | neue Chats/andere Agenten hatten ihn nicht | Content OS eingerichtet, Memory nur noch Verweis ([[decisions/2026-12-19-content-os-integrieren]])
 - 2026-12-19 | Antworten kurz, scanbar, Essenz zuerst; Rückfragen erwünscht | Wunsch des Users | SOUL.md „Antworten“
 - 2026-12-19 | Pokémon-Material war nur Test, echter Content ist Trophy Hunting (Kilodawe) | Korrektur des Users | kanal.md, USER.md, Prompt-Beispiele, Wörterbuch, Long-Form-Platzhalter
+- 2026-12-19 | Ohne Backup wäre bei Datenverlust alles weg | Wunsch des Users | privates GitHub-Repo; Retro committet und pusht automatisch (skills/retro)
