@@ -1,0 +1,22 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+.env
+.venv-tts/
+node_modules/
+web/dist/
+*.log
+
+# Content OS: Roh-Inbox nicht versionieren (Ordner bleibt über .gitkeep)
+inbox/*
+!inbox/.gitkeep
+
+# Zugangsdaten niemals versionieren
+client_secret*.json
+*.pem
+*.key
+.env.*
+.claude/settings.local.json
+.obsidian/workspace*.json
+Thumbs.db

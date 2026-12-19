@@ -1,0 +1,228 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Copy, KeyRound, LogIn, Unplug, Upload } from "lucide-react";
+import { api } from "../api.js";
+import { toast } from "../toast.js";
+import { PlatformIcon } from "./Status.jsx";
+import VoiceSettings from "./VoiceSettings.jsx";
+import ShortsSettings from "./ShortsSettings.jsx";
+
+const YT_CATEGORIES = [
+  ["20", "Gaming"],
+  ["22", "Menschen & Blogs"],
+  ["24", "Unterhaltung"],
+  ["23", "Comedy"],
+  ["27", "Bildung"],
+  ["28", "Wissenschaft & Technik"],
+  ["17", "Sport"],
+  ["10", "Musik"],
+];
+
+const TT_PRIVACY = {
+  PUBLIC_TO_EVERYONE: "Öffentlich",
+  MUTUAL_FOLLOW_FRIENDS: "Freunde",
+  FOLLOWER_OF_CREATOR: "Follower",
+  SELF_ONLY: "Nur ich (privat)",
+};
+
+export default function Accounts({ query }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(query?.tiktok_error || null);
+  const [notice, setNotice] = useState(query?.tiktok === "ok" ? "TikTok ist verbunden." : null);
+  const [ttKey, setTtKey] = useState("");
+  const [ttSecret, setTtSecret] = useState("");
+  const [creator, setCreator] = useState(null);
+  const fileRef = useRef(null);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await api.accounts());
+    } catch (e) {
+      setError(e.message);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const tiktokConnected = data?.tiktok.connected;
+  useEffect(() => {
+    if (tiktokConnected) api.tiktokCreator().then(setCreator).catch(() => setCreator(null));
+  }, [tiktokConnected]);
+
+  const act = async (fn, okText) => {
+    setError(null);
+    setNotice(null);
+    try {
+      await fn();
+      if (okText) toast(okText);
+      await load();
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+
+  const setSetting = (section, key, value) =>
+    act(async () => {
+      await api.saveSettings({ [section]: { [key]: value } });
+    });
+
+  if (!data) return <div className="page muted">Lade …</div>;
+  const { youtube: yt, tiktok: tt, settings } = data;
+  const ttOptions = creator?.privacy_level_options || Object.keys(TT_PRIVACY);
+
+  return (
+    <div className="page narrow">
+      <header className="page-head">
+        <h1>Konten</h1>
+        <p className="muted">Verbinde YouTube und TikTok, damit freigegebene Clips automatisch hochgeladen werden. Zugangsdaten bleiben auf diesem PC (Ordner data\secrets).</p>
+      </header>
+      {error && <div className="banner error">{error}</div>}
+      {notice && <div className="banner ok">{notice}</div>}
+
+      {/* ---------------- YouTube ---------------- */}
+      <section className="card account-card">
+        <div className="account-head">
+          <PlatformIcon platform="youtube" size={40} />
+          <div>
+            <h2>YouTube Shorts</h2>
+            <div className="muted small">
+              {yt.connected ? <>Verbunden{yt.channel ? <> mit <a href={yt.channel_url} target="_blank" rel="noreferrer">{yt.channel}</a></> : ""}</> : yt.configured ? "Eingerichtet, noch nicht verbunden" : "Noch nicht eingerichtet"}
+            </div>
+          </div>
+          <span className={`badge push ${yt.connected ? "ok" : "muted"}`}>{yt.connected ? "Verbunden" : "Nicht verbunden"}</span>
+        </div>
+
+        <ol className="setup-steps">
+          <li className={yt.configured ? "done" : ""}>
+            <strong>Google-Projekt und OAuth-Client anlegen.</strong> In der <a href="https://console.cloud.google.com/" target="_blank" rel="noreferrer">Google Cloud Console</a> ein Projekt anlegen, die „YouTube Data API v3“ aktivieren, den OAuth-Zustimmungsbildschirm (Typ „Extern“) einrichten und dich selbst als Testnutzer eintragen. Dann unter „Anmeldedaten“ einen OAuth-Client vom Typ <em>Desktop-App</em> erstellen und die JSON-Datei herunterladen.
+          </li>
+          <li className={yt.configured ? "done" : ""}>
+            <strong>JSON-Datei hier hochladen.</strong>{" "}
+            <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={(e) => e.target.files[0] && act(() => api.youtubeClientSecret(e.target.files[0]), "OAuth-Client gespeichert.")} />
+            <button className="btn sm" onClick={() => fileRef.current?.click()}><Upload size={14} />{yt.configured ? "Andere Datei wählen" : "Datei wählen"}</button>
+          </li>
+          <li className={yt.connected ? "done" : ""}>
+            <strong>Mit deinem Kanal verbinden.</strong> Es öffnet sich ein Google-Fenster im Browser. Weil die App ungeprüft ist, zeigt Google eine Warnung: „Erweitert“ → „Weiter zu …“.{" "}
+            {yt.connecting ? (
+              <span className="muted">Warte auf den Login im Browser …</span>
+            ) : (
+              <button className="btn sm primary" disabled={!yt.configured} onClick={() => act(api.youtubeConnect)}><LogIn size={14} />
+                {yt.connected ? "Neu verbinden" : "Verbinden"}
+              </button>
+            )}
+          </li>
+        </ol>
+        {yt.connect_error && <div className="error-text small">{yt.connect_error}</div>}
+        {!yt.connected && yt.configured && (
+          <div className="hint">
+            <strong>„Zugriff blockiert … Fehler 403: access_denied“?</strong> Deine Google-App ist im Test-Modus und dein
+            Konto ist noch nicht freigeschaltet. In der <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noreferrer">Google Cloud Console → Google Auth Platform → Zielgruppe</a> unter
+            <em> Testnutzer</em> die Google-Adresse eintragen, mit der du dich anmeldest (das Konto, das den Kanal verwaltet).
+            Alternativ dort <em>„App veröffentlichen“</em> (In Produktion) – dann läuft der Login auch nicht nach 7 Tagen ab.
+          </div>
+        )}
+        <div className="hint">Solange die Google-App im Status „Testing“ ist, läuft der Login nach 7 Tagen ab. Dann hier auf „Neu verbinden“ klicken. YouTube erlaubt 100 Uploads pro Tag.</div>
+
+        <div className="form-grid settings">
+          <label>
+            <span>Sichtbarkeit</span>
+            <select value={settings.youtube.privacy} onChange={(e) => setSetting("youtube", "privacy", e.target.value)}>
+              <option value="public">Öffentlich</option>
+              <option value="unlisted">Nicht gelistet</option>
+              <option value="private">Privat</option>
+            </select>
+          </label>
+          <label>
+            <span>Kategorie</span>
+            <select value={settings.youtube.category_id} onChange={(e) => setSetting("youtube", "category_id", e.target.value)}>
+              {YT_CATEGORIES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={settings.youtube.made_for_kids} onChange={(e) => setSetting("youtube", "made_for_kids", e.target.checked)} />
+            <span>Speziell für Kinder</span>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={settings.youtube.notify_subscribers} onChange={(e) => setSetting("youtube", "notify_subscribers", e.target.checked)} />
+            <span>Abonnenten benachrichtigen</span>
+          </label>
+        </div>
+        {yt.connected && (
+          <button className="btn ghost sm danger" onClick={() => act(api.youtubeDisconnect, "YouTube getrennt.")}><Unplug size={14} />YouTube trennen</button>
+        )}
+      </section>
+
+      {/* ---------------- TikTok ---------------- */}
+      <section className="card account-card">
+        <div className="account-head">
+          <PlatformIcon platform="tiktok" size={40} />
+          <div>
+            <h2>TikTok</h2>
+            <div className="muted small">
+              {tt.connected ? <>Verbunden als <strong>@{tt.username || creator?.creator_username || "?"}</strong></> : tt.configured ? "App eingerichtet, noch nicht verbunden" : "Noch nicht eingerichtet"}
+            </div>
+          </div>
+          <span className={`badge push ${tt.connected ? "ok" : "muted"}`}>{tt.connected ? "Verbunden" : "Nicht verbunden"}</span>
+        </div>
+
+        <ol className="setup-steps">
+          <li className={tt.configured ? "done" : ""}>
+            <strong>TikTok-Entwickler-App anlegen.</strong> Auf <a href="https://developers.tiktok.com/" target="_blank" rel="noreferrer">developers.tiktok.com</a> eine App erstellen (Plattform <em>Desktop</em>), die Produkte „Login Kit“ und „Content Posting API“ hinzufügen und dort „Direct Post“ einschalten. Scopes: <code>user.info.basic</code>, <code>video.publish</code>, <code>video.upload</code>. Als Redirect-URI genau das hier eintragen:
+            <div className="copy-row">
+              <code>{tt.redirect_uri}</code>
+              <button className="btn ghost sm" onClick={() => { navigator.clipboard?.writeText(tt.redirect_uri); toast("Redirect-URI kopiert"); }}><Copy size={14} />Kopieren</button>
+            </div>
+          </li>
+          <li className={tt.configured ? "done" : ""}>
+            <strong><KeyRound size={14} className="inline-ico" /> Client Key und Client Secret eintragen.</strong>
+            <div className="inline-form">
+              <input placeholder={tt.configured ? `Client Key (gespeichert: ${tt.client_key_hint})` : "Client Key"} value={ttKey} onChange={(e) => setTtKey(e.target.value)} />
+              <input placeholder="Client Secret" type="password" value={ttSecret} onChange={(e) => setTtSecret(e.target.value)} />
+              <button className="btn sm" disabled={!ttKey || !ttSecret} onClick={() => act(async () => { await api.tiktokApp(ttKey, ttSecret); setTtKey(""); setTtSecret(""); }, "TikTok-App gespeichert.")}>Speichern</button>
+            </div>
+          </li>
+          <li className={tt.connected ? "done" : ""}>
+            <strong>Mit deinem TikTok-Konto verbinden.</strong>{" "}
+            <a className={`btn sm primary ${tt.configured ? "" : "disabled"}`} href={tt.configured ? "/api/accounts/tiktok/login" : undefined}><LogIn size={14} />
+              {tt.connected ? "Neu verbinden" : "Verbinden"}
+            </a>
+          </li>
+        </ol>
+        <div className="hint">Bis TikTok deine App geprüft hat (Audit), sind Direkt-Posts nur für dich sichtbar („Nur ich“). Das Audit beantragst du im TikTok-Entwicklerportal. TikTok hat keine eigene Planungsfunktion: Zum Termin müssen PC und Cadence laufen.</div>
+
+        <div className="form-grid settings">
+          <label>
+            <span>Art des Uploads</span>
+            <select value={settings.tiktok.mode} onChange={(e) => setSetting("tiktok", "mode", e.target.value)}>
+              <option value="direct">Direkt veröffentlichen</option>
+              <option value="inbox">Als Entwurf ins TikTok-Postfach (du postest in der App)</option>
+            </select>
+          </label>
+          <label>
+            <span>Sichtbarkeit (Direkt-Post)</span>
+            <select value={settings.tiktok.privacy} onChange={(e) => setSetting("tiktok", "privacy", e.target.value)}>
+              {ttOptions.map((o) => <option key={o} value={o}>{TT_PRIVACY[o] || o}</option>)}
+            </select>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={settings.tiktok.disable_comment} onChange={(e) => setSetting("tiktok", "disable_comment", e.target.checked)} />
+            <span>Kommentare deaktivieren</span>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={settings.tiktok.is_aigc} onChange={(e) => setSetting("tiktok", "is_aigc", e.target.checked)} />
+            <span>Als KI-generiert kennzeichnen</span>
+          </label>
+        </div>
+        {tt.connected && (
+          <button className="btn ghost sm danger" onClick={() => act(api.tiktokDisconnect, "TikTok getrennt.")}><Unplug size={14} />TikTok trennen</button>
+        )}
+      </section>
+
+      <ShortsSettings data={data} onReload={load} />
+      <VoiceSettings data={data} onReload={load} />
+    </div>
+  );
+}

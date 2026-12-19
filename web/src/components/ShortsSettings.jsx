@@ -1,0 +1,78 @@
+import { useState } from "react";
+import { Megaphone } from "lucide-react";
+import { api } from "../api.js";
+import { toast } from "../toast.js";
+
+const PLATFORMS = [
+  ["youtube", "YouTube", "@deinkanal"],
+  ["twitch", "Twitch", "deinname"],
+  ["tiktok", "TikTok", "@deinname"],
+  ["instagram", "Instagram", "@deinname"],
+  ["x", "X", "@deinname"],
+  ["kick", "Kick", "deinname"],
+];
+
+export const ANIMATIONS = [
+  ["jump", "Jump – Zeile springt von unten rein"],
+  ["pop", "Pop – springt federnd auf"],
+  ["bounce", "Bounce – gleitet von unten rein"],
+  ["typewriter", "Typewriter – Wort für Wort"],
+  ["karaoke", "Karaoke – ruhig, Wort wird eingefärbt"],
+  ["minimal", "Minimal – ohne Effekte"],
+];
+
+/** Shorts-Voreinstellungen: Socials-Einblendung, Standard-Animation. */
+export default function ShortsSettings({ data, onReload }) {
+  const s = data.settings.shorts;
+  const [handles, setHandles] = useState(s.socials);
+  const [text, setText] = useState(s.socials_text);
+
+  const save = async (patch, msg) => {
+    try {
+      await api.saveSettings({ shorts: patch });
+      if (msg) toast(msg);
+      onReload();
+    } catch (e) {
+      toast(e.message, "error");
+    }
+  };
+
+  return (
+    <section className="card account-card">
+      <div className="account-head">
+        <Megaphone size={20} />
+        <div>
+          <h2>Shorts – Socials & Standard</h2>
+          <p className="muted small">Am Ende jedes Shorts deine Kanäle einblenden. Leere Felder werden nicht angezeigt.</p>
+        </div>
+      </div>
+      <label className="switch-row compact">
+        <input type="checkbox" className="switch" checked={s.socials_on} onChange={(e) => save({ socials_on: e.target.checked })} />
+        <span><strong>Socials einblenden</strong><span className="muted small block">Gilt für neue Renderings; beim Anlegen eines Jobs einzeln abschaltbar</span></span>
+      </label>
+      <div className="form-grid settings">
+        {PLATFORMS.map(([k, label, ph]) => (
+          <label key={k} className="field"><span>{label}</span>
+            <input value={handles[k] || ""} placeholder={ph}
+              onChange={(e) => setHandles({ ...handles, [k]: e.target.value })}
+              onBlur={() => handles[k] !== s.socials[k] && save({ socials: handles }, "Gespeichert")} />
+          </label>
+        ))}
+        <label className="field"><span>Überschrift</span>
+          <input value={text} onChange={(e) => setText(e.target.value)} onBlur={() => text !== s.socials_text && save({ socials_text: text }, "Gespeichert")} />
+        </label>
+        <label className="field"><span>Wann</span>
+          <select value={s.socials_mode} onChange={(e) => save({ socials_mode: e.target.value })}>
+            <option value="overlay">Über die letzten Sekunden (empfohlen – Clip läuft weiter, Loop bleibt)</option>
+            <option value="outro">Kurzer Abspann danach (2,5 s, Bild abgedunkelt)</option>
+          </select>
+        </label>
+        <label className="field"><span>Standard-Animation der Untertitel</span>
+          <select value={s.animation} onChange={(e) => save({ animation: e.target.value })}>
+            {ANIMATIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </label>
+      </div>
+    </section>
+  );
+}

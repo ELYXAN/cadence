@@ -1,0 +1,150 @@
+// Kleine Hülle um die REST-API des Python-Backends.
+
+async function request(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      const data = await res.json();
+      detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+    } catch {
+      /* keine JSON-Antwort */
+    }
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+export const api = {
+  config: () => request("GET", "/api/config"),
+  jobs: () => request("GET", "/api/jobs"),
+  job: (id) => request("GET", `/api/jobs/${encodeURIComponent(id)}`),
+  createJob: (data) => request("POST", "/api/jobs", data),
+  deleteJob: (id) => request("DELETE", `/api/jobs/${encodeURIComponent(id)}`),
+  restart: (id) => request("POST", `/api/jobs/${encodeURIComponent(id)}/restart`),
+  resuggest: (id) => request("POST", `/api/jobs/${encodeURIComponent(id)}/suggest`),
+  render: (id, clipIds = null) => request("POST", `/api/jobs/${encodeURIComponent(id)}/render`, { clip_ids: clipIds }),
+  updateClip: (id, clipId, patch) => request("PATCH", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}`, patch),
+  ytInfo: (url) => request("POST", "/api/download/info", { url }),
+  ytDownload: (url, quality, rights) => request("POST", "/api/download", { url, quality, rights }),
+  ytStatus: (id) => request("GET", `/api/download/${id}`),
+  probe: (path) => request("GET", `/api/probe?path=${encodeURIComponent(path)}`),
+  browse: (path, audio = false) => request("GET", `/api/browse?${path ? `path=${encodeURIComponent(path)}&` : ""}${audio ? "audio=true" : ""}`),
+
+  accounts: () => request("GET", "/api/accounts"),
+  saveSettings: (patch) => request("PUT", "/api/settings", patch),
+  youtubeConnect: () => request("POST", "/api/accounts/youtube/connect"),
+  youtubeDisconnect: () => request("POST", "/api/accounts/youtube/disconnect"),
+  youtubeClientSecret: async (file) => {
+    const res = await fetch("/api/accounts/youtube/client-secret", { method: "POST", body: await file.text() });
+    if (!res.ok) throw new Error((await res.json()).detail || "Fehler");
+    return res.json();
+  },
+  tiktokApp: (client_key, client_secret) => request("PUT", "/api/accounts/tiktok/app", { client_key, client_secret }),
+  tiktokCreator: () => request("GET", "/api/accounts/tiktok/creator"),
+  tiktokDisconnect: () => request("POST", "/api/accounts/tiktok/disconnect"),
+
+  youtubeApiKey: (key) => request("PUT", "/api/accounts/youtube-api-key", { key }),
+  styles: () => request("GET", "/api/styles"),
+  style: (id) => request("GET", `/api/styles/${id}`),
+  createStyle: (name) => request("POST", "/api/styles", { name }),
+  updateStyle: (id, patch) => request("PUT", `/api/styles/${id}`, patch),
+  deleteStyle: (id) => request("DELETE", `/api/styles/${id}`),
+  addStyleChannel: (id, channel) => request("POST", `/api/styles/${id}/channels`, { channel }),
+  removeStyleChannel: (id, channelId) => request("DELETE", `/api/styles/${id}/channels/${channelId}`),
+  setStyleFolder: (id, path, max_videos = 12) => request("PUT", `/api/styles/${id}/folder`, { path, max_videos }),
+  analyzeStyle: (id) => request("POST", `/api/styles/${id}/analyze`),
+  defaultStyle: (id) => request("POST", `/api/styles/${id}/default`),
+
+  projects: () => request("GET", "/api/projects"),
+  project: (id) => request("GET", `/api/projects/${id}`),
+  createProject: (data) => request("POST", "/api/projects", data),
+  updateProject: (id, patch) => request("PATCH", `/api/projects/${id}`, patch),
+  regenerateScript: (id) => request("POST", `/api/projects/${id}/script`),
+  produceProject: (id) => request("POST", `/api/projects/${id}/produce`),
+  deleteProject: (id) => request("DELETE", `/api/projects/${id}`),
+  shortsFromProject: (id, layout, count) => request("POST", `/api/projects/${id}/shorts`, { layout, count }),
+  voices: () => request("GET", "/api/voices"),
+  elevenlabsKey: (key) => request("PUT", "/api/accounts/elevenlabs", { key }),
+  removeElevenlabs: () => request("DELETE", "/api/accounts/elevenlabs"),
+  elevenlabsModels: () => request("GET", "/api/elevenlabs/models"),
+  previewVoice: async (voice, text) => {
+    const res = await fetch("/api/voices/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ voice, text }) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Hörprobe fehlgeschlagen");
+    return URL.createObjectURL(await res.blob());
+  },
+  createVoice: (data) => request("POST", "/api/voices", data),
+  deleteVoice: (id) => request("DELETE", `/api/voices/${id}`),
+
+  posts: (jobId) => request("GET", `/api/posts${jobId ? `?job_id=${encodeURIComponent(jobId)}` : ""}`),
+  createPost: (data) => request("POST", "/api/posts", data),
+  autoSchedule: (data) => request("POST", "/api/posts/auto", data),
+  cancelPost: (id) => request("POST", `/api/posts/${id}/cancel`),
+  retryPost: (id, now = false) => request("POST", `/api/posts/${id}/retry${now ? "?now=true" : ""}`),
+  reschedulePost: (id, scheduled_at) => request("POST", `/api/posts/${id}/reschedule`, { scheduled_at }),
+};
+
+// Datum für <input type="datetime-local"> (lokale Zeit, ohne Zeitzone)
+export function toLocalInput(date) {
+  const d = new Date(date);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function formatDateTime(iso) {
+  return new Date(iso).toLocaleString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+}
+
+export const fileUrl = (jobId, path, params = "") =>
+  `/api/jobs/${encodeURIComponent(jobId)}/files/${path.split("/").map(encodeURIComponent).join("/")}${params}`;
+
+export const sourceUrl = (jobId) => `/api/jobs/${encodeURIComponent(jobId)}/source`;
+
+// Hochladen mit Fortschritt (fetch kann keinen Upload-Fortschritt melden).
+export function uploadFile(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/upload");
+    xhr.setRequestHeader("X-Filename", file.name);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve(JSON.parse(xhr.responseText));
+      else {
+        let msg = xhr.statusText;
+        try {
+          msg = JSON.parse(xhr.responseText).detail;
+        } catch {
+          /* ignorieren */
+        }
+        reject(new Error(msg || "Upload fehlgeschlagen"));
+      }
+    };
+    xhr.onerror = () => reject(new Error("Upload fehlgeschlagen"));
+    xhr.send(file);
+  });
+}
+
+export function formatTime(sec) {
+  if (sec == null || Number.isNaN(sec)) return "–";
+  const m = Math.floor(sec / 60);
+  const s = sec - m * 60;
+  return `${m}:${s.toFixed(1).padStart(4, "0")}`;
+}
+
+export function parseTime(text) {
+  const t = String(text).trim().replace(",", ".");
+  if (!t) return NaN;
+  const parts = t.split(":").map(Number);
+  if (parts.some(Number.isNaN)) return NaN;
+  return parts.reduce((acc, p) => acc * 60 + p, 0);
+}
+
+export function formatSize(bytes) {
+  if (!bytes) return "";
+  const gb = bytes / 1024 ** 3;
+  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
+}
