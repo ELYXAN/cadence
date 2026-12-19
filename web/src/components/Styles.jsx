@@ -267,7 +267,7 @@ function StyleDetail({ styleId, defaults, hasKey, onChange, onDeleted }) {
                   </select></label>
                 <label className="field"><span>Animation</span>
                   <select value={sub.animation || "jump"} onChange={(e) => act(() => api.updateStyle(styleId, { subtitles: { animation: e.target.value } }))}>
-                    <option value="jump">Jump</option><option value="pop">Pop</option><option value="bounce">Bounce</option><option value="typewriter">Typewriter</option><option value="karaoke">Karaoke</option><option value="minimal">Minimal</option>
+                    <option value="clean">Clean</option><option value="jump">Jump</option><option value="pop">Pop</option><option value="bounce">Bounce</option><option value="typewriter">Typewriter</option><option value="karaoke">Karaoke</option><option value="minimal">Minimal</option>
                   </select></label>
                 <label className="field"><span>Schrift</span>
                   <select value={sub.font || "Arial Black"} onChange={(e) => act(() => api.updateStyle(styleId, { subtitles: { font: e.target.value } }))}>

@@ -968,3 +968,29 @@ a.ref-card { text-decoration: none; color: inherit; }
 .sb-actions { display: flex; gap: 8px; }
 .sb-shot.continued .sb-frame { border-style: dashed; }
 .sb-cont { font-size: 10.5px; color: var(--text-3); }
+.sb-hookpanel { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 320px; max-width: 640px; }
+.sb-hookrow { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sb-hookrow input { height: 30px; flex: 1; }
+.sb-hookrow .ellipsis { flex: 1; min-width: 0; }
+.sb-hooklabel { width: 72px; flex: none; font-size: 12px; font-weight: 500; color: var(--text-2); }
+.sentence-list { display: flex; flex-direction: column; gap: 2px; max-height: 420px; overflow-y: auto; }
+.sentence { display: grid; grid-template-columns: 28px 44px 1fr 44px auto; align-items: center; gap: 8px; padding: 6px; border-radius: var(--r-sm); font-size: 13px; }
+.sentence:hover { background: var(--hover); }
+.sentence.inside .sentence-time { color: var(--text); }
+.sentence-time { color: var(--text-3); font-variant-numeric: tabular-nums; font-size: 12px; }
+.sentence-len { font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.mg-panel { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); }
+.mg-grid { display: flex; flex-direction: column; gap: 10px; }
+.mg-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.mg-row input { flex: 1; min-width: 120px; }
+.sb-mg { position: absolute; left: 5px; right: 5px; top: 30%; padding: 2px 4px; border-radius: 4px; background: rgba(239, 68, 68, 0.85); color: #fff; font-size: 9.5px; font-weight: 600; text-align: center; }
+.sb-mg + .sb-mg { top: calc(30% + 20px); }
+.clip-timeline { display: flex; flex-direction: column; gap: 5px; margin-bottom: 14px; }
+.ct-head { display: flex; justify-content: space-between; }
+.ct-track { position: relative; height: 16px; border-radius: var(--r-xs); background: var(--surface); border: 1px solid var(--border); }
+.ct-clip { position: absolute; top: 2px; bottom: 2px; border: 0; border-radius: 3px; background: var(--text-2); cursor: pointer; padding: 0; }
+.ct-clip:hover { background: var(--text); }
+.ct-clip.freigegeben { background: var(--ok); }
+.ct-clip.verworfen { background: var(--surface-3); }
+.ct-clip.gerendert { background: var(--info); }
+.ct-scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }

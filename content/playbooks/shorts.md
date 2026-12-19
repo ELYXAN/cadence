@@ -7,10 +7,12 @@ dieser Regeln automatisch um (Prompt in `cadence/highlights.py`, Renderer in `re
 wenn sich hier eine Regel ändert, prüfen, ob der Code nachgezogen werden muss.
 
 ## Hook (erste 1–3 Sekunden)
-- Muss **ohne Szene-Vorwissen** verständlich sein – Ziel sind neue Zuschauer, nicht nur Hardcore-Hunter.
-- Kanal ist unbekannt → **Bait-Hook**: kontroverse, steile oder provokante Aussage vorneweg
-  („X ist komplett überbewertet“, „Das macht jeder falsch“). Ganzer Satz, 1,5–6 s.
-- Hook-Text als Einblendung: max. 7 Wörter, These oder provokante Frage, reizt zum Kommentieren.
+- **Stand 2026-12-19: Hooks sind standardmäßig aus.** Kein automatischer Teaser, kein Hook-Banner. Pro Clip im
+  Storyboard selbst entscheiden: „Stelle wählen“ (Satz als Einstieg) und optional einen Hook-Text setzen.
+- Der Clip selbst muss trotzdem stark beginnen: direkt in der Aussage/Situation, **ohne Szene-Vorwissen**
+  verständlich – Ziel sind neue Zuschauer, nicht nur Hardcore-Hunter.
+- Wenn ein Einstieg gesetzt wird: ganzer, für sich verständlicher Satz, 1,5–6 s, gern steil oder emotional.
+- Hook-Text (falls gesetzt): max. 7 Wörter, These oder provokante Frage.
 - Zuspitzen ja, aber **durch den Clip gedeckt** – keine erfundenen Fakten, keine falschen Behauptungen über reale Personen.
 - **Kein harter Schnitt** nach dem Hook → weiche Überblendung in den Clip.
 - Kein „Hallo“, kein Kontext-Aufbau vor dem Hook.
@@ -21,9 +23,20 @@ wenn sich hier eine Regel ändert, prüfen, ob der Code nachgezogen werden muss.
 - Faustregel: etwa alle 3 Sekunden sollte sich etwas im Bild tun (Schnitt, Einblendung, Zoom). In Cadence über den Stil: „Schnitt/Tempo“ → Punch-in-Zooms (z. B. alle 3 s, ~8–10 %).
 
 ## Untertitel
+- Standard-Look **„Clean“** (aus [[content/references/shorts-untertitel]]): 1–2 Wörter, fette Grotesk,
+  Großbuchstaben, ohne Kommas/Punkte, weiß mit feiner Kontur + weichem Schatten; Schlüsselwort allein auf einem
+  Farbbalken.
 - Springen sichtbar rein (Animation „Jump“) – hält Aufmerksamkeit.
 - Schlüsselwörter (Zahlen, Emotionen, Pointe) farbig und größer; laute Momente sparsam betonen.
 - **Keine blinkenden Effektebenen** (Glow, das bei jedem Wort an/aus geht) – wirkt wie Flackern.
+
+## Motion Graphics
+- **Stand 2026-12-19: v1 (Kernaussage mit Blur, Zähler-Karte, rote Kreise) gefiel nicht – Video ohne war besser.**
+  Standardmäßig aus. Neue Effekte erst nach Referenzen mit sichtbarer Animation bauen.
+- **Sparsam und gezielt:** max. eine Kernaussage, eine Zahl, zwei markierte Wörter pro Short – sie sollen eine
+  Aussage verstärken, nicht dauernd laufen. (Umgesetzt in Cadence, Vorschlag durch die KI, im Storyboard prüfen.)
+- Kernaussage = der Satz, der hängen bleiben soll; Zähler-Karte nur für markante Zahlen (Tode, Stunden, Prozent);
+  Rot nur als einzige Akzentfarbe (umkreisen = wichtig, durchstreichen = widerlegt/„eben nicht“).
 
 ## Ende
 - Ziel ist Twitch-Wachstum → Socials-Einblendung mit **Twitch zuerst**; wo passend, Hinweis auf den Stream.

@@ -154,6 +154,24 @@ def render(job_id: str, body: RenderIn):
         raise _err(exc)
 
 
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/motion")
+def suggest_motion(job_id: str, clip_id: int):
+    try:
+        return jobs().suggest_motion(job_id, clip_id)
+    except JobError as exc:
+        raise _err(exc)
+    except Exception as exc:  # LLM-Fehler
+        raise HTTPException(400, str(exc)[:500])
+
+
+@app.get("/api/jobs/{job_id}/sentences")
+def job_sentences(job_id: str, start: float = 0, end: float = 1e9):
+    try:
+        return jobs().sentences(job_id, start, end)
+    except JobError as exc:
+        raise _err(exc)
+
+
 @app.get("/api/jobs/{job_id}/clips/{clip_id}/storyboard")
 def clip_storyboard(job_id: str, clip_id: int):
     """Storyboard eines Clips: Einstellungen, Schnitte, Zooms, Standbilder (dauert beim ersten Mal einige Sekunden)."""

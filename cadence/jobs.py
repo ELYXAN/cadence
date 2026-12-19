@@ -21,7 +21,7 @@ from .transcribe import transcribe
 
 RUNNING = {"wartet", "transkribiert", "sucht clips", "rendert"}
 EDITABLE_CLIP_FIELDS = {"title", "description", "hashtags", "start", "end", "status", "hook", "hook_text",
-                        "emphasis", "teaser", "teaser_aus"}
+                        "emphasis", "teaser", "teaser_aus", "teaser_manuell", "hook_text_manuell", "motion"}
 CLIP_STATES = {"vorgeschlagen", "gerendert", "freigegeben", "verworfen"}
 
 
@@ -114,7 +114,20 @@ class JobManager:
         log = d / "log.txt"
         meta["log"] = log.read_text(encoding="utf-8").splitlines()[-log_lines:] if log.exists() else []
         meta["queue_position"] = self._queue_position(job_id)
+        if not meta.get("duration") and (d / "transcript.json").exists():
+            meta["duration"] = self._store_duration(job_id, d)
         return meta
+
+    def _store_duration(self, job_id: str, d: Path) -> float | None:
+        """Videolänge (aus dem Transkript) einmalig im Job merken – für die Zeitleiste der Clips."""
+        try:
+            tr = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
+            dur = float(tr.get("duration") or (tr["segments"][-1]["end"] if tr.get("segments") else 0))
+        except (OSError, ValueError, KeyError, IndexError):
+            return None
+        if dur:
+            self._set(job_id, duration=round(dur, 1))
+        return dur or None
 
     def _queue_position(self, job_id: str) -> int | None:
         if self.current == job_id:
@@ -164,6 +177,28 @@ class JobManager:
         self._log(job_id, f"Stil geändert: {sid}")
         return self.get_job(job_id, log_lines=0)
 
+    def suggest_motion(self, job_id: str, clip_id: int) -> dict:
+        """KI schlägt Motion Graphics für einen bestehenden Clip vor (kleiner Claude-Aufruf)."""
+        from . import motion
+        from .transcribe import all_words
+        d = self.job_dir(job_id)
+        tr = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
+        clip = next((c for c in self._clips(d) if c["id"] == clip_id), None)
+        if clip is None:
+            raise JobError(f"Clip {clip_id} nicht gefunden")
+        m = motion.suggest(clip, all_words(tr))
+        return self.update_clip(job_id, clip_id, {"motion": m})
+
+    def sentences(self, job_id: str, start: float, end: float) -> list[dict]:
+        """Sätze aus dem Transkript (für die eigene Hook-Auswahl)."""
+        d = self.job_dir(job_id)
+        tr = d / "transcript.json"
+        if not tr.exists():
+            raise JobError("Noch kein Transkript.")
+        segs = json.loads(tr.read_text(encoding="utf-8"))["segments"]
+        return [{"start": round(s["start"], 2), "end": round(s["end"], 2), "text": s["text"].strip()}
+                for s in segs if s["end"] > start and s["start"] < end and s["text"].strip()]
+
     def storyboard(self, job_id: str, clip_id: int) -> dict:
         """Schnittplan + Standbilder eines Clips (ohne Rendern, ohne KI). Siehe storyboard.py."""
         from . import accounts, storyboard
@@ -179,7 +214,7 @@ class JobManager:
             raise JobError("Noch kein Transkript – bitte warten, bis die Vorschläge da sind.")
         words = pipeline.mark_loud_words(all_words(json.loads(tr.read_text(encoding="utf-8"))), d / "audio.json")
         shorts = accounts.load_settings()["shorts"]
-        opts = meta.get("shorts_opts") or {k: shorts[k] for k in ("hook_text", "teaser", "jumpcuts", "progress_bar")}
+        opts = meta.get("shorts_opts") or {k: shorts[k] for k in ("hook_text", "teaser", "jumpcuts", "progress_bar", "motion")}
         try:
             return storyboard.build(d, Path(meta["video"]), clip, words, meta["layout"], opts, self._cut_style(meta),
                                     facecam=meta.get("facecam"), audio_track=meta.get("render_track"),
@@ -227,6 +262,10 @@ class JobManager:
             for key in ("hook_text", "emphasis", "teaser", "teaser_aus"):
                 if key in patch and patch[key] != clip.get(key):
                     clip["veraendert"] = True  # sichtbare Änderung → neu rendern
+            if "motion" in patch:
+                from . import motion
+                patch["motion"] = motion.clean(patch["motion"])
+                clip["veraendert"] = True
             if isinstance(patch.get("emphasis"), str):
                 patch["emphasis"] = [e.strip() for e in patch["emphasis"].split(",") if e.strip()]
             if patch.get("start", clip["start"]) >= patch.get("end", clip["end"]):

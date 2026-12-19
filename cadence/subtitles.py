@@ -7,6 +7,8 @@ Wenige Wörter pro Einblendung, aktives Wort hervorgehoben, dazu Animationen:
   typewriter – Wörter erscheinen nacheinander mit kleinem Pop
   karaoke    – ruhig, aktives Wort wird eingefärbt
   minimal    – schlicht, ohne Animation
+  clean      – modern/clean (Referenz „Shorts – Untertitel“): 1–2 Wörter, fette Grotesk, Großbuchstaben, weiß mit
+               feiner Kontur + weichem Schatten; Schlüsselwort steht allein auf einem Farbbalken (dunkle Schrift)
 Betonte Wörter (Schlüsselwörter, laute Stellen) bekommen eine zweite Farbe, werden größer und wackeln kurz.
 """
 from __future__ import annotations
@@ -22,7 +24,8 @@ HIGHLIGHT = "&H0000E5FF&"  # ASS-Farben sind BGR: kräftiges Gelb
 FONT = "Arial Black"
 FONT_SIZE = 84
 FONTS = ["Arial Black", "Impact", "Segoe UI Black", "Bahnschrift", "Verdana"]
-ANIMATIONS = ["jump", "pop", "bounce", "typewriter", "karaoke", "minimal"]
+ANIMATIONS = ["jump", "pop", "bounce", "typewriter", "karaoke", "minimal", "clean"]
+CLEAN_FONTS = ("Segoe UI Black", "Bahnschrift")  # moderne Grotesk; andere Schriften passen nicht zum Clean-Look
 
 # vertikale Position der Untertitel je Layout (Mitte der Zeile, in Pixeln)
 POSITION_Y = {"face": 1340, "center": 1340, "fit": 1500, "gaming": 690}
@@ -96,7 +99,7 @@ def _is_emphasis(word: dict, emph: set[str]) -> bool:
 def write_ass(words: list[dict], clip_start: float, clip_end: float, out: Path, layout: str = "face",
               style: dict | None = None, width: int = OUT_W, height: int = OUT_H,
               extra_events: list[str] | None = None, emphasis: list[str] | None = None,
-              extra_styles: str = "") -> Path:
+              extra_styles: str = "", hide: list[tuple[float, float]] | None = None) -> Path:
     """Schreibt eine .ass-Datei mit Zeiten relativ zum Clipstart.
 
     style: position oben/mitte/unten, highlight #RRGGBB, uppercase, words, size,
@@ -106,6 +109,8 @@ def write_ass(words: list[dict], clip_start: float, clip_end: float, out: Path, 
     style = style or {}
     words = [dict(w, start=w["start"] - clip_start, end=w["end"] - clip_start)
              for w in words if w["end"] > clip_start and w["start"] < clip_end]
+    if hide:  # z. B. während einer großen Kernaussage (Motion Graphics) keine normalen Untertitel
+        words = [w for w in words if not any(a <= w["start"] < b for a, b in hide)]
     y = _y_for(layout, style.get("position", "mitte"), height)
     x = width // 2
     hl = hex_to_ass(style.get("highlight", ""))
@@ -156,6 +161,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             return f"{{\\c{hl}}}{txt}{{\\r}}"
         return txt
 
+    if anim == "clean":
+        return _write_clean(words, out, header, style, x, y, width, height, emph, extra_events)
+
     lines = list(extra_events or [])
     for chunk in chunk_words(words, max_words):
         chunk_end = chunk[-1]["end"]
@@ -172,6 +180,66 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             pos, intro = _line_intro(anim, x, y, size, o)
             text = f"{{{pos}{intro}}}" + " ".join(parts)
             lines.append(f"Dialogue: 1,{_ts(start)},{_ts(end)},Short,,0,0,0,,{text}")
+    out.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
+    return out
+
+
+def _clean_chunks(words: list[dict], emph: set[str], max_words: int) -> list[list[dict]]:
+    """1–2 Wörter pro Einblendung; Schlüsselwörter stehen immer allein (sie bekommen den Farbbalken)."""
+    out = []
+    for chunk in chunk_words(words, max_words):
+        cur = []
+        for w in chunk:
+            if _is_emphasis(w, emph) or w.get("mark"):
+                if cur:
+                    out.append(cur)
+                out.append([w])
+                cur = []
+            else:
+                cur.append(w)
+        if cur:
+            out.append(cur)
+    return out
+
+
+def _write_clean(words, out: Path, header: str, style: dict, x: int, y: int, width: int, height: int,
+                 emph: set[str], extra_events) -> Path:
+    size = int(SIZES.get(style.get("size", "mittel"), FONT_SIZE) * 1.3 * min(width, height) / OUT_W)  # groß wie in den Referenzen
+    font = style.get("font") if style.get("font") in CLEAN_FONTS else CLEAN_FONTS[0]
+    box = hex_to_ass(style.get("highlight") or "#FFD21F", "&H001FD2FF&").rstrip("&")
+    max_words = max(1, min(2, int(style.get("words") or 2)))
+    styles = (
+        # weiß, feine dunkle Kontur, weicher halbtransparenter Schatten
+        f"Style: Clean,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00141414,&H90000000,-1,0,0,0,100,100,0,0,1,"
+        f"{max(2, size // 30)},{max(3, size // 14)},5,60,60,0,1\n"
+        # Schlüsselwort: dunkle Schrift auf Farbbalken (BorderStyle 3 = Kasten, Outline = Innenabstand)
+        f"Style: CleanKey,{font},{size},&H00141414,&H00141414,{box},&H00000000,-1,0,0,0,100,100,0,0,3,"
+        f"{max(8, size // 5)},0,5,60,60,0,1\n"
+    )
+    header = header.replace("[Events]", styles.replace("\\n", "\n") + "\n[Events]")
+    lines = list(extra_events or [])
+    chunks = _clean_chunks(words, emph, max_words)
+    for ci, chunk in enumerate(chunks):
+        start, end = chunk[0]["start"], chunk[-1]["end"]
+        nxt = chunks[ci + 1][0]["start"] if ci + 1 < len(chunks) else end + 0.3
+        # wie in den Referenzen: ohne Kommas/Punkte (Frage- und Ausrufezeichen bleiben)
+        text = " ".join(re.sub(r"[,.;:]+$", "", _escape(w["word"]).strip()).upper() for w in chunk).strip()
+        if not text:
+            continue
+        mark = chunk[0].get("mark") if len(chunk) == 1 else None
+        key = len(chunk) == 1 and _is_emphasis(chunk[0], emph) and not mark
+        if key:  # Balken ploppt auf: 80 % → 106 % → 100 %
+            fx = "\\fscx80\\fscy80\\t(0,90,\\fscx106\\fscy106)\\t(90,160,\\fscx100\\fscy100)"
+        else:    # dezent: kurz einblenden und von 92 % auf 100 %
+            fx = "\\fad(70,0)\\fscx92\\fscy92\\t(0,110,\\fscx100\\fscy100)"
+        stop = min(nxt, max(end + 0.12, start + 0.25))  # nie mit der nächsten Einblendung überlappen
+        lines.append(f"Dialogue: 1,{_ts(start)},{_ts(max(stop, start + 0.08))},"
+                     f"{'CleanKey' if key else 'Clean'},,0,0,0,,{{\\pos({x},{y}){fx}}}{text}")
+        if mark:  # Motion Graphics: rot umkreisen / durchstreichen
+            from .motion import mark_shape
+            dur = max(stop, start + 0.08) - start
+            lines.append(f"Dialogue: 2,{_ts(start)},{_ts(start + dur)},MgShape,,0,0,0,,"
+                         + mark_shape(mark, text, size, x, y, int(dur * 1000)))
     out.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
     return out
 

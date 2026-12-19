@@ -55,10 +55,10 @@ export default function NewJob({ config, onCreated }) {
   const [renderTrack, setRenderTrack] = useState("auto");
   const [styles, setStyles] = useState({ styles: [] });
   const [styleId, setStyleId] = useState("standard");
-  const [retention, setRetention] = useState({ hook_text: true, teaser: true, jumpcuts: true, progress_bar: false, socials: false, animation: "" });
+  const [retention, setRetention] = useState({ hook_text: false, teaser: false, jumpcuts: true, progress_bar: false, motion: false, socials: false, animation: "" });
   useEffect(() => {
     api.styles().then(setStyles).catch(() => {});
-    api.accounts().then((a) => setRetention((r) => ({ ...r, ...Object.fromEntries(["hook_text", "teaser", "jumpcuts", "progress_bar"].map((k) => [k, a.settings.shorts[k]])), socials: a.settings.shorts.socials_on, hasSocials: Object.values(a.settings.shorts.socials).some((v) => v.trim()) }))).catch(() => {});
+    api.accounts().then((a) => setRetention((r) => ({ ...r, ...Object.fromEntries(["hook_text", "teaser", "jumpcuts", "progress_bar", "motion"].map((k) => [k, a.settings.shorts[k]])), socials: a.settings.shorts.socials_on, hasSocials: Object.values(a.settings.shorts.socials).some((v) => v.trim()) }))).catch(() => {});
   }, []);
   const toggle = (k) => setRetention((r) => ({ ...r, [k]: !r[k] }));
 
@@ -244,8 +244,9 @@ export default function NewJob({ config, onCreated }) {
           <div className="retention-head"><Zap size={15} /><strong>Retention</strong><span className="muted small">damit niemand weiterwischt</span></div>
           <div className="retention-grid">
             {[
-              ["hook_text", "Hook-Text", "Neugierig machende Einblendung in den ersten Sekunden"],
-              ["teaser", "Bait-Hook", "Provokante Aussage vorneweg, weicher Übergang in den Clip"],
+              ["motion", "Motion Graphics", "Kernaussage groß über unscharfem Bild, Zähler-Karte, Wörter umkreisen – von der KI vorgeschlagen, im Storyboard änderbar"],
+              ["hook_text", "Hook-Text automatisch", "Aus: Hook-Text pro Clip im Storyboard selbst setzen"],
+              ["teaser", "Einstieg automatisch", "Aus: Einstieg (Satz vorneweg) pro Clip im Storyboard selbst wählen"],
               ["jumpcuts", "Jump-Cuts", "Nur echte Sprechpausen herausschneiden"],
               ["progress_bar", "Fortschrittsbalken", "Zeigt, wie viel noch kommt"],
               ["socials", "Socials am Ende", retention.hasSocials ? "Deine Kanäle einblenden (Konten → Shorts)" : "Erst unter Konten → Shorts eintragen"],

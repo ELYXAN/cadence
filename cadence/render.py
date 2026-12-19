@@ -134,7 +134,7 @@ def edit_list(clip: dict, words: list[dict], opts: dict, audio=None, sr: int = 4
     start, end = float(clip["start"]), float(clip["end"])
     pieces = []
     t = clip.get("teaser")
-    if opts.get("teaser") and t and not clip.get("teaser_aus"):
+    if t and not clip.get("teaser_aus") and (opts.get("teaser") or clip.get("teaser_manuell")):
         a, b = _snap_teaser(t, words)
         pieces.append({"src": "teaser", "start": a, "end": b})
     level = (opts.get("cut") or {}).get("jumpcuts", "normal")
@@ -292,7 +292,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
 
     # 3) Endmontage: Untertitel, Hook-Banner, Fortschrittsbalken
     filters, events, extra_styles = [], [], ""
-    if opts.get("hook_text") and clip.get("hook_text"):
+    if clip.get("hook_text") and (opts.get("hook_text") or clip.get("hook_text_manuell")):
         # Hook-Text bleibt über den Bait-Hook und den Übergang hinweg stehen
         hook_len = max(HOOK_SECONDS, (teaser_piece["end"] - teaser_piece["start"] + 0.8) if teaser_piece else 0)
         events += subtitles.hook_events(clip["hook_text"], min(hook_len, total * 0.45))
@@ -310,10 +310,19 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
         extra_styles, soc_events = subtitles.socials_events(soc["handles"], s0, s1, y_rel=y_rel,
                                                             headline=soc.get("text", ""), font=font)
         events += soc_events
+    # Motion Graphics (Kernaussage mit Blur, Zähler-Karte, Wort umkreisen/durchstreichen)
+    mg = {"blur": [], "hide": []}
+    if opts.get("motion", False) and clip.get("motion"):
+        from . import motion
+        mg_font = (sub_style or {}).get("font") if (sub_style or {}).get("font") in subtitles.CLEAN_FONTS else subtitles.CLEAN_FONTS[0]
+        emph = {motion._norm(p) for e in (clip.get("emphasis") or []) for p in e.split()} - {""}
+        mg = motion.build(clip["motion"], out_words, total, used_layout, mg_font, emph)
+        events += mg["events"]
+        extra_styles += mg["styles"]
     if with_subs or events:
         ass = subtitles.write_ass(out_words if with_subs else [], 0, total + outro + 1, work / "untertitel.ass",
                                   layout=used_layout, style=sub_style, extra_events=events,
-                                  emphasis=clip.get("emphasis"), extra_styles=extra_styles)
+                                  emphasis=clip.get("emphasis"), extra_styles=extra_styles, hide=mg["hide"])
         if outro:
             filters.append(f"tpad=stop_mode=clone:stop_duration={outro}")
         filters.append(f"ass={ass.name}")
@@ -321,6 +330,14 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
         write_wav(work / "ton.wav", np.concatenate([level_audio(audio), np.zeros((int(outro * AUDIO_SR), 2), np.float32)]))
     total_out = total + outro
     chain = "[0:v]" + (",".join(filters) if filters else "null")
+    if mg["blur"]:
+        # Kernaussage: unscharfe, abgedunkelte Kopie weich über das Bild blenden (eine Stelle pro Clip)
+        b0, b1 = mg["blur"][0]
+        fd = min(0.18, (b1 - b0) / 3)
+        chain = (f"[0:v]split[vm][vb];[vb]boxblur=22:2,eq=brightness=-0.22:saturation=0.75,format=yuva420p,"
+                 f"fade=t=in:st={b0:.3f}:d={fd:.3f}:alpha=1,fade=t=out:st={b1 - fd:.3f}:d={fd:.3f}:alpha=1[vbl];"
+                 f"[vm][vbl]overlay=format=auto:enable='between(t,{b0 - 0.05:.3f},{b1 + 0.05:.3f})',format=yuv420p"
+                 + ("," + ",".join(filters) if filters else ""))
     if opts.get("progress_bar"):
         # Farbiger Streifen, der Bild für Bild von links hereinschiebt (overlay wertet t pro Frame aus)
         color = (sub_style or {}).get("highlight", "#FFE500").lstrip("#") or "FFE500"

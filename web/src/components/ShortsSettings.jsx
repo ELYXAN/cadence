@@ -13,6 +13,7 @@ const PLATFORMS = [
 ];
 
 export const ANIMATIONS = [
+  ["clean", "Clean – fette Grotesk, Schlüsselwort auf Farbbalken (empfohlen)"],
   ["jump", "Jump – Zeile springt von unten rein"],
   ["pop", "Pop – springt federnd auf"],
   ["bounce", "Bounce – gleitet von unten rein"],

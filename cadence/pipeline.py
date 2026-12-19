@@ -126,7 +126,7 @@ def render_clips(job: Path, video: Path, clips: list[dict], transcript: dict, la
     words = mark_loud_words(all_words(transcript), job / "audio.json")
     shorts = accounts.load_settings()["shorts"]
     if opts is None:
-        opts = {k: shorts[k] for k in ("hook_text", "teaser", "jumpcuts", "progress_bar")}
+        opts = {k: shorts[k] for k in ("hook_text", "teaser", "jumpcuts", "progress_bar", "motion")}
     opts = dict(opts)
     if cut_style:
         opts["cut"] = cut_style  # Schnitt/Tempo aus dem Stil

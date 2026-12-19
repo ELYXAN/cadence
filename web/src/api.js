@@ -29,6 +29,8 @@ export const api = {
   setJobStyle: (id, style_id) => request("PATCH", `/api/jobs/${encodeURIComponent(id)}`, { style_id }),
   resuggest: (id) => request("POST", `/api/jobs/${encodeURIComponent(id)}/suggest`),
   render: (id, clipIds = null) => request("POST", `/api/jobs/${encodeURIComponent(id)}/render`, { clip_ids: clipIds }),
+  suggestMotion: (id, clipId) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/motion`),
+  sentences: (id, start, end) => request("GET", `/api/jobs/${encodeURIComponent(id)}/sentences?start=${start}&end=${end}`),
   storyboard: (id, clipId) => request("GET", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/storyboard`),
   updateClip: (id, clipId, patch) => request("PATCH", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}`, patch),
   ytInfo: (url) => request("POST", "/api/download/info", { url }),
