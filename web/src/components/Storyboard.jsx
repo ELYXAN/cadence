@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Clapperboard, Film, Loader2, Pencil, Play, RefreshCw, Scissors, Search, Sparkles, X, ZoomIn } from "lucide-react";
+import { ArrowRight, Clapperboard, Film, Loader2, Pencil, Play, RefreshCw, Scissors, Search, SpellCheck, Sparkles, Undo2, X, ZoomIn } from "lucide-react";
 import { api, fileUrl, sourceUrl } from "../api.js";
 import { toast } from "../toast.js";
+import BrollPanel, { brollRanges } from "./BrollPanel.jsx";
 
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
@@ -54,6 +55,7 @@ export default function Storyboard({ job, clip, locked, onClose, onSaved, onRend
   const teaserDur = clip.teaser ? clip.teaser.end - clip.teaser.start : 0;
   const hookUntil = !hookShown ? 0 : Math.min(Math.max(3.2, sb?.teaser ? teaserDur + 0.8 : 0), total * 0.45);
   const teaserActive = !!sb?.teaser;
+  const brolls = sb ? brollRanges(clip, sb.shots) : [];
 
   return (
     <div className="drawer-backdrop" onClick={onClose}>
@@ -87,6 +89,13 @@ export default function Storyboard({ job, clip, locked, onClose, onSaved, onRend
               {/* Zeitleiste */}
               <div className="sb-timeline" title="Zeitleiste des fertigen Shorts">
                 {hookShown && <div className="sb-hookbar" style={{ width: `${(hookUntil / total) * 100}%` }}>Hook-Text</div>}
+                {brolls.length > 0 && (
+                  <div className="sb-brolllane">
+                    {brolls.map((r) => (
+                      <div key={r.id} className="sb-brollbar" style={{ left: `${(r.t0 / total) * 100}%`, width: `${(Math.min(r.dur, total - r.t0) / total) * 100}%` }} title={r.spiel || r.anchor}>B-Roll</div>
+                    ))}
+                  </div>
+                )}
                 <div className="sb-track">
                   {sb.shots.map((s, i) => (
                     <div key={i} className={`sb-seg ${s.src} ${s.zoomed ? "zoomed" : ""} ${s.cut_before ? "cut" : ""}`}
@@ -109,6 +118,7 @@ export default function Storyboard({ job, clip, locked, onClose, onSaved, onRend
                       {s.src === "teaser" && <span className="sb-tag">Teaser</span>}
                       {s.zoomed && <span className="sb-tag zoom"><ZoomIn size={10} />{Math.round((zoom - 1) * 100)} %</span>}
                       {motionTags(clip.motion, s.text).map((t) => <span key={t} className="sb-mg">{t}</span>)}
+                      {brolls.some((r) => s.out_start < r.t1 && (s.out_start + (s.end - s.start)) > r.t0) && <span className="sb-broll">B-Roll</span>}
                     </div>
                     <div className="sb-caption">
                       {s.cut_before && <span className="sb-cut"><Scissors size={11} />Schnitt</span>}
@@ -119,6 +129,8 @@ export default function Storyboard({ job, clip, locked, onClose, onSaved, onRend
                 ))}
               </div>
 
+              <CorrectionPanel job={job} clip={clip} locked={locked} onChanged={() => { onSaved(); load(); }} />
+              <BrollPanel job={job} clip={clip} shots={sb.shots} total={sb.duration} locked={locked} onSaved={onSaved} />
               <MotionPanel job={job} clip={clip} locked={locked} onSaved={onSaved} />
 
               {sb.removed.length > 0 && (
@@ -290,6 +302,68 @@ function MotionPanel({ job, clip, locked, onSaved }) {
             )}
           </div>
         </div>
+      </div>
+    </section>
+  );
+}
+
+
+// ---------------------------------------------------------------- Untertitel-Korrekturen
+
+/** Erkennungsfehler im Transkript (KI-geprüft oder von Hand): einzeln rückgängig, eigene ergänzbar. */
+function CorrectionPanel({ job, clip, locked, onChanged }) {
+  const [data, setData] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [falsch, setFalsch] = useState("");
+  const [richtig, setRichtig] = useState("");
+  useEffect(() => {
+    api.corrections(job.id, clip.id).then(setData).catch(() => setData({ geprueft: false, items: [] }));
+  }, [job.id, clip.id]);
+  const run = async (fn, ok) => {
+    setBusy(true);
+    try {
+      setData(await fn());
+      if (ok) toast(ok);
+      onChanged();
+      return true;
+    } catch (e) {
+      toast(e.message, "bad");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!data) return null;
+  return (
+    <section className="mg-panel">
+      <div className="row-between">
+        <h3 className="profile-h" style={{ margin: 0 }}><SpellCheck size={14} className="inline-ico" /> Untertitel-Korrekturen</h3>
+        <button className="btn sm" disabled={busy || locked} onClick={() => run(() => api.checkCorrections(job.id, clip.id), "Untertitel geprüft")}>
+          {busy ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}{busy ? "KI prüft …" : data.geprueft ? "Erneut prüfen" : "KI prüfen"}
+        </button>
+      </div>
+      <p className="muted small">
+        {data.geprueft ? "Die KI hat die Untertitel dieses Clips im Satzzusammenhang geprüft." : "Noch nicht geprüft."} Korrekturen gelten
+        für alle Vorkommen im Clip und wirken beim nächsten Rendern.
+      </p>
+      {data.items.length > 0 && (
+        <div className="corr-list">
+          {data.items.map((i) => (
+            <div key={i.id} className={`corr-item ${i.ok === false ? "off" : ""}`}>
+              <span className="corr-old">{i.falsch}</span><ArrowRight size={12} className="muted" /><strong>{i.richtig}</strong>
+              <span className="muted small ellipsis">{i.quelle === "hand" ? "von Hand" : i.grund}{i.ok === false ? " · nicht gefunden" : ""}</span>
+              <button className="icon-btn sm push" title="Rückgängig" disabled={busy || locked} onClick={() => run(() => api.removeCorrection(job.id, clip.id, i.id), "Korrektur zurückgenommen")}><Undo2 size={13} /></button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="mg-row">
+        <input style={{ width: 180 }} placeholder="falsch, z. B. Chiserei" value={falsch} onChange={(e) => setFalsch(e.target.value)} />
+        <ArrowRight size={13} className="muted" />
+        <input style={{ width: 180 }} placeholder="richtig, z. B. Schießerei" value={richtig} onChange={(e) => setRichtig(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && falsch.trim() && richtig.trim() && run(() => api.addCorrection(job.id, clip.id, falsch, richtig), "Korrigiert").then((done) => done && (setFalsch(""), setRichtig("")))} />
+        <button className="btn sm" disabled={busy || locked || !falsch.trim() || !richtig.trim()}
+          onClick={() => run(() => api.addCorrection(job.id, clip.id, falsch, richtig), "Korrigiert").then((done) => done && (setFalsch(""), setRichtig("")))}>Korrigieren</button>
       </div>
     </section>
   );

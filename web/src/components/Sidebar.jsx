@@ -1,4 +1,4 @@
-import { CalendarClock, Clapperboard, LayoutDashboard, Library, Link2, Palette, Plus } from "lucide-react";
+import { CalendarClock, Clapperboard, LayoutDashboard, Library, Link2, Palette, Plus, SquareDashed } from "lucide-react";
 import { go } from "../router.js";
 import Logo from "./Logo.jsx";
 import { Progress, isRunning, jobTone } from "./Status.jsx";
@@ -11,6 +11,7 @@ const NAV = [
   { view: "projects", href: "#/longform", label: "Long-Form", icon: Clapperboard, also: ["project"] },
   { view: "references", href: "#/referenzen", label: "Referenzen", icon: Library, also: ["reference"] },
   { view: "styles", href: "#/stil", label: "Stile", icon: Palette },
+  { view: "masks", href: "#/masken", label: "Masken", icon: SquareDashed },
   { view: "plan", href: "#/plan", label: "Planung", icon: CalendarClock },
   { view: "accounts", href: "#/konten", label: "Konten", icon: Link2 },
 ];

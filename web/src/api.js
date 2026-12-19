@@ -6,6 +6,10 @@ async function request(method, url, body) {
     headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
+  if (res.ok && !(res.headers.get("content-type") || "").includes("json")) {
+    // Server liefert die Seite statt Daten: läuft noch eine ältere Version
+    throw new Error("Der laufende Server ist veraltet – bitte Cadence neu starten.");
+  }
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -29,6 +33,12 @@ export const api = {
   setJobStyle: (id, style_id) => request("PATCH", `/api/jobs/${encodeURIComponent(id)}`, { style_id }),
   resuggest: (id) => request("POST", `/api/jobs/${encodeURIComponent(id)}/suggest`),
   render: (id, clipIds = null) => request("POST", `/api/jobs/${encodeURIComponent(id)}/render`, { clip_ids: clipIds }),
+  suggestBroll: (id, clipId) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/broll/suggest`),
+  corrections: (id, clipId) => request("GET", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/corrections`),
+  checkCorrections: (id, clipId) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/corrections/check`),
+  addCorrection: (id, clipId, falsch, richtig) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/corrections`, { falsch, richtig }),
+  removeCorrection: (id, clipId, itemId) => request("DELETE", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/corrections/${itemId}`),
+  clipWords: (id, clipId) => request("GET", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/words`),
   suggestMotion: (id, clipId) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/motion`),
   sentences: (id, start, end) => request("GET", `/api/jobs/${encodeURIComponent(id)}/sentences?start=${start}&end=${end}`),
   storyboard: (id, clipId) => request("GET", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/storyboard`),
@@ -52,6 +62,23 @@ export const api = {
   tiktokCreator: () => request("GET", "/api/accounts/tiktok/creator"),
   tiktokDisconnect: () => request("POST", "/api/accounts/tiktok/disconnect"),
 
+  masks: () => request("GET", "/api/masks"),
+  mask: (id) => request("GET", `/api/masks/${id}`),
+  createMask: (name, copy_from = null) => request("POST", "/api/masks", { name, copy_from }),
+  updateMask: (id, data) => request("PUT", `/api/masks/${id}`, data),
+  deleteMask: (id) => request("DELETE", `/api/masks/${id}`),
+  maskSourceInfo: (path) => request("GET", `/api/masks/source-info?path=${encodeURIComponent(path)}`),
+  maskFacecam: (path, t) => request("GET", `/api/masks/facecam?path=${encodeURIComponent(path)}&t=${t}`),
+  uploadMaskAsset: async (id, file) => {
+    const res = await fetch(`/api/masks/${id}/assets`, { method: "POST", headers: { "X-Filename": file.name }, body: file });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Upload fehlgeschlagen");
+    return res.json();
+  },
+  maskPreview: async (id, mask, path, t) => {
+    const res = await fetch(`/api/masks/${id}/preview`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mask, path, t }) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Vorschau fehlgeschlagen");
+    return URL.createObjectURL(await res.blob());
+  },
   youtubeApiKey: (key) => request("PUT", "/api/accounts/youtube-api-key", { key }),
   styles: () => request("GET", "/api/styles"),
   style: (id) => request("GET", `/api/styles/${id}`),

@@ -20,17 +20,17 @@ MAX_FRAMES = 24
 CARD_SECONDS = 4.0  # lange Einstellungen bekommen alle ~4 s ein weiteres Bild
 
 
-def _key(clip: dict, opts: dict, cut: dict, layout: str, facecam) -> str:
+def _key(clip: dict, opts: dict, cut: dict, layout: str, facecam, mask=None) -> str:
     raw = json.dumps([clip.get("start"), clip.get("end"), clip.get("teaser"), clip.get("teaser_aus"),
-                      clip.get("teaser_manuell"), opts.get("teaser"), opts.get("jumpcuts"), cut, layout, facecam],
+                      clip.get("teaser_manuell"), opts.get("teaser"), opts.get("jumpcuts"), cut, layout, facecam, mask],
                      sort_keys=True, default=str)
     return hashlib.sha1(raw.encode()).hexdigest()[:12]
 
 
 def build(job_dir: Path, video: Path, clip: dict, words: list[dict], layout: str, opts: dict, cut: dict,
-          facecam=None, audio_track=None, log=print) -> dict:
+          facecam=None, audio_track=None, log=print, mask: dict | None = None) -> dict:
     opts = {**render.DEFAULT_OPTS, **(opts or {}), "cut": cut}
-    key = _key(clip, opts, cut, layout, facecam)
+    key = _key(clip, opts, cut, layout, facecam, mask)
     base = job_dir / "storyboard" / str(clip["id"])
     out = base / key
     cached = out / "storyboard.json"
@@ -98,7 +98,8 @@ def build(job_dir: Path, video: Path, clip: dict, words: list[dict], layout: str
         ranges["teaser"] = (teaser["start"], teaser["end"])
     filters = {}
     for src, (a, b) in ranges.items():  # wie beim Rendern je Abschnitt neu (Facecam kann im Teaser fehlen)
-        filters[src] = reframe.build_video_filter(layout, str(video), a, b, facecam=facecam, log=log)[0]
+        filters[src] = reframe.build_video_filter(layout, str(video), a, b, facecam=facecam, log=log,
+                                                  mask=mask, images=True)[0]
 
     def grab(k_s):
         k, sh = k_s

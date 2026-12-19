@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { AudioLines, ChevronDown, ChevronRight, FileVideo, HardDrive, Rocket, Settings2, UploadCloud, Link2, Zap } from "lucide-react";
+import { AudioLines, ChevronDown, ChevronRight, FileVideo, HardDrive, Plus, Rocket, Settings2, UploadCloud, Link2, Zap } from "lucide-react";
 import { api, formatSize, uploadFile } from "../api.js";
 import FileBrowser from "./FileBrowser.jsx";
 import YouTubeDownload from "./YouTubeDownload.jsx";
 import { ANIMATIONS } from "./ShortsSettings.jsx";
+import { MaskIcon } from "./Masks.jsx";
+import { clearSessionState, useSessionState } from "../persist.js";
 
 const LAYOUT_ICONS = {
   face: (
@@ -36,13 +38,13 @@ function Section({ n, title, icon: Icon, children, aside }) {
 
 export default function NewJob({ config, onCreated }) {
   const d = config.defaults;
-  const [source, setSource] = useState("pc");
-  const [video, setVideo] = useState("");
-  const [layout, setLayout] = useState(d.layout);
-  const [backend, setBackend] = useState(d.backend);
-  const [count, setCount] = useState(d.count);
+  const [source, setSource] = useSessionState("newjob:source", "pc");
+  const [video, setVideo] = useSessionState("newjob:video", "");
+  const [layout, setLayout] = useSessionState("newjob:layout", d.layout);
+  const [backend, setBackend] = useSessionState("newjob:backend", d.backend);
+  const [count, setCount] = useSessionState("newjob:count", d.count);
   const [whisper, setWhisper] = useState(d.whisper);
-  const [autoRender, setAutoRender] = useState(d.auto_render);
+  const [autoRender, setAutoRender] = useSessionState("newjob:autoRender", d.auto_render);
   const [advanced, setAdvanced] = useState(false);
   const [facecam, setFacecam] = useState("");
   const [upload, setUpload] = useState(null);
@@ -54,10 +56,13 @@ export default function NewJob({ config, onCreated }) {
   const [analysisTrack, setAnalysisTrack] = useState("auto");
   const [renderTrack, setRenderTrack] = useState("auto");
   const [styles, setStyles] = useState({ styles: [] });
-  const [styleId, setStyleId] = useState("standard");
+  const [styleId, setStyleId] = useSessionState("newjob:style", "standard");
+  const [masks, setMasks] = useState([]);
+  const [maskId, setMaskId] = useSessionState("newjob:mask", null);
   const [retention, setRetention] = useState({ hook_text: false, teaser: false, jumpcuts: true, progress_bar: false, motion: false, socials: false, animation: "" });
   useEffect(() => {
     api.styles().then(setStyles).catch(() => {});
+    api.masks().then(setMasks).catch(() => {});
     api.accounts().then((a) => setRetention((r) => ({ ...r, ...Object.fromEntries(["hook_text", "teaser", "jumpcuts", "progress_bar", "motion"].map((k) => [k, a.settings.shorts[k]])), socials: a.settings.shorts.socials_on, hasSocials: Object.values(a.settings.shorts.socials).some((v) => v.trim()) }))).catch(() => {});
   }, []);
   const toggle = (k) => setRetention((r) => ({ ...r, [k]: !r[k] }));
@@ -101,11 +106,13 @@ export default function NewJob({ config, onCreated }) {
     try {
       const job = await api.createJob({
         video, layout, backend, count: Number(count), whisper, auto_render: autoRender, facecam: fc,
+        mask_id: layout === "mask" ? maskId : null,
         analysis_track: tracks.length > 1 ? trackValue(analysisTrack) : null,
         render_track: tracks.length > 1 ? trackValue(renderTrack) : null,
         style_id: styleId,
         shorts_opts: { ...retention, hasSocials: undefined },
       });
+      clearSessionState("newjob:");
       onCreated(job);
     } catch (e) {
       setError(e.message);
@@ -208,6 +215,15 @@ export default function NewJob({ config, onCreated }) {
               <span className="muted small">{l.hint}</span>
             </button>
           ))}
+          <div className="layout-group-label">Eigene Masken</div>
+          {masks.map((m) => (
+            <button key={m.id} className={`layout-option ${layout === "mask" && maskId === m.id ? "active" : ""}`} onClick={() => { setLayout("mask"); setMaskId(m.id); }} title={m.notiz || m.name}>
+              <span className="layout-icon"><MaskIcon mask={m} /></span>
+              <span className="layout-label">{m.name}</span>
+              <span className="muted small">{m.layers.filter((l) => l.type === "crop").length} Ausschnitte</span>
+            </button>
+          ))}
+          <a className="layout-option add" href="#/masken"><Plus size={18} /><span className="layout-label">Maske bauen</span><span className="muted small">im Masken-Editor</span></a>
         </div>
       </Section>
 

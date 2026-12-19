@@ -198,13 +198,13 @@ def zoom_plan(pieces: list[dict], every: float, fps: int = 30) -> list[list[tupl
 def _zoom_filter(strength: int, layout: str) -> str:
     z = 1 + strength / 100
     w, h = round(config.OUT_W * z / 2) * 2, round(config.OUT_H * z / 2) * 2
-    y_rel = 0.5 if layout in ("gaming", "fit") else 0.38  # Gesicht sitzt eher im oberen Drittel
+    y_rel = 0.5 if layout in ("gaming", "fit", "mask") else 0.38  # Gesicht sitzt eher im oberen Drittel
     return f"scale={w}:{h}:flags=lanczos,crop={config.OUT_W}:{config.OUT_H}:{(w - config.OUT_W) // 2}:{int((h - config.OUT_H) * y_rel)}"
 
 
 def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layout: str = "face",
                 facecam=None, with_subs: bool = True, log=print, audio_track=None, sub_style: dict | None = None,
-                opts: dict | None = None) -> Path:
+                opts: dict | None = None, mask: dict | None = None) -> Path:
     import numpy as np
 
     opts = {**DEFAULT_OPTS, **(opts or {})}
@@ -226,7 +226,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     teaser_piece = next((p for p in pieces if p["src"] == "teaser"), None)
     for src, (a, b) in {"main": (start, end),
                         **({"teaser": (teaser_piece["start"], teaser_piece["end"])} if teaser_piece else {})}.items():
-        vf, used_layout_src = reframe.build_video_filter(layout, str(video), a, b, facecam=facecam, log=log)
+        vf, used_layout_src = reframe.build_video_filter(layout, str(video), a, b, facecam=facecam, log=log, mask=mask)
         if src == "main":
             used_layout = used_layout_src
         f = work / f"{src}.mp4"
@@ -239,6 +239,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     fade = int(AUDIO_SR * 0.012)
     ramp = np.linspace(0, 1, max(fade, 1), dtype=np.float32)[:, None]
     xfade_at = None
+    pmap = []  # (Quell-Start, Quell-Ende, Short-Start) der Clip-Stücke – für B-Roll an Textstellen
     plan = zoom_plan(pieces, float(cut.get("zoom_alle") or 0), FPS)
     zoom_vf = _zoom_filter(int(cut.get("zoom_staerke") or 8), used_layout)
     for i, p in enumerate(pieces):
@@ -270,6 +271,8 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
             a[-fade:] *= ramp[::-1]
         audio = np.concatenate([audio, a])
         t -= overlap
+        if p["src"] == "main":
+            pmap.append((p["start"], p["start"] + dur, t))
         for w in words:
             if w["start"] >= p["start"] - 0.02 and w["end"] <= p["start"] + dur + 0.05:
                 out_words.append({**w, "start": w["start"] - p["start"] + t, "end": w["end"] - p["start"] + t,
@@ -287,8 +290,12 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
         seg_files = [work / "x01.mp4", *seg_files[2:]]
     (work / "liste.txt").write_text("".join(f"file '{f.name}'\n" for f in seg_files), encoding="utf-8")
     _ffmpeg(["-f", "concat", "-safe", "0", "-i", "liste.txt", "-c", "copy", "bild.mp4"], cwd=work, timeout=300)
+    # B-Roll-Einblendungen auf der fertigen Zeitachse (Ton nach der Pegelung der Stimme dazumischen)
+    from . import broll
+    broll_entries = broll.timeline(clip.get("broll"), pmap, total, log=log)
+    final_audio = broll.mix_audio(level_audio(audio), broll_entries, AUDIO_SR, log=log) if audio.size else audio
     if audio.size:
-        write_wav(work / "ton.wav", level_audio(audio))
+        write_wav(work / "ton.wav", final_audio)
 
     # 3) Endmontage: Untertitel, Hook-Banner, Fortschrittsbalken
     filters, events, extra_styles = [], [], ""
@@ -307,6 +314,11 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
         else:
             s0, s1 = max(total * 0.75, total - 3.0), total + 0.1
             y_rel = 0.47 if used_layout == "gaming" else 0.27
+            if used_layout == "mask":  # nicht auf die Untertitel legen: darunter bzw. darüber
+                sy = float(((mask or {}).get("subtitles") or {}).get("y", 0.7))
+                n = sum(1 for v in soc["handles"].values() if (v or "").strip())
+                block = 0.045 + 0.052 * n  # Überschrift + Zeilen, relativ zur Bildhöhe
+                y_rel = sy + 0.08 if sy < 0.5 else max(0.06, sy - 0.07 - block)
         extra_styles, soc_events = subtitles.socials_events(soc["handles"], s0, s1, y_rel=y_rel,
                                                             headline=soc.get("text", ""), font=font)
         events += soc_events
@@ -322,12 +334,13 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     if with_subs or events:
         ass = subtitles.write_ass(out_words if with_subs else [], 0, total + outro + 1, work / "untertitel.ass",
                                   layout=used_layout, style=sub_style, extra_events=events,
+                                  sub_y=(mask or {}).get("subtitles", {}).get("y") if used_layout == "mask" else None,
                                   emphasis=clip.get("emphasis"), extra_styles=extra_styles, hide=mg["hide"])
         if outro:
             filters.append(f"tpad=stop_mode=clone:stop_duration={outro}")
-        filters.append(f"ass={ass.name}")
+        filters.append(f"ass={ass.name}{subtitles.fontsdir_option()}")
     if outro and audio.size:
-        write_wav(work / "ton.wav", np.concatenate([level_audio(audio), np.zeros((int(outro * AUDIO_SR), 2), np.float32)]))
+        write_wav(work / "ton.wav", np.concatenate([final_audio, np.zeros((int(outro * AUDIO_SR), 2), np.float32)]))
     total_out = total + outro
     chain = "[0:v]" + (",".join(filters) if filters else "null")
     if mg["blur"]:
@@ -343,8 +356,19 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
         color = (sub_style or {}).get("highlight", "#FFE500").lstrip("#") or "FFE500"
         chain += (f"[base];color=c=0x{color}:s={config.OUT_W}x14:r={FPS}[bar];"
                   f"[base][bar]overlay=x=-w+w*min(t/{total:.3f}\\,1):y=H-14:eval=frame:shortest=1")
+    # Bild-Ebenen der Maske (Logos, Rahmen) erst hier: stehen bei Zooms ruhig, Untertitel liegen darüber
+    src, pre = "0:v", reframe.mask_image_chain(mask if used_layout == "mask" else None, "0:v", "mimg")
+    if pre:
+        src = "mimg"
+    # B-Roll darüber (unter Untertiteln/Balken), eigene Eingänge nach Bild und Ton
+    broll_pre, broll_inputs = broll.video_chain(broll_entries, src, "brl", 2 if audio.size else 1, FPS)
+    if broll_pre:
+        pre += broll_pre
+        src = "brl"
+    if pre:
+        chain = pre + chain.replace("[0:v]", f"[{src}]", 1)
     chain += "[v]"
-    inputs = ["-i", "bild.mp4"] + (["-i", "ton.wav"] if audio.size else [])
+    inputs = ["-i", "bild.mp4"] + (["-i", "ton.wav"] if audio.size else []) + broll_inputs
     maps = ["-map", "[v]"] + (["-map", "1:a", "-c:a", "aac", "-b:a", "192k"] if audio.size else [])
     _ffmpeg([*inputs, "-filter_complex", chain, *maps, *config.video_encoder(), "-pix_fmt", "yuv420p", "-shortest",
              "-movflags", "+faststart", str(out_mp4.resolve())], cwd=work, timeout=max(120, total_out * 10))
@@ -355,6 +379,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     clip["rendered_duration"] = round(total_out, 2)
     clip["cuts"] = sum(1 for p in pieces if p["src"] == "main") - 1
     clip["zooms"] = sum(1 for chunks in plan for _, z in chunks if z)
+    clip["broll_count"] = len(broll_entries)
     return out_mp4
 
 

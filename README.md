@@ -46,8 +46,30 @@ Doppelklick auf **`Cadence starten.cmd`**. Beim ersten Start wird die Oberfläch
 
 - **Neues Video:** Datei auf dem PC auswählen (wird nicht kopiert), Pfad einfügen, hochladen oder einen
   **YouTube-Link** einfügen: Vorschau, Qualität wählen (1080p / 1440p / beste), Rechte bestätigen –
-  das Video landet in `data\uploads` und ist danach ausgewählt. Nur für eigene Videos oder mit Erlaubnis
+  das Video landet unter seinem **Originaltitel** in `data\uploads` (nur unter Windows verbotene Zeichen
+  entfernt) und ist danach ausgewählt. Die Eingaben auf dieser Seite (Quelle, Layout/Maske, Einstellungen,
+  laufender Download) bleiben beim Wechsel auf andere Seiten erhalten, bis der Job angelegt ist. Nur für eigene Videos oder mit Erlaubnis
   des Rechteinhabers. Dann Layout und Anzahl der Clips festlegen und starten.
+- **Masken** (eigene Hochformat-Layouts, Menü „Masken“): pro Szene/Overlay eine Maske bauen. Links das
+  Standbild der Quelle (aus einem Job oder einer Datei, Zeitpunkt per Regler), darauf Rahmen ziehen = was aus
+  dem Video genommen wird; rechts das 9:16-Bild, dort jeden Ausschnitt frei platzieren und skalieren (rastet an
+  Rändern, Mitte, Dritteln und anderen Ebenen ein; Alt = frei, Umschalt = Seitenverhältnis, Pfeiltasten,
+  Strg+Z). Pro Ausschnitt „Füllen“ (Rand wird abgeschnitten) oder „Einpassen“ (alles sichtbar), „Quelle ans
+  Feld anpassen“, „Facecam suchen“ (automatische Erkennung). Hintergrund unscharf, Farbe oder eigenes Bild;
+  eigene Bilder/Logos (PNG mit Transparenz) liegen immer über den Ausschnitten; Untertitel-Linie ziehen =
+  Position der Untertitel. „Echte Vorschau“ rendert ein Standbild mit genau dem ffmpeg-Filter des Renderers.
+  Bei „Neues Video“ stehen die Masken neben den Presets. Der Job bekommt eine **Kopie** der Maske
+  (`data/jobs/<job>/mask/`) – spätere Änderungen an der Maske ändern alte Jobs nicht. Gespeichert unter
+  `data/masks/<id>/` (JSON + Bilder). Bilder werden erst in der Endmontage eingeblendet, damit sie bei
+  Punch-in-Zooms ruhig stehen.
+- **B-Roll / Einblendungen** (im Storyboard pro Clip): kurze Szenen, z. B. Gameplay zu dem, worüber gerade
+  gesprochen wird. Video von der Platte wählen (wird nicht kopiert), Startpunkt per Regler mit Vorschaubild,
+  Länge, Ton (Lautstärke oder stumm), Startwort im Transkript anklicken, Platz im Short frei ziehen
+  (Vorlagen: Vollbild, obere/untere Hälfte, Bild-in-Bild; Füllen/Einpassen). Die Stelle hängt an der Quellzeit
+  des Worts und bleibt bei Jump-Cuts richtig. **„KI: Stellen finden“** schlägt passende Stellen vor (Spiel,
+  Szene, Begründung, englischer YouTube-Suchbegriff für Gameplay ohne Kommentar) – als Vorschlag, der erst mit
+  gewähltem Material und „Übernehmen“ gerendert wird. Bild in der Endmontage (nach Zooms, unter Untertiteln),
+  Ton nach der Stimm-Pegelung dazugemischt. Code: `cadence/broll.py`, `web/src/components/BrollPanel.jsx`.
 - **Retention:** Hook-Text, Bait-Hook (provokante Aussage vorneweg, weicher Übergang), Jump-Cuts (nur in
   echten Sprechpausen), Fortschrittsbalken und Socials am Ende pro Job schaltbar. Socials und
   Standard-Animation unter **Konten → Shorts – Socials & Standard**.
@@ -88,6 +110,7 @@ Die Oberfläche ist nur auf diesem PC erreichbar (127.0.0.1). Frontend-Entwicklu
 
 Weitere Optionen: `--anzahl 10`, `--backend openai`, `--modell sonnet`, `--whisper large-v3`,
 `--ohne-untertitel`. Layouts: `face`, `gaming`, `center`, `fit` (ganzes Bild auf unscharfem Hintergrund).
+Eigene Masken gibt es nur über die Weboberfläche.
 
 ## Aufnahmen mit getrennten Tonspuren (OBS)
 
@@ -141,9 +164,21 @@ der Oberfläche lässt sich die Wahl beim Anlegen überschreiben, auf der Komman
   „Stelle wählen“ → Satz aus dem Transkript (rund um den Clip oder ganzes Video, mit Anhören) wird als Einstieg
   vorangestellt (`teaser_manuell`); ein selbst gesetzter Hook-Text wird ebenfalls gerendert (`hook_text_manuell`).
   KI-Vorschläge bleiben als Vorschlag sichtbar. API: `GET /api/jobs/<id>/sentences`.
-- **Untertitel-Vorlage „Clean“** (Standard): 1–2 Wörter, Segoe UI Black, Großbuchstaben, ohne Satzzeichen,
-  weiß mit feiner Kontur und weichem Schatten; Schlüsselwörter einzeln auf Farbbalken (Farbe = „Farbe aktives
-  Wort“ des Stils, Standard Gelb) mit kurzem Pop (`subtitles._write_clean`).
+- **Untertitel-Vorlage „Bunt“** (Standard): 2–4 Wörter, Montserrat Black, Großbuchstaben, starke schwarze Kontur;
+  das aktive Wort ploppt elastisch auf (85 % → 124 % → 110 %, lange Wörter weniger), kippt/wölbt sich kurz
+  (`\frz`, `\frx`, `\fax`) und bekommt eine von Wort zu Wort wechselnde Farbe; die anderen Wörter sind gedimmt.
+  Jedes Wort ist ein eigenes, fest positioniertes ASS-Ereignis, damit nichts verrutscht – die Wortbreiten misst
+  `subtitles.text_width` mit fontTools (Achtung: libass bezieht die Schriftgröße auf usWinAscent+usWinDescent).
+  „Clean“ gibt es weiter (1–2 Wörter, Schlüsselwort farbig statt auf Balken). Keine Kästen hinter Text mehr.
+- **Schriften** liegen in `cadence/fonts/` (Montserrat Black/ExtraBold, Anton, Inter Black – SIL OFL, Lizenzen in
+  `cadence/fonts/lizenzen/`) und werden libass per `fontsdir` übergeben (`subtitles.fontsdir_option()`).
+- **Socials:** Plattform-Icon (ASS-Vektorzeichnung in Markenfarbe) + Handle in weißer, fetter Schrift, gleiten
+  nacheinander herein; bei Masken automatisch ober- oder unterhalb der Untertitel.
+- **Untertitel-Korrektur:** Nach der Clip-Suche prüft die KI die Texte der Clips im Satzzusammenhang
+  (Hörfehler, Spielnamen) und bessert sie aus – Wortzeiten bleiben. Ablage: `transcript.orig.json` (Whisper),
+  `korrekturen.json` (Liste), `transcript.json` (Original + Korrekturen). Im Storyboard: Korrekturen ansehen,
+  einzeln zurücknehmen, eigene ergänzen („falsch → richtig“ gilt für alle Vorkommen im Clip), „KI prüfen“ für
+  ältere Jobs. Code: `cadence/korrektur.py`.
 - **Motion Graphics** (Shorts, Schalter beim Anlegen, Standard an; Referenz `content/references/shorts-motion-graphics.md`):
   die KI schlägt pro Clip vor (Feld `motion` im Clip-Schema bzw. „KI-Vorschlag“ im Storyboard), alles im
   Storyboard änderbar. Texte müssen wörtlich im Gesprochenen vorkommen – daraus ergeben sich die Zeiten
@@ -251,7 +286,9 @@ Alles landet in `data\jobs\<videoname>\`:
 | `llm.py` | umschaltbare KI: Claude Code (Abo) oder OpenAI API |
 | `textnorm.py` / `elevenlabs.py` | Aussprache (Zahlen, Abkürzungen, Wörterbuch) und ElevenLabs-Anbindung |
 | `highlights.py` | Prompt (inkl. Bait-Hook-/Retention-Regeln), JSON-Schema, Ausrichtung an Wortgrenzen |
-| `reframe.py` | 9:16-Layouts, Gesichtsverfolgung, Facecam-Erkennung |
+| `reframe.py` | 9:16-Layouts, Gesichtsverfolgung, Facecam-Erkennung, Masken → ffmpeg-Filter |
+| `masks.py` | Eigene Masken: Schema, Speichern, Bilder, Standbild/Vorschau, Kopie in den Job |
+| `broll.py` | B-Roll-Einblendungen: Schema, Quellzeit → Short-Zeit, ffmpeg-Overlay, Ton-Mischung, KI-Vorschläge |
 | `subtitles.py` | Untertitel (Animationen jump/pop/bounce/typewriter/karaoke/minimal), Schlüsselwörter, Hook-Banner, Socials-Badges |
 | `render.py` | Bild (ffmpeg, NVENC), Ton (eigene Pegelung), Bait-Hook mit Überblendung, Jump-Cuts in gemessener Stille (Stärke aus dem Stil), Punch-in-Zooms, Fortschrittsbalken, Socials |
 | `pipeline.py` | Gesamtablauf und Export |

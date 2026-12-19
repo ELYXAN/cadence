@@ -21,7 +21,7 @@ from .transcribe import transcribe
 
 RUNNING = {"wartet", "transkribiert", "sucht clips", "rendert"}
 EDITABLE_CLIP_FIELDS = {"title", "description", "hashtags", "start", "end", "status", "hook", "hook_text",
-                        "emphasis", "teaser", "teaser_aus", "teaser_manuell", "hook_text_manuell", "motion"}
+                        "emphasis", "teaser", "teaser_aus", "teaser_manuell", "hook_text_manuell", "motion", "broll"}
 CLIP_STATES = {"vorgeschlagen", "gerendert", "freigegeben", "verworfen"}
 
 
@@ -141,13 +141,23 @@ class JobManager:
                    count: int = config.DEFAULT_CLIP_COUNT, whisper: str = config.DEFAULT_WHISPER_MODEL,
                    llm_model: str | None = None, facecam=None, auto_render: bool = True,
                    analysis_track="auto", render_track="auto", style_id: str | None = None,
-                   shorts_opts: dict | None = None) -> dict:
+                   shorts_opts: dict | None = None, mask_id: str | None = None) -> dict:
+        from . import masks
+
         path = Path(video).expanduser()
         if not path.is_file():
             raise JobError(f"Datei nicht gefunden: {video}")
+        if layout == "mask":
+            if not mask_id:
+                raise JobError("Bitte eine Maske wählen.")
+            try:
+                masks.get(mask_id)
+            except masks.MaskError as exc:
+                raise JobError(str(exc))
         job_id = f"{slug(path.stem, max_len=48)}-{datetime.now():%y%m%d-%H%M%S}"
         d = self.root / job_id
         d.mkdir(parents=True)
+        mask = masks.snapshot(mask_id, d / "mask") if layout == "mask" else None
         meta = {
             "id": job_id, "name": path.stem, "video": str(path.resolve()), "layout": layout,
             "backend": backend, "count": int(count), "whisper": whisper, "llm_model": llm_model or None,
@@ -155,6 +165,7 @@ class JobManager:
             "analysis_track": analysis_track, "render_track": render_track,
             "style_id": styles.fix_choice(style_id, "shorts"),
             "shorts_opts": shorts_opts or None,
+            "mask": mask,
             "status": "wartet", "stage": "In der Warteschlange", "progress": 0.0, "error": None,
             "created": datetime.now().isoformat(timespec="seconds"),
         }
@@ -189,6 +200,101 @@ class JobManager:
         m = motion.suggest(clip, all_words(tr))
         return self.update_clip(job_id, clip_id, {"motion": m})
 
+    def suggest_broll(self, job_id: str, clip_id: int) -> dict:
+        """KI sucht Stellen für B-Roll-Einblendungen. Bestehende aktive Einblendungen bleiben, alte Vorschläge
+        werden ersetzt."""
+        from . import broll
+        from .transcribe import all_words
+        d = self.job_dir(job_id)
+        meta = self._read_meta(d)
+        tr = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
+        clip = next((c for c in self._clips(d) if c["id"] == clip_id), None)
+        if clip is None:
+            raise JobError(f"Clip {clip_id} nicht gefunden")
+        try:
+            new = broll.suggest(clip, all_words(tr), backend=meta.get("backend") or "claude", model=meta.get("llm_model"))
+        except Exception as exc:
+            raise JobError(f"KI-Vorschlag fehlgeschlagen: {exc}")
+        keep = [b for b in (clip.get("broll") or []) if b.get("status") == "aktiv"]
+        self._log(job_id, f"B-Roll-Vorschläge für #{clip_id}: {len(new)}")
+        return self.update_clip(job_id, clip_id, {"broll": keep + new})
+
+    # ------------------------------------------------------------------ Untertitel-Korrekturen
+
+    def _clip(self, d: Path, clip_id: int) -> dict:
+        clip = next((c for c in self._clips(d) if c["id"] == clip_id), None)
+        if clip is None:
+            raise JobError(f"Clip {clip_id} nicht gefunden")
+        if not (d / "transcript.json").exists():
+            raise JobError("Noch kein Transkript.")
+        return clip
+
+    def _touch_clip(self, job_id: str, clip: dict) -> None:
+        """Texte haben sich geändert → schon gerenderter Clip ist veraltet."""
+        if clip.get("datei"):
+            with self.lock:
+                d = self.job_dir(job_id)
+                clips = self._clips(d)
+                for c in clips:
+                    if c["id"] == clip["id"]:
+                        c["veraendert"] = True
+                pipeline.save_clips(d, clips)
+
+    def corrections(self, job_id: str, clip_id: int) -> dict:
+        from . import korrektur
+        d = self.job_dir(job_id)
+        return korrektur.for_clip(d, self._clip(d, clip_id))
+
+    def check_corrections(self, job_id: str, clip_id: int) -> dict:
+        from . import korrektur
+        d = self.job_dir(job_id)
+        meta = self._read_meta(d)
+        clip = self._clip(d, clip_id)
+        if self.current == job_id:
+            raise JobError("Der Job arbeitet gerade. Bitte warten, bis er fertig ist.")
+        try:
+            new = korrektur.check_clips(d, [clip], backend=meta.get("backend") or "claude", model=meta.get("llm_model"),
+                                        force=True, log=lambda m: self._log(job_id, m))
+        except Exception as exc:
+            raise JobError(f"KI-Prüfung fehlgeschlagen: {exc}")
+        if new:
+            self._touch_clip(job_id, clip)
+        return korrektur.for_clip(d, clip)
+
+    def add_correction(self, job_id: str, clip_id: int, falsch: str, richtig: str) -> dict:
+        from . import korrektur
+        d = self.job_dir(job_id)
+        clip = self._clip(d, clip_id)
+        try:
+            korrektur.add(d, falsch, richtig, bereich=(clip["start"], clip["end"]))
+        except ValueError as exc:
+            raise JobError(str(exc))
+        self._log(job_id, f"Korrektur von Hand: {falsch} → {richtig}")
+        self._touch_clip(job_id, clip)
+        return korrektur.for_clip(d, clip)
+
+    def remove_correction(self, job_id: str, clip_id: int, item_id: str) -> dict:
+        from . import korrektur
+        d = self.job_dir(job_id)
+        clip = self._clip(d, clip_id)
+        korrektur.remove(d, item_id)
+        self._touch_clip(job_id, clip)
+        return korrektur.for_clip(d, clip)
+
+    def clip_words(self, job_id: str, clip_id: int) -> list[dict]:
+        """Wörter eines Clips mit Zeiten (für die Wahl der Textstelle einer Einblendung)."""
+        from .transcribe import all_words
+        d = self.job_dir(job_id)
+        clip = next((c for c in self._clips(d) if c["id"] == clip_id), None)
+        if clip is None:
+            raise JobError(f"Clip {clip_id} nicht gefunden")
+        tr = d / "transcript.json"
+        if not tr.exists():
+            raise JobError("Noch kein Transkript.")
+        return [{"word": w["word"].strip(), "start": round(w["start"], 2), "end": round(w["end"], 2)}
+                for w in all_words(json.loads(tr.read_text(encoding="utf-8")))
+                if clip["start"] - 0.05 <= w["start"] <= clip["end"] + 0.05]
+
     def sentences(self, job_id: str, start: float, end: float) -> list[dict]:
         """Sätze aus dem Transkript (für die eigene Hook-Auswahl)."""
         d = self.job_dir(job_id)
@@ -218,7 +324,7 @@ class JobManager:
         try:
             return storyboard.build(d, Path(meta["video"]), clip, words, meta["layout"], opts, self._cut_style(meta),
                                     facecam=meta.get("facecam"), audio_track=meta.get("render_track"),
-                                    log=lambda m: self._log(job_id, m))
+                                    log=lambda m: self._log(job_id, m), mask=self._mask(d, meta))
         except FileNotFoundError as exc:
             raise JobError(f"Datei fehlt: {exc}")
 
@@ -266,6 +372,11 @@ class JobManager:
                 from . import motion
                 patch["motion"] = motion.clean(patch["motion"])
                 clip["veraendert"] = True
+            if "broll" in patch:
+                from . import broll
+                patch["broll"] = broll.clean(patch["broll"])
+                if patch["broll"] != clip.get("broll"):
+                    clip["veraendert"] = True
             if isinstance(patch.get("emphasis"), str):
                 patch["emphasis"] = [e.strip() for e in patch["emphasis"].split(",") if e.strip()]
             if patch.get("start", clip["start"]) >= patch.get("end", clip["end"]):
@@ -362,10 +473,20 @@ class JobManager:
             self._set(job_id, stage="KI sucht die besten Stellen", progress=0.52)
             clips = highlights.find_highlights(
                 transcript, backend=meta["backend"], count=meta["count"],
-                content_type=pipeline.CONTENT_TYPES.get(meta["layout"], "Video"),
-                model=meta.get("llm_model"), log=log, audio=audio, gaming=meta["layout"] == "gaming",
+                content_type=self._content(meta)[0],
+                model=meta.get("llm_model"), log=log, audio=audio, gaming=self._content(meta)[1],
                 style=styles.resolve(meta.get("style_id")))
             pipeline.save_clips(d, clips)
+
+        # Untertitel im Satzzusammenhang prüfen (Hörfehler, Spielnamen) – bevor Storyboard/Render sie nutzen
+        if meta.get("backend") in ("claude", "openai"):
+            from . import korrektur
+            self._set(job_id, stage="KI prüft die Untertitel", progress=0.56)
+            try:
+                korrektur.check_clips(d, pipeline.load_clips(d), backend=meta["backend"], model=meta.get("llm_model"), log=log)
+                transcript = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
+            except Exception as exc:  # Korrektur ist ein Extra – der Job läuft auch ohne weiter
+                log(f"Untertitel-Prüfung übersprungen: {exc}")
 
         if meta.get("auto_render", True):
             self._set(job_id, status="rendert", stage=f"{len(clips)} Clips werden gerendert", progress=0.6)
@@ -374,10 +495,25 @@ class JobManager:
             pipeline.render_clips(d, video, clips, transcript, layout=meta["layout"], facecam=meta.get("facecam"),
                                   log=log, progress=self._progress(job_id, 0.6, 0.4),
                                   audio_track=meta.get("render_track"), sub_style=self._sub_style(meta), cut_style=self._cut_style(meta),
-                                  opts=meta.get("shorts_opts"))
+                                  opts=meta.get("shorts_opts"), mask=self._mask(d, meta))
             self._set(job_id, status="fertig", stage="Fertig – Clips prüfen und freigeben", progress=1.0)
         else:
             self._set(job_id, status="fertig", stage="Vorschläge bereit – Storyboards prüfen, dann rendern", progress=1.0)
+
+    @staticmethod
+    def _mask(d: Path, meta: dict) -> dict | None:
+        """Masken-Kopie des Jobs mit absolutem Bildordner (gespeichert ist er relativ zum Job)."""
+        m = meta.get("mask")
+        return {**m, "dir": str(d / (m.get("dir") or "mask"))} if m else None
+
+    @staticmethod
+    def _content(meta: dict) -> tuple[str, bool]:
+        """(Inhaltstyp für die KI, Gaming ja/nein) – bei Masken aus ihrer Art."""
+        from . import masks
+        if meta["layout"] == "mask":
+            art = (meta.get("mask") or {}).get("art", "sonstiges")
+            return masks.ARTEN.get(art, "Video"), art == "gaming"
+        return pipeline.CONTENT_TYPES.get(meta["layout"], "Video"), meta["layout"] == "gaming"
 
     @staticmethod
     def _sub_style(meta: dict) -> dict | None:
@@ -401,5 +537,5 @@ class JobManager:
                               facecam=meta.get("facecam"), only_ids=set(clip_ids) if clip_ids else None,
                               log=lambda m: self._log(job_id, m), progress=self._progress(job_id, 0.0, 1.0),
                               audio_track=meta.get("render_track"), sub_style=self._sub_style(meta), cut_style=self._cut_style(meta),
-                              opts=meta.get("shorts_opts"))
+                              opts=meta.get("shorts_opts"), mask=self._mask(d, meta))
         self._set(job_id, status="fertig", stage="Fertig – Clips prüfen und freigeben", progress=1.0)

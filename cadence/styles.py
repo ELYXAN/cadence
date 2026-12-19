@@ -36,7 +36,7 @@ VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm", ".m4v"}
 SHORT_MAX_SEC = 180
 
 DEFAULT_SUBTITLES = {"position": "mitte", "highlight": "#FFE500", "uppercase": False, "words": 3, "size": "mittel",
-                     "animation": "jump", "font": "Arial Black", "emphasis_color": "#FF3B5C"}
+                     "animation": "bunt", "font": "Montserrat Black", "emphasis_color": "#FF3B5C"}
 
 # Schnitt/Tempo – wird vom Renderer umgesetzt (render.py)
 CUT_LEVELS = ("aus", "sanft", "normal", "stark")

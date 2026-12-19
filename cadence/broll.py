@@ -1,0 +1,197 @@
+"""B-Roll: kurze Einblendungen (z. B. Gameplay-Szenen) an passenden Stellen eines Shorts.
+
+Pro Clip eine Liste `clip["broll"]`, jede Einblendung:
+  file       – Video auf der Platte (wird nicht kopiert); None bei einem KI-Vorschlag ohne Material
+  src_start  – Startpunkt im B-Roll-Video (Sekunden), dur – Länge der Einblendung
+  at         – Zeitpunkt im QUELLVIDEO, an dem sie beginnt (aus der Textstelle `anchor`). Quellzeit statt Zeit im
+               fertigen Short: Jump-Cuts verschieben die Short-Zeitachse, die Textstelle bleibt.
+  box, fit   – Platz im 9:16-Bild (relativ, wie bei Masken), "cover" füllt, "contain" passt ein
+  volume     – Ton der Einblendung 0..1 (0 = stumm); wird auf Sprachlautstärke normiert und dann skaliert
+  status     – "vorschlag" (KI, noch prüfen) oder "aktiv" (wird gerendert)
+  spiel, szene, suche, grund – Angaben der KI (suche = Suchbegriff für YouTube)
+
+Bild: in der Endmontage über das fertige Hochformat (nach Zooms, unter den Untertiteln), weich ein-/ausgeblendet.
+Ton: nach der Pegelung der Stimme dazugemischt.
+"""
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+
+import numpy as np
+
+from . import llm
+from .config import OUT_H, OUT_W
+
+FADE = 0.2
+STATES = ("vorschlag", "aktiv")
+
+
+def _box(v) -> list[float]:
+    try:
+        x, y, w, h = (float(a) for a in v)
+    except (TypeError, ValueError):
+        return [0.0, 0.0, 1.0, 1.0]
+    x, y = min(max(x, 0.0), 0.98), min(max(y, 0.0), 0.98)
+    return [round(x, 4), round(y, 4), round(min(max(w, 0.02), 1 - x), 4), round(min(max(h, 0.02), 1 - y), 4)]
+
+
+def clean_item(b: dict) -> dict:
+    status = b.get("status") if b.get("status") in STATES else "aktiv"
+    file = str(b.get("file") or "").strip() or None
+    if not file:
+        status = "vorschlag"
+    return {
+        "id": str(b.get("id") or uuid.uuid4().hex[:8])[:16],
+        "file": file,
+        "src_start": round(max(0.0, float(b.get("src_start") or 0)), 2),
+        "dur": round(min(max(float(b.get("dur") or 3), 0.5), 60.0), 2),
+        "at": round(max(0.0, float(b.get("at") or 0)), 2),
+        "anchor": str(b.get("anchor") or "").strip()[:160],
+        "box": _box(b.get("box") or [0, 0, 1, 1]),
+        "fit": b.get("fit") if b.get("fit") in ("cover", "contain") else "cover",
+        "volume": round(min(max(float(b.get("volume") if b.get("volume") is not None else 0.2), 0.0), 1.0), 2),
+        "status": status,
+        **{k: str(b.get(k) or "").strip()[:200] for k in ("spiel", "szene", "suche", "grund")},
+    }
+
+
+def clean(items) -> list[dict]:
+    return [clean_item(b) for b in (items or []) if isinstance(b, dict)][:20]
+
+
+# ---------------------------------------------------------------- Zeitachse des fertigen Shorts
+
+def out_time(at: float, pmap: list[tuple[float, float, float]]) -> float | None:
+    """Quellzeit → Zeit im fertigen Short. pmap: (Quell-Start, Quell-Ende, Short-Start) der Clip-Stücke.
+    Liegt `at` in einer herausgeschnittenen Pause, beginnt die Einblendung mit dem nächsten Stück."""
+    for a, b, o in pmap:
+        if a - 0.05 <= at < b:
+            return o + max(0.0, at - a)
+        if at < a:
+            return o
+    return None
+
+
+def timeline(items, pmap, total: float, log=print) -> list[dict]:
+    """Aktive Einblendungen mit vorhandener Datei → [{…item, t0, t1}] auf der Short-Zeitachse."""
+    out = []
+    for b in clean(items):
+        if b["status"] != "aktiv":
+            continue
+        if not Path(b["file"]).is_file():
+            log(f"  B-Roll fehlt: {b['file']} – wird übersprungen")
+            continue
+        t0 = out_time(b["at"], pmap)
+        if t0 is None or t0 >= total - 0.3:
+            log(f"  B-Roll „{b['anchor'] or b['file']}“ liegt außerhalb des Clips – übersprungen")
+            continue
+        t1 = min(t0 + b["dur"], total)
+        out.append({**b, "t0": round(t0, 3), "t1": round(t1, 3)})
+    return out
+
+
+def video_chain(entries: list[dict], src: str, out: str, first_input: int, fps: int) -> tuple[str, list[str]]:
+    """Filter + Eingänge für die Endmontage: "[src]…[out];" und ["-ss", …, "-i", datei, …]."""
+    if not entries:
+        return "", []
+    from .reframe import _even
+
+    inputs, parts, cur = [], [], src
+    for k, e in enumerate(entries):
+        d = e["t1"] - e["t0"]
+        inputs += ["-ss", f"{e['src_start']:.3f}", "-t", f"{d + 0.1:.3f}", "-i", e["file"]]
+        bx, by = _even(e["box"][0] * OUT_W), _even(e["box"][1] * OUT_H)
+        bw, bh = max(2, _even(e["box"][2] * OUT_W)), max(2, _even(e["box"][3] * OUT_H))
+        fit = (f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh}" if e["fit"] == "cover"
+               else f"scale={bw}:{bh}:force_original_aspect_ratio=decrease:force_divisible_by=2")
+        fd = min(FADE, d / 3)
+        parts.append(f"[{first_input + k}:v]{fit},setsar=1,fps={fps},format=yuva420p,"
+                     f"fade=t=in:st=0:d={fd:.2f}:alpha=1,fade=t=out:st={d - fd:.3f}:d={fd:.2f}:alpha=1,"
+                     f"setpts=PTS-STARTPTS+{e['t0']:.3f}/TB[br{k}]")
+        nxt = out if k == len(entries) - 1 else f"bq{k}"
+        parts.append(f"[{cur}][br{k}]overlay=x={bx}+({bw}-w)/2:y={by}+({bh}-h)/2:eof_action=pass:"
+                     f"enable='between(t,{e['t0']:.3f},{e['t1']:.3f})'[{nxt}]")
+        cur = nxt
+    return ";".join(parts) + ";", inputs
+
+
+def mix_audio(audio: np.ndarray, entries: list[dict], sr: int, log=print) -> np.ndarray:
+    """Ton der Einblendungen dazumischen (auf Sprachlautstärke normiert × volume, weich ein/aus)."""
+    from .render import read_audio, speech_gain_db
+
+    out = audio.copy()
+    for e in entries:
+        if e["volume"] <= 0:
+            continue
+        d = e["t1"] - e["t0"]
+        try:
+            a = read_audio(Path(e["file"]), e["src_start"], e["src_start"] + d, sr=sr)
+        except Exception as exc:  # B-Roll ohne Tonspur
+            log(f"  B-Roll-Ton nicht lesbar ({Path(e['file']).name}): {str(exc)[:80]}")
+            continue
+        if not len(a):
+            continue
+        a = a * (10 ** (speech_gain_db(a, sr) / 20)) * e["volume"]
+        f = min(int(FADE * sr), len(a) // 3)
+        if f > 1:
+            ramp = np.linspace(0, 1, f, dtype=np.float32)[:, None]
+            a[:f] *= ramp
+            a[-f:] *= ramp[::-1]
+        i = int(e["t0"] * sr)
+        n = min(len(a), len(out) - i)
+        if n > 0:
+            out[i:i + n] += a[:n]
+    peak = float(np.abs(out).max()) if out.size else 0.0
+    return out / peak * 0.98 if peak > 0.98 else out
+
+
+# ---------------------------------------------------------------- KI: passende Stellen finden
+
+SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["stellen"],
+    "properties": {
+        "stellen": {
+            "type": "array", "maxItems": 4,
+            "description": "Stellen, an denen eine kurze Gameplay-Einblendung das Gesagte zeigt; leer, wenn keine passt",
+            "items": {
+                "type": "object", "additionalProperties": False,
+                "required": ["anchor", "spiel", "szene", "suche", "dauer", "grund"],
+                "properties": {
+                    "anchor": {"type": "string", "description": "3-8 Wörter WÖRTLICH aus dem Transkript, ab denen eingeblendet wird"},
+                    "spiel": {"type": "string", "description": "Name des Spiels, z. B. Elden Ring"},
+                    "szene": {"type": "string", "description": "Was zu sehen sein soll, z. B. Bosskampf gegen Malenia, Platin-Trophäe ploppt auf"},
+                    "suche": {"type": "string", "description": "YouTube-Suchbegriff für reines Gameplay ohne Facecam/Kommentar, englisch, z. B. 'Elden Ring Malenia boss fight no commentary 4K'"},
+                    "dauer": {"type": "number", "description": "Sekunden, 2-6"},
+                    "grund": {"type": "string", "description": "Kurz, warum die Einblendung hier hilft"},
+                },
+            },
+        },
+    },
+}
+
+
+def suggest(clip: dict, words: list[dict], backend: str = "claude", model: str | None = None) -> list[dict]:
+    """KI schlägt B-Roll-Stellen vor (Status "vorschlag", noch ohne Datei)."""
+    from .motion import find_phrase
+
+    cw = [w for w in words if clip["start"] - 0.05 <= w["start"] <= clip["end"] + 0.05]
+    text = " ".join(w["word"].strip() for w in cw)
+    prompt = (
+        "Du bist Short-Form-Editor für einen deutschen Gaming-/Trophäen-Kanal (Trophy Hunting, PlayStation). "
+        "Finde in diesem Short die Stellen, an denen eine kurze Gameplay-Einblendung (B-Roll) das Gesagte zeigt: "
+        "ein konkretes Spiel, ein Boss, ein Level, eine Trophäe, ein Bug, eine bestimmte Szene. Nur wo ein Zuschauer "
+        "ohne Bild nicht sieht, worum es geht – keine Einblendung bei allgemeinem Gerede. Höchstens 3, lieber weniger. "
+        "Nicht direkt am Anfang (die ersten 2 Sekunden gehören dem Sprecher). "
+        "Der Ankertext muss WÖRTLICH im Transkript stehen.\n"
+        f"\nTitel: {clip.get('title', '')}\nTranskript des Clips:\n{text}\n\nAntworte ausschließlich im JSON-Format.")
+    res = llm.ask(backend, prompt, SCHEMA, model=model)
+    out = []
+    for s in res.get("stellen") or []:
+        hit = find_phrase(cw, s.get("anchor", ""))
+        if not hit:
+            continue
+        out.append(clean_item({"anchor": s["anchor"], "at": hit[0], "dur": s.get("dauer") or 3, "status": "vorschlag",
+                               "spiel": s.get("spiel"), "szene": s.get("szene"), "suche": s.get("suche"),
+                               "grund": s.get("grund"), "volume": 0.2}))
+    return out

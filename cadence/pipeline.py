@@ -120,7 +120,7 @@ def process(video: Path, layout: str = "face", backend: str = "claude", count: i
 def render_clips(job: Path, video: Path, clips: list[dict], transcript: dict, layout: str = "face",
                  facecam=None, only_ids: set[int] | None = None, with_subs: bool = True, log=print,
                  progress=None, audio_track=None, sub_style: dict | None = None, opts: dict | None = None,
-                 cut_style: dict | None = None) -> None:
+                 cut_style: dict | None = None, mask: dict | None = None) -> None:
     from . import accounts
 
     words = mark_loud_words(all_words(transcript), job / "audio.json")
@@ -146,7 +146,7 @@ def render_clips(job: Path, video: Path, clips: list[dict], transcript: dict, la
         log(f"Rendere #{c['id']}: {c['title']} …")
         mp4 = render.render_clip(video, c, words, out_dir, layout=layout, facecam=facecam,
                                  with_subs=with_subs, log=log, audio_track=audio_track, sub_style=sub_style,
-                                 opts=opts)
+                                 opts=opts, mask=mask)
         old = c.get("datei")
         if old and (job / old) != mp4:  # Titel geändert → alte Dateien aufräumen
             for suffix in (".mp4", ".json", ".ass"):

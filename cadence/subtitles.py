@@ -8,8 +8,13 @@ Wenige Wörter pro Einblendung, aktives Wort hervorgehoben, dazu Animationen:
   karaoke    – ruhig, aktives Wort wird eingefärbt
   minimal    – schlicht, ohne Animation
   clean      – modern/clean (Referenz „Shorts – Untertitel“): 1–2 Wörter, fette Grotesk, Großbuchstaben, weiß mit
-               feiner Kontur + weichem Schatten; Schlüsselwort steht allein auf einem Farbbalken (dunkle Schrift)
+               feiner Kontur + weichem Schatten; Schlüsselwort steht allein und farbig (kein Balken mehr)
+  bunt       – Standard: 2–4 Wörter, Montserrat Black in Großbuchstaben, starke schwarze Kontur. Das aktive Wort
+               ploppt elastisch auf (85 % → 124 % → 110 %), wölbt sich kurz (Kippen/Scheren) und bekommt eine
+               Farbe, die von Wort zu Wort wechselt; die anderen Wörter sind leicht gedimmt. Jedes Wort steht
+               einzeln positioniert, damit das große aktive Wort die Nachbarn nicht verschiebt.
 Betonte Wörter (Schlüsselwörter, laute Stellen) bekommen eine zweite Farbe, werden größer und wackeln kurz.
+Keine farbigen Kästen/Balken hinter Text (User mag sie nicht).
 """
 from __future__ import annotations
 
@@ -21,11 +26,56 @@ from .config import OUT_H, OUT_W
 MAX_WORDS = 3
 MAX_GAP = 0.6            # längere Pause → neue Einblendung
 HIGHLIGHT = "&H0000E5FF&"  # ASS-Farben sind BGR: kräftiges Gelb
-FONT = "Arial Black"
+FONT = "Montserrat Black"
 FONT_SIZE = 84
-FONTS = ["Arial Black", "Impact", "Segoe UI Black", "Bahnschrift", "Verdana"]
-ANIMATIONS = ["jump", "pop", "bounce", "typewriter", "karaoke", "minimal", "clean"]
-CLEAN_FONTS = ("Segoe UI Black", "Bahnschrift")  # moderne Grotesk; andere Schriften passen nicht zum Clean-Look
+# Eigene Schriften liegen in cadence/fonts (SIL OFL, Lizenzen dort) und werden libass per fontsdir übergeben
+FONT_DIR = Path(__file__).resolve().parent / "fonts"
+_WIN = Path("C:/Windows/Fonts")
+FONT_FILES = {
+    "Montserrat Black": FONT_DIR / "Montserrat-Black.ttf", "Montserrat ExtraBold": FONT_DIR / "Montserrat-ExtraBold.ttf",
+    "Anton": FONT_DIR / "Anton-Regular.ttf", "Inter Black": FONT_DIR / "Inter-Black.ttf",
+    "Arial Black": _WIN / "ariblk.ttf", "Impact": _WIN / "impact.ttf", "Segoe UI Black": _WIN / "seguibl.ttf",
+    "Bahnschrift": _WIN / "bahnschrift.ttf", "Verdana": _WIN / "verdanab.ttf",
+}
+FONTS = list(FONT_FILES)
+OWN_FONTS = ("Montserrat Black", "Montserrat ExtraBold", "Anton", "Inter Black")  # schon fett: kein Kunst-Fett
+FONT_SCALE = {"Anton": 1.22, "Impact": 1.15}  # schmale Schriften etwas größer, damit sie gleich wirken
+ANIMATIONS = ["bunt", "jump", "pop", "bounce", "typewriter", "karaoke", "minimal", "clean"]
+# Farben des aktiven Worts im Stil „bunt“ (wechseln von Wort zu Wort)
+BUNT_COLORS = ["#FFE600", "#00E5FF", "#FF4FD8", "#7CFF4F", "#FF9A1F", "#B18CFF"]
+CLEAN_FONTS = ("Montserrat Black", "Inter Black", "Montserrat ExtraBold", "Segoe UI Black", "Bahnschrift")  # moderne Grotesk
+
+
+def fontsdir_option() -> str:
+    """Zusatz für den ass-Filter, damit libass die Schriften aus cadence/fonts findet."""
+    p = str(FONT_DIR).replace("\\", "/").replace(":", "\\:")
+    return f":fontsdir='{p}'"
+
+
+_metrics: dict = {}
+
+
+def text_width(text: str, font: str, size: float) -> float:
+    """Breite eines Texts in Pixeln (Vorschubbreiten aus der Schriftdatei, ohne Kerning)."""
+    m = _metrics.get(font)
+    if m is None:
+        try:
+            from fontTools.ttLib import TTFont
+            f = TTFont(FONT_FILES[font], lazy=True)
+            # libass bezieht die Schriftgröße auf die Zeilenhöhe (usWinAscent + usWinDescent), nicht aufs Em
+            cell = f["OS/2"].usWinAscent + f["OS/2"].usWinDescent or f["head"].unitsPerEm
+            m = (f.getBestCmap(), f["hmtx"].metrics, cell)
+        except Exception:
+            m = False
+        _metrics[font] = m
+    if not m:
+        return len(text) * size * 0.62
+    cmap, hmtx, cell = m
+    total = 0
+    for ch in text:
+        g = cmap.get(ord(ch))
+        total += hmtx[g][0] if g in hmtx else cell * 0.4
+    return total * size / cell
 
 # vertikale Position der Untertitel je Layout (Mitte der Zeile, in Pixeln)
 POSITION_Y = {"face": 1340, "center": 1340, "fit": 1500, "gaming": 690}
@@ -99,7 +149,8 @@ def _is_emphasis(word: dict, emph: set[str]) -> bool:
 def write_ass(words: list[dict], clip_start: float, clip_end: float, out: Path, layout: str = "face",
               style: dict | None = None, width: int = OUT_W, height: int = OUT_H,
               extra_events: list[str] | None = None, emphasis: list[str] | None = None,
-              extra_styles: str = "", hide: list[tuple[float, float]] | None = None) -> Path:
+              extra_styles: str = "", hide: list[tuple[float, float]] | None = None,
+              sub_y: float | None = None) -> Path:
     """Schreibt eine .ass-Datei mit Zeiten relativ zum Clipstart.
 
     style: position oben/mitte/unten, highlight #RRGGBB, uppercase, words, size,
@@ -111,7 +162,8 @@ def write_ass(words: list[dict], clip_start: float, clip_end: float, out: Path, 
              for w in words if w["end"] > clip_start and w["start"] < clip_end]
     if hide:  # z. B. während einer großen Kernaussage (Motion Graphics) keine normalen Untertitel
         words = [w for w in words if not any(a <= w["start"] < b for a, b in hide)]
-    y = _y_for(layout, style.get("position", "mitte"), height)
+    # eigene Maske: Position aus der Maske hat Vorrang vor oben/mitte/unten des Stils
+    y = int(sub_y * height) if sub_y is not None else _y_for(layout, style.get("position", "mitte"), height)
     x = width // 2
     hl = hex_to_ass(style.get("highlight", ""))
     em = hex_to_ass(style.get("emphasis_color", "#FF3B5C"), "&H005C3BFF&")
@@ -122,6 +174,7 @@ def write_ass(words: list[dict], clip_start: float, clip_end: float, out: Path, 
     max_words = max(1, min(6, int(style.get("words") or MAX_WORDS)))
     emph = {_norm_word(part) for e in (emphasis or []) for part in e.split()} - {""}
     outline = max(4, size // 10)
+    bold = 0 if font in OWN_FONTS else -1
     # Laute Wörter nur sparsam betonen (max. eins alle 2,5 s), damit Betonung wirkt
     last_loud = -10.0
     for w in words:
@@ -140,9 +193,9 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Short,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,1,0,1,{outline},{max(2, size // 22)},5,60,60,0,1
+Style: Short,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,{bold},0,0,0,100,100,1,0,1,{outline},{max(2, size // 22)},5,60,60,0,1
 Style: Title,{font},{int(size * 1.15)},&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,0,0,3,18,0,5,80,80,0,1
-Style: Hook,{font},{int(size * 0.92)},&H00FFFFFF,&H00FFFFFF,{em},&H00000000,-1,0,0,0,100,100,1,0,3,{int(size * 0.28)},0,5,70,70,0,1
+Style: Hook,{font},{int(size * 0.92)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,{bold},0,0,0,100,100,1,0,1,{outline},{max(2, size // 18)},5,70,70,0,1
 {extra_styles}
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -163,6 +216,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     if anim == "clean":
         return _write_clean(words, out, header, style, x, y, width, height, emph, extra_events)
+    if anim == "bunt":
+        return _write_bunt(words, out, header, style, x, y, width, height, emph, extra_events)
 
     lines = list(extra_events or [])
     for chunk in chunk_words(words, max_words):
@@ -212,9 +267,9 @@ def _write_clean(words, out: Path, header: str, style: dict, x: int, y: int, wid
         # weiß, feine dunkle Kontur, weicher halbtransparenter Schatten
         f"Style: Clean,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00141414,&H90000000,-1,0,0,0,100,100,0,0,1,"
         f"{max(2, size // 30)},{max(3, size // 14)},5,60,60,0,1\n"
-        # Schlüsselwort: dunkle Schrift auf Farbbalken (BorderStyle 3 = Kasten, Outline = Innenabstand)
-        f"Style: CleanKey,{font},{size},&H00141414,&H00141414,{box},&H00000000,-1,0,0,0,100,100,0,0,3,"
-        f"{max(8, size // 5)},0,5,60,60,0,1\n"
+        # Schlüsselwort: farbige Schrift mit derselben Kontur (früher Farbbalken – User mag keine Kästen)
+        f"Style: CleanKey,{font},{size},{box},{box},&H00141414,&H90000000,-1,0,0,0,100,100,0,0,1,"
+        f"{max(2, size // 30)},{max(3, size // 14)},5,60,60,0,1\n"
     )
     header = header.replace("[Events]", styles.replace("\\n", "\n") + "\n[Events]")
     lines = list(extra_events or [])
@@ -240,6 +295,80 @@ def _write_clean(words, out: Path, header: str, style: dict, x: int, y: int, wid
             dur = max(stop, start + 0.08) - start
             lines.append(f"Dialogue: 2,{_ts(start)},{_ts(start + dur)},MgShape,,0,0,0,,"
                          + mark_shape(mark, text, size, x, y, int(dur * 1000)))
+    out.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
+    return out
+
+
+def _bunt_chunks(words: list[dict], max_words: int, font: str, size: int, max_w: float) -> list[list[dict]]:
+    """Einblendungen mit 2–4 Wörtern, die in eine Zeile passen (zu breite werden geteilt)."""
+    out = []
+    for chunk in chunk_words(words, max_words):
+        cur, cur_w = [], 0.0
+        for w in chunk:
+            ww = text_width(w["_t"], font, size) * 1.1
+            if cur and cur_w + ww > max_w:
+                out.append(cur)
+                cur, cur_w = [], 0.0
+            cur.append(w)
+            cur_w += ww + text_width(" ", font, size) * 1.6
+        if cur:
+            out.append(cur)
+    return out
+
+
+def _write_bunt(words, out: Path, header: str, style: dict, x: int, y: int, width: int, height: int,
+                emph: set[str], extra_events) -> Path:
+    font = style.get("font") if style.get("font") in FONT_FILES else FONT
+    size = int(SIZES.get(style.get("size", "mittel"), FONT_SIZE) * 1.35 * FONT_SCALE.get(font, 1.0) * min(width, height) / OUT_W)
+    bold = 0 if font in OWN_FONTS else -1
+    outline = max(5, size // 11)
+    styles = (f"Style: Bunt,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,{bold},0,0,0,100,100,0,0,1,"
+              f"{outline},{max(3, size // 16)},5,40,40,0,1\n")
+    header = header.replace("[Events]", styles + "\n[Events]")
+    for w in words:  # wie in den Referenzen: Großbuchstaben, ohne Kommas/Punkte (? und ! bleiben)
+        w["_t"] = _escape(re.sub(r"[,.;:]+$", "", w["word"].strip()).upper())
+    words = [w for w in words if w["_t"]]
+    max_words = max(2, min(4, int(style.get("words") or 3)))
+    space = text_width(" ", font, size) * 1.6  # etwas Luft, damit das große aktive Wort die Nachbarn kaum berührt
+    dim, white = "&H00D2D2D2&", "&H00FFFFFF&"
+    lines, color_i = list(extra_events or []), 0
+    chunks = _bunt_chunks(words, max_words, font, size, width - 140)
+    for ci, chunk in enumerate(chunks):
+        start = chunk[0]["start"]
+        nxt = chunks[ci + 1][0]["start"] if ci + 1 < len(chunks) else chunk[-1]["end"] + 0.3
+        stop = min(nxt, max(chunk[-1]["end"] + 0.15, start + 0.3))
+        widths = [text_width(w["_t"], font, size) for w in chunk]
+        cx = x - (sum(widths) + space * (len(chunk) - 1)) / 2
+        for i, w in enumerate(chunk):
+            px, cx = int(cx + widths[i] / 2), cx + widths[i] + space
+            a = max(start, w["start"])
+            b = min(stop, chunk[i + 1]["start"] if i + 1 < len(chunk) else stop)
+            if b - a < 0.06:
+                b = min(stop, a + 0.06)
+            pos = f"\\an5\\pos({px},{y})"
+            intro = f"\\fad(60,0)\\fscx92\\fscy92\\t(0,110,\\fscx100\\fscy100)"
+            if a > start:  # vor dem Sprechen: gedimmt (die ganze Zeile erscheint zusammen)
+                lines.append(f"Dialogue: 1,{_ts(start)},{_ts(a)},Bunt,,0,0,0,,{{{pos}\\1c{dim}{intro}}}{w['_t']}")
+                intro = ""
+            col = hex_to_ass(BUNT_COLORS[color_i % len(BUNT_COLORS)])
+            color_i += 1
+            rot = (-1 if color_i % 2 else 1) * (1.5 + (color_i % 3) * 0.6)  # 1,5–2,7°, abwechselnd
+            big = _is_emphasis(w, emph)
+            peak, hold = (134, 118) if big else (124, 110)
+            # lange Wörter nur so weit wachsen lassen, wie Platz zu den Nachbarn (bzw. zum Bildrand) ist
+            room = space * 1.1 if len(chunk) > 1 else (width - 80 - widths[i]) / 2
+            limit = 100 + 200 * max(room, 0) / max(widths[i], 1)
+            peak, hold = int(min(peak, max(106, limit))), int(min(hold, max(103, limit * 0.9)))
+            # Reinhüpfen: 85 % → Überschwinger → federt auf ~110 %; dabei kurz gekippt/geschert (Wölbung)
+            fx = (f"\\fscx85\\fscy85\\frz{rot:.1f}\\frx14\\fax{0.06 if rot > 0 else -0.06}"
+                  f"\\t(0,90,\\fscx{peak}\\fscy{peak}\\frx0\\fax0)"
+                  f"\\t(90,220,\\fscx{hold}\\fscy{hold}\\frz{rot / 3:.1f})")
+            if big:  # Schlüsselwort: kurzes Wackeln
+                fx += "\\t(220,300,\\frz3)\\t(300,380,\\frz-2)\\t(380,440,\\frz0)"
+            lines.append(f"Dialogue: 2,{_ts(a)},{_ts(b)},Bunt,,0,0,0,,{{{pos}\\1c{col}{intro}{fx}}}{w['_t']}")
+            if b < stop - 0.02:  # danach: zurück auf 100 % und gedimmt
+                lines.append(f"Dialogue: 1,{_ts(b)},{_ts(stop)},Bunt,,0,0,0,,"
+                             f"{{{pos}\\1c{white}\\fscx{hold}\\fscy{hold}\\t(0,90,\\fscx100\\fscy100\\1c{dim})}}{w['_t']}")
     out.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
     return out
 
@@ -279,38 +408,82 @@ def title_event(text: str, start: float, end: float, width: int, height: int) ->
             f"{{\\pos({width // 2},{int(height * 0.16)})\\fad(250,250)}}{t}")
 
 
-# Socials: farbige Badges je Plattform (Markenfarben, Text in Weiß)
+# Socials: Plattform-Icon (ASS-Vektorzeichnung, Markenfarbe) + Handle in weißer, fetter Schrift – keine Kästen.
+# Icons in einem 100×100-Raster gezeichnet; Teile mit "W" werden weiß darübergelegt (z. B. Play-Dreieck).
+_RR = "m 22 0 l 78 0 b 90 0 100 10 100 22 l 100 78 b 100 90 90 100 78 100 l 22 100 b 10 100 0 90 0 78 l 0 22 b 0 10 10 0 22 0"
 SOCIALS = {
-    "youtube": ("YouTube", "&H003300FF&"), "twitch": ("Twitch", "&H00FF4691&"), "tiktok": ("TikTok", "&H00101010&"),
-    "instagram": ("Instagram", "&H006C30E1&"), "x": ("X", "&H00101010&"), "kick": ("Kick", "&H0018FC53&"),
+    "youtube": ("YouTube", "#FF0033", [
+        ("c", "m 18 12 l 82 12 b 94 12 100 20 100 32 l 100 68 b 100 80 94 88 82 88 l 18 88 b 6 88 0 80 0 68 l 0 32 b 0 20 6 12 18 12"),
+        ("W", "m 40 30 l 70 50 l 40 70")]),
+    "twitch": ("Twitch", "#9146FF", [
+        ("c", "m 10 0 l 100 0 l 100 62 l 74 88 l 52 88 l 36 100 l 36 88 l 10 88 l 0 76 l 0 14"),
+        ("W", "m 44 22 l 54 22 l 54 52 l 44 52"), ("W", "m 70 22 l 80 22 l 80 52 l 70 52")]),
+    "tiktok": ("TikTok", "#FFFFFF", [
+        ("#25F4EE", "m 50 4 l 64 4 b 66 18 76 28 92 30 l 92 44 b 80 44 70 40 64 34 l 64 70 b 64 88 50 100 34 100 b 16 100 4 88 4 72 b 4 54 20 42 40 44 l 40 58 b 28 56 18 62 18 72 b 18 80 26 86 34 86 b 44 86 50 80 50 70"),
+        ("#FE2C55", "m 56 8 l 70 8 b 72 22 82 32 98 34 l 98 48 b 86 48 76 44 70 38 l 70 74 b 70 92 56 104 40 104 b 22 104 10 92 10 76 b 10 58 26 46 46 48 l 46 62 b 34 60 24 66 24 76 b 24 84 32 90 40 90 b 50 90 56 84 56 74"),
+        ("W", "m 53 6 l 67 6 b 69 20 79 30 95 32 l 95 46 b 83 46 73 42 67 36 l 67 72 b 67 90 53 102 37 102 b 19 102 7 90 7 74 b 7 56 23 44 43 46 l 43 60 b 31 58 21 64 21 74 b 21 82 29 88 37 88 b 47 88 53 82 53 72")]),
+    "instagram": ("Instagram", "#E1306C", [
+        ("c", _RR),
+        ("W", "m 50 26 b 64 26 74 36 74 50 b 74 64 64 74 50 74 b 36 74 26 64 26 50 b 26 36 36 26 50 26 m 50 36 b 42 36 36 42 36 50 b 36 58 42 64 50 64 b 58 64 64 58 64 50 b 64 42 58 36 50 36"),
+        ("W", "m 76 18 b 80 18 82 20 82 24 b 82 28 80 30 76 30 b 72 30 70 28 70 24 b 70 20 72 18 76 18")]),
+    "x": ("X", "#FFFFFF", [
+        ("c", "m 4 0 l 32 0 l 96 100 l 68 100"), ("c", "m 86 0 l 98 0 l 18 100 l 4 100")]),
+    "kick": ("Kick", "#53FC18", [
+        ("c", _RR), ("#000000", "m 24 20 l 42 20 l 42 42 l 58 20 l 78 20 l 56 50 l 78 80 l 58 80 l 42 58 l 42 80 l 24 80")]),
 }
 
 
 def socials_events(socials: dict, start: float, end: float, width: int = OUT_W, height: int = OUT_H,
                    y_rel: float = 0.22, headline: str = "", font: str = FONT) -> tuple[str, list[str]]:
-    """Einblendung der Social-Media-Kanäle. Liefert (zusätzliche Styles, Events)."""
+    """Einblendung der Social-Media-Kanäle: Überschrift, darunter je Plattform Icon + Handle.
+    Liefert (zusätzliche Styles, Events)."""
     items = [(k, v.strip()) for k, v in socials.items() if k in SOCIALS and isinstance(v, str) and v.strip()]
     if not items:
         return "", []
-    size = int(64 * min(width, height) / OUT_W)
-    styles = "".join(
-        f"Style: S_{k},{font},{size},&H00FFFFFF,&H00FFFFFF,{color},&H00000000,-1,0,0,0,100,100,0,0,3,{size // 3},0,5,60,60,0,1\n"
-        for k, (_, color) in SOCIALS.items())
-    styles += f"Style: S_head,{font},{int(size * 1.25)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,1,0,1,{size // 9},2,5,60,60,0,1\n"
-    events, x = [], width // 2
-    y = int(height * y_rel)
-    step = int(size * 1.9)
+    font = font if font in OWN_FONTS else FONT
+    size = int(62 * FONT_SCALE.get(font, 1.0) * min(width, height) / OUT_W)
+    outline = max(4, size // 10)
+    styles = (f"Style: S_row,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,"
+              f"{outline},{max(3, size // 16)},4,40,40,0,1\n"
+              f"Style: S_head,{font},{int(size * 1.2)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,"
+              f"{outline},{max(3, size // 14)},5,40,40,0,1\n"
+              f"Style: S_icon,{font},10,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,0,0,1,"
+              f"{max(3, size // 14)},{max(2, size // 20)},7,0,0,0,1\n")
+    icon = int(size * 1.05)
+    gap = int(size * 0.35)
+    texts = [_escape(h) for _, h in items]
+    block = max(icon + gap + text_width(t, font, size) for t in texts)
+    left = int(width / 2 - block / 2)
+    events, y = [], int(height * y_rel)
+    step = int(size * 1.6)
     if headline:
         events.append(f"Dialogue: 3,{_ts(start)},{_ts(end)},S_head,,0,0,0,,"
-                      f"{{\\pos({x},{y})\\fscx50\\fscy50\\t(0,160,\\fscx108\\fscy108)\\t(160,240,\\fscx100\\fscy100)\\fad(0,200)}}{_escape(headline)}")
-        y += int(step * 1.2)
-    for n, (k, handle) in enumerate(items):
-        label = SOCIALS[k][0]
-        delay = 120 + n * 110  # Badges fliegen nacheinander ein
-        events.append(f"Dialogue: 3,{_ts(start)},{_ts(end)},S_{k},,0,0,0,,"
-                      f"{{\\move({x - width},{y},{x},{y},{delay},{delay + 220})\\fad(0,200)}}{_escape(label)}  {_escape(handle)}")
+                      f"{{\\pos({width // 2},{y})\\fscx60\\fscy60\\t(0,150,\\fscx106\\fscy106)\\t(150,240,\\fscx100\\fscy100)\\fad(0,200)}}"
+                      f"{_escape(headline.upper())}")
+        y += int(step * 1.15)
+    for n, ((k, _), t) in enumerate(zip(items, texts)):
+        delay = 160 + n * 120  # Zeilen gleiten nacheinander herein
+        # Icon: Zeichnung mit \an7 im 100er-Raster → linke obere Ecke so setzen, dass es mittig zur Zeile sitzt
+        events += _icon_draw(k, left, y, icon, start, end, delay)
+        events.append(f"Dialogue: 3,{_ts(start)},{_ts(end)},S_row,,0,0,0,,"
+                      f"{{\\move({left + icon + gap - 70},{y},{left + icon + gap},{y},{delay},{delay + 260})\\fad(160,200)}}{t}")
         y += step
     return styles, events
+
+
+def _icon_draw(key: str, left: int, y: int, px: int, start: float, end: float, delay: int) -> list[str]:
+    """Icon links bei `left`, vertikal mittig zu y, px groß (Zeichnung im 100er-Raster, skaliert per \fscx)."""
+    _, color, parts = SOCIALS[key]
+    top = y - px // 2
+    sc = px  # 100 Einheiten → px Pixel entspricht \fscx = px (Prozent)
+    ev = []
+    for col, path in parts:
+        c = hex_to_ass("#FFFFFF" if col == "W" else (color if col == "c" else col))
+        ev.append(f"Dialogue: 4,{_ts(start)},{_ts(end)},S_icon,,0,0,0,,"
+                  f"{{\\an7\\move({left - 70},{top},{left},{top},{delay},{delay + 260})\\fad(160,200)\\1c{c}"
+                  f"{'\\bord0\\shad0' if col != 'c' else ''}"
+                  f"\\fscx{sc}\\fscy{sc}\\p1}}{path}{{\\p0}}")
+    return ev
 
 
 def dim_event(start: float, end: float, width: int = OUT_W, height: int = OUT_H, alpha: str = "60") -> str:
