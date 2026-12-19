@@ -119,7 +119,8 @@ def process(video: Path, layout: str = "face", backend: str = "claude", count: i
 
 def render_clips(job: Path, video: Path, clips: list[dict], transcript: dict, layout: str = "face",
                  facecam=None, only_ids: set[int] | None = None, with_subs: bool = True, log=print,
-                 progress=None, audio_track=None, sub_style: dict | None = None, opts: dict | None = None) -> None:
+                 progress=None, audio_track=None, sub_style: dict | None = None, opts: dict | None = None,
+                 cut_style: dict | None = None) -> None:
     from . import accounts
 
     words = mark_loud_words(all_words(transcript), job / "audio.json")
@@ -127,6 +128,8 @@ def render_clips(job: Path, video: Path, clips: list[dict], transcript: dict, la
     if opts is None:
         opts = {k: shorts[k] for k in ("hook_text", "teaser", "jumpcuts", "progress_bar")}
     opts = dict(opts)
+    if cut_style:
+        opts["cut"] = cut_style  # Schnitt/Tempo aus dem Stil
     if opts.get("socials", shorts["socials_on"]):
         opts["socials_cfg"] = {"handles": shorts["socials"], "mode": opts.get("socials_mode") or shorts["socials_mode"],
                                "text": shorts["socials_text"]}

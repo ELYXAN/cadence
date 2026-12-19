@@ -69,8 +69,8 @@ export default function Projects() {
           </label>
           <label className="field"><span>Stil</span>
             <select value={styleId} onChange={(e) => setStyleId(e.target.value)}>
-              <option value="standard">Standard{styles.default ? ` (${styles.styles.find((s) => s.id === styles.default)?.name || ""})` : ""}</option>
-              {styles.styles.filter((s) => s.profile).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              <option value="standard">Standard{styles.defaults?.long ? ` (${styles.styles.find((s) => s.id === styles.defaults.long)?.name || ""})` : " (keiner)"}</option>
+              {styles.styles.filter((s) => (s.profile || Object.keys(s.aspekte || {}).length || s.schnitt_manuell) && s.format !== "shorts").map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               <option value="keiner">Kein Stilprofil</option>
             </select>
           </label>

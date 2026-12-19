@@ -17,9 +17,12 @@ from datetime import datetime, timezone
 
 from . import accounts
 
+# Erweiterte Berechtigung: Termine bereits hochgeladener (privater) Videos ändern oder zurücknehmen.
+MANAGE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
 SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.readonly",  # nur um den Kanalnamen anzuzeigen
+    MANAGE_SCOPE,
 ]
 CLIENT_FILE = "youtube_client_secret.json"
 TOKEN_FILE = "youtube_token.json"
@@ -62,12 +65,20 @@ def status() -> dict:
     return {
         "configured": client,
         "connected": bool(token and token.get("refresh_token")),
+        "can_manage": can_manage(token),
         "channel": info.get("title"),
         "channel_url": info.get("url"),
         "connected_at": info.get("connected_at"),
         "connecting": _connect_state["running"],
         "connect_error": _connect_state["error"],
     }
+
+
+def can_manage(token: dict | None = None) -> bool:
+    """Darf Cadence Termine geplanter Videos ändern? (Ältere Logins haben nur die Upload-Berechtigung.)"""
+    if token is None:
+        token = accounts.read_json(accounts.secret_path(TOKEN_FILE))
+    return bool(token) and MANAGE_SCOPE in (token.get("scopes") or [])
 
 
 def connect_async() -> None:
@@ -134,7 +145,7 @@ def credentials():
     path = accounts.secret_path(TOKEN_FILE)
     if not path.exists():
         raise NeedsLogin("YouTube ist nicht verbunden.")
-    creds = Credentials.from_authorized_user_file(str(path), SCOPES)
+    creds = Credentials.from_authorized_user_file(str(path))  # mit den Scopes, die der Token wirklich hat
     if not creds.valid:
         try:
             creds.refresh(Request())
@@ -222,6 +233,34 @@ def upload(video_path: str, clip: dict, settings: dict, publish_at: datetime | N
         "scheduled_on_platform": scheduled,
         "privacy": body["status"]["privacyStatus"],
     }
+
+
+# ---------------------------------------------------------------- Termin ändern / zurücknehmen
+
+def set_publish_at(video_id: str, publish_at: datetime | None) -> None:
+    """Ändert den Veröffentlichungstermin eines privat hochgeladenen Videos.
+    publish_at=None nimmt den Termin zurück: Das Video bleibt privat in YouTube Studio (nichts wird gelöscht)."""
+    from googleapiclient.errors import HttpError
+
+    if not can_manage():
+        raise NeedsLogin("Für geplante YouTube-Videos braucht Cadence eine erweiterte Berechtigung. "
+                         "Bitte unter „Konten“ YouTube einmal neu verbinden.")
+    yt = _client()
+    try:
+        items = yt.videos().list(part="status", id=video_id).execute().get("items", [])
+        if not items:
+            raise YouTubeError("Das Video wurde auf YouTube nicht gefunden (evtl. dort gelöscht).")
+        current = items[0]["status"]
+        if current.get("privacyStatus") != "private":
+            raise YouTubeError("Das Video ist auf YouTube bereits veröffentlicht – bitte dort in YouTube Studio ändern.")
+        keep = ("embeddable", "license", "publicStatsViewable", "selfDeclaredMadeForKids", "containsSyntheticMedia")
+        status_ = {k: current[k] for k in keep if k in current}
+        status_["privacyStatus"] = "private"
+        if publish_at is not None:
+            status_["publishAt"] = publish_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        yt.videos().update(part="status", body={"id": video_id, "status": status_}).execute()
+    except HttpError as exc:
+        raise YouTubeError(_http_error_text(exc))
 
 
 def _http_error_text(exc) -> str:

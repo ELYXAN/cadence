@@ -90,3 +90,20 @@ def setup_cuda_dlls() -> None:
         for bin_dir in nv.glob("*/bin"):
             os.add_dll_directory(str(bin_dir))
             os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+
+
+def relocate(path: str | os.PathLike) -> Path:
+    """Pfad zu einer Datei in data/ – auch wenn der Projektordner inzwischen umbenannt/verschoben wurde.
+
+    Ältere Jobs speichern absolute Pfade (z. B. …/Projekte/contentfabrik/data/uploads/x.mp4). Fehlt die Datei
+    dort, wird derselbe Rest unterhalb des aktuellen DATA_DIR gesucht."""
+    p = Path(path)
+    if p.exists():
+        return p
+    parts = [x.lower() for x in p.parts]
+    if "data" in parts:
+        i = len(parts) - 1 - parts[::-1].index("data")
+        alt = DATA_DIR.joinpath(*p.parts[i + 1:])
+        if alt.exists():
+            return alt
+    return p

@@ -27,7 +27,7 @@ from pathlib import Path
 
 import requests
 
-from . import accounts, config, llm
+from . import accounts, config, llm, references
 
 STYLES_DIR = config.DATA_DIR / "styles"
 API = "https://www.googleapis.com/youtube/v3"
@@ -37,6 +37,10 @@ SHORT_MAX_SEC = 180
 
 DEFAULT_SUBTITLES = {"position": "mitte", "highlight": "#FFE500", "uppercase": False, "words": 3, "size": "mittel",
                      "animation": "jump", "font": "Arial Black", "emphasis_color": "#FF3B5C"}
+
+# Schnitt/Tempo – wird vom Renderer umgesetzt (render.py)
+CUT_LEVELS = ("aus", "sanft", "normal", "stark")
+DEFAULT_CUT = {"jumpcuts": "normal", "zoom_alle": 0, "zoom_staerke": 8}
 
 _lock = threading.RLock()
 _running: set[str] = set()
@@ -84,10 +88,14 @@ def list_styles() -> list[dict]:
     return sorted(out, key=lambda s: s.get("created", ""), reverse=True)
 
 
-def create(name: str) -> dict:
+FORMATS = ("shorts", "long", "beide")
+
+
+def create(name: str, fmt: str = "shorts") -> dict:
     name = (name or "").strip() or "Neuer Stil"
     style = {
         "id": uuid.uuid4().hex[:10], "name": name, "created": datetime.now().isoformat(timespec="seconds"),
+        "format": fmt if fmt in FORMATS else "shorts", "aspekte": {},
         "channels": [], "folder": None, "status": "neu", "stage": "Quellen hinzufügen", "error": None,
         "profile": None, "subtitles": dict(DEFAULT_SUBTITLES),
     }
@@ -103,32 +111,94 @@ def update(style_id: str, patch: dict) -> dict:
     style = load(style_id)
     if "name" in patch:
         style["name"] = str(patch["name"]).strip() or style["name"]
+    if patch.get("format") in FORMATS:
+        style["format"] = patch["format"]
+    if isinstance(patch.get("aspekte"), dict):
+        # Stil-Baukasten: pro Aspekt Referenzen (IDs aus content/references) und eine eigene Notiz
+        asp = {}
+        for k, v in patch["aspekte"].items():
+            if k not in references.ASPECTS or not isinstance(v, dict):
+                continue
+            refs = [r for r in dict.fromkeys(v.get("refs") or []) if isinstance(r, str)]
+            notiz = str(v.get("notiz") or "").strip()
+            if refs or notiz:
+                asp[k] = {"refs": refs, "notiz": notiz}
+        style["aspekte"] = asp
+    if isinstance(patch.get("schnitt"), dict):
+        style["schnitt"] = clean_cut({**cut_params(style), **patch["schnitt"]})
+        style["schnitt_manuell"] = True  # von Hand gesetzt → Analyse überschreibt nicht
     if isinstance(patch.get("subtitles"), dict):
         style["subtitles"] = {**style.get("subtitles", DEFAULT_SUBTITLES),
                               **{k: v for k, v in patch["subtitles"].items() if k in DEFAULT_SUBTITLES}}
     return save(style)
 
 
-def default_style_id() -> str | None:
-    return accounts.read_json(config.DATA_DIR / "settings.json", {}).get("style_id")
+DEFAULT_KEYS = {"shorts": "style_id", "long": "style_id_long"}
 
 
-def set_default(style_id: str | None) -> None:
+def default_style_id(kind: str = "shorts") -> str | None:
     data = accounts.read_json(config.DATA_DIR / "settings.json", {}) or {}
-    data["style_id"] = style_id
+    key = DEFAULT_KEYS.get(kind, "style_id")
+    if key not in data:  # früher gab es nur einen Standard für alles – der gilt weiter, bis einer gesetzt wird
+        key = "style_id"
+    return data.get(key)
+
+
+def defaults() -> dict:
+    return {k: default_style_id(k) for k in DEFAULT_KEYS}
+
+
+def set_default(style_id: str | None, kind: str = "shorts") -> None:
+    data = accounts.read_json(config.DATA_DIR / "settings.json", {}) or {}
+    data[DEFAULT_KEYS.get(kind, "style_id")] = style_id
     accounts.write_json(config.DATA_DIR / "settings.json", data)
 
 
-def resolve(style_id: str | None) -> dict | None:
-    """Stil für einen Job: angegebener, sonst Standard, sonst keiner. Nur fertig analysierte."""
-    sid = style_id if style_id not in (None, "", "standard") else default_style_id()
+def clean_cut(c: dict) -> dict:
+    lvl = c.get("jumpcuts") if c.get("jumpcuts") in CUT_LEVELS else DEFAULT_CUT["jumpcuts"]
+    try:
+        every = float(c.get("zoom_alle") or 0)
+    except (TypeError, ValueError):
+        every = 0
+    every = 0 if every <= 0 else round(max(1.5, min(every, 12)), 1)
+    try:
+        strength = int(c.get("zoom_staerke") or DEFAULT_CUT["zoom_staerke"])
+    except (TypeError, ValueError):
+        strength = DEFAULT_CUT["zoom_staerke"]
+    return {"jumpcuts": lvl, "zoom_alle": every, "zoom_staerke": max(3, min(strength, 25))}
+
+
+def cut_params(style: dict | None) -> dict:
+    """Schnitt-Parameter eines Stils (oder Standard ohne Stil)."""
+    return clean_cut((style or {}).get("schnitt") or DEFAULT_CUT)
+
+
+def fix_choice(style_id: str | None, kind: str = "shorts") -> str:
+    """Beim Anlegen „Standard“ durch den konkreten Stil ersetzen – sonst ändert sich ein Job still,
+    wenn später der Standard wechselt. Ergebnis: Stil-ID oder "keiner"."""
+    if style_id in (None, "", "standard"):
+        return default_style_id(kind) or "keiner"
+    if style_id == "keiner":
+        return "keiner"
+    load(style_id)  # wirft StyleError, wenn es den Stil nicht gibt
+    return style_id
+
+
+def usable(style: dict) -> bool:
+    """Wirkt ein Stil schon? Ja, wenn analysiert oder im Baukasten etwas hinterlegt ist."""
+    return bool(style.get("profile") or style.get("aspekte") or style.get("schnitt_manuell"))
+
+
+def resolve(style_id: str | None, kind: str = "shorts") -> dict | None:
+    """Stil für einen Job: angegebener, sonst Standard für das Format (Shorts/Long-Form), sonst keiner."""
+    sid = style_id if style_id not in (None, "", "standard") else default_style_id(kind)
     if not sid or style_id == "keiner":
         return None
     try:
         s = load(sid)
     except StyleError:
         return None
-    return s if s.get("profile") else None
+    return s if usable(s) else None
 
 
 # ---------------------------------------------------------------- YouTube Data API (Vorbild-Kanäle)
@@ -421,7 +491,8 @@ def analyze_folder(style: dict, log) -> dict:
 PROFILE_SCHEMA = {
     "type": "object", "additionalProperties": False,
     "required": ["zusammenfassung", "titel_regeln", "hook_regeln", "themen", "shorts_laenge", "long_laenge",
-                 "beispiel_titel", "beispiel_hooks", "veroeffentlichung", "long_struktur"],
+                 "beispiel_titel", "beispiel_hooks", "veroeffentlichung", "long_struktur", "aspekt_regeln",
+                 "schnitt_parameter"],
     "properties": {
         "zusammenfassung": {"type": "string", "description": "3-5 Sätze: Was diese Inhalte erfolgreich macht"},
         "titel_regeln": {"type": "array", "items": {"type": "string"}, "description": "5-8 konkrete, umsetzbare Regeln für Titel"},
@@ -435,6 +506,21 @@ PROFILE_SCHEMA = {
         "beispiel_hooks": {"type": "array", "items": {"type": "string"}, "description": "5 Beispiel-Hooks (erste Sätze)"},
         "veroeffentlichung": {"type": "string", "description": "Empfehlung zu Wochentagen und Uhrzeiten"},
         "long_struktur": {"type": "string", "description": "Typischer Aufbau erfolgreicher Langvideos (Intro, Kapitel, Spannungsbogen)"},
+        "schnitt_parameter": {
+            "type": "object", "additionalProperties": False, "required": ["jumpcuts", "zoom_alle", "zoom_staerke", "begruendung"],
+            "description": "Konkrete Werte für den automatischen Schnitt, abgeleitet aus Schnitt/Tempo der Quellen",
+            "properties": {
+                "jumpcuts": {"type": "string", "enum": list(CUT_LEVELS), "description": "Wie konsequent Sprechpausen entfernt werden"},
+                "zoom_alle": {"type": "number", "description": "Alle wie viele Sekunden ein Punch-in-Zoom wechselt (0 = keine Zooms, sonst 2-8)"},
+                "zoom_staerke": {"type": "integer", "description": "Zoom in Prozent (5-15 üblich)"},
+                "begruendung": {"type": "string"},
+            },
+        },
+        "aspekt_regeln": {
+            "type": "object", "additionalProperties": False, "required": list(references.ASPECTS),
+            "description": "Pro Aspekt 2-5 konkrete, umsetzbare Regeln für Schnitt und Gestaltung; leere Liste, wenn keine Quelle dazu",
+            "properties": {k: {"type": "array", "items": {"type": "string"}} for k in references.ASPECTS},
+        },
     },
 }
 
@@ -469,14 +555,44 @@ def _profile_prompt(style: dict, folder_info: dict | None) -> str:
         if folder_info.get("hooks"):
             parts.append("Hooks (erste Sätze):")
             parts += [f"- {h['hook']}" for h in folder_info["hooks"][:15]]
+    asp = aspect_sources(style)
+    if asp:
+        fmt = {"shorts": "Shorts", "long": "Long-Form-Videos", "beide": "Shorts und Long-Form"}.get(style.get("format"), "Shorts")
+        parts.append(f"\n## Stil-Baukasten (vom Creator gewählte Referenzen pro Aspekt, Format: {fmt})\n"
+                     "Leite daraus pro Aspekt konkrete Regeln ab (aspekt_regeln). Die Notizen des Creators haben Vorrang.")
+        parts.append(asp)
+    if not style["channels"]:
+        parts.append("\nEs gibt keine Kanaldaten. Felder ohne Grundlage (Längen, Veröffentlichung, Beispieltitel) "
+                     "vorsichtig aus den Referenzen ableiten oder allgemein halten.")
     parts.append("\nSchreibe alles auf Deutsch. Antworte ausschließlich im vorgegebenen JSON-Format.")
     return "\n".join(parts)
 
 
+def aspect_sources(style: dict) -> str:
+    """Text: pro Aspekt die Notiz des Creators und die passenden Bausteine der gewählten Referenzen."""
+    out = []
+    for k, label in references.ASPECTS.items():
+        a = (style.get("aspekte") or {}).get(k)
+        if not a:
+            continue
+        lines = [f"### {label}"]
+        if a.get("notiz"):
+            lines.append(f"Vorgabe des Creators: {a['notiz']}")
+        for r in references.by_ids(a.get("refs", [])):
+            detail = r["bausteine"].get(k) or r.get("gut") or ""
+            src = f"{r['titel']}" + (f" ({r['creator']})" if r.get("creator") else "")
+            lines.append(f"- Referenz „{src}“: {detail or 'ohne Beschreibung'}")
+            notes = [f"„{l['titel'] or l['url']}“: {l['notiz']}" for l in r.get("links", []) if l.get("notiz")][:5]
+            if notes:
+                lines.append("  Notizen zu einzelnen Videos: " + "; ".join(notes))
+        out.append("\n".join(lines))
+    return "\n".join(out)
+
+
 def analyze_async(style_id: str) -> None:
     style = load(style_id)
-    if not style["channels"] and not style.get("folder"):
-        raise StyleError("Bitte zuerst einen Vorbild-Kanal oder einen Ordner hinzufügen.")
+    if not style["channels"] and not style.get("folder") and not style.get("aspekte"):
+        raise StyleError("Bitte zuerst Referenzen im Baukasten, einen Vorbild-Kanal oder einen Ordner hinzufügen.")
     if style_id in _running:
         return
     _running.add(style_id)
@@ -505,12 +621,21 @@ def _analyze(style_id: str) -> None:
         style["folder_info"] = folder_info
         style["stats"] = {ch["title"]: channel_stats(ch.get("videos", [])) for ch in style["channels"]}
         optik = (folder_info or {}).get("optik")
+        if not optik:
+            sub_refs = references.by_ids(((style.get("aspekte") or {}).get("untertitel") or {}).get("refs", []))
+            imgs = [references.REF_DIR / b for r in sub_refs for b in r["bilder"] if (references.REF_DIR / b).exists()][:8]
+            if imgs:
+                log("  Untertitel-Stil: Claude schaut sich die Screenshots der Untertitel-Referenzen an …")
+                optik = _visual_style(imgs, log)
         if optik and optik.get("untertitel_vorhanden"):
             style["subtitles"] = {
                 "position": optik.get("position", "mitte"), "highlight": optik.get("highlight", "#FFE500"),
                 "uppercase": bool(optik.get("uppercase")), "words": max(1, min(6, int(optik.get("words") or 3))),
                 "size": optik.get("size", "mittel"),
             }
+        sp = profile.get("schnitt_parameter")
+        if sp and not style.get("schnitt_manuell"):
+            style["schnitt"] = clean_cut(sp)
         style.update(status="fertig", stage="Stilprofil fertig", analyzed=datetime.now().isoformat(timespec="seconds"))
         save(style)
     except Exception as exc:
@@ -524,15 +649,32 @@ def _analyze(style_id: str) -> None:
 
 # ---------------------------------------------------------------- Anwendung im Prompt
 
-def prompt_block(style: dict | None, kind: str = "shorts") -> str:
-    """Abschnitt für die Clip-Auswahl bzw. das Long-Form-Skript."""
-    if not style or not style.get("profile"):
+PLAYBOOKS = {"shorts": "shorts.md", "long": "longform.md"}
+
+
+def playbook_block(kind: str) -> str:
+    """Content-Regeln aus content/playbooks/ (eine Wahrheit für Content-Regeln, auch für die KI)."""
+    f = config.PROJECT_ROOT / "content" / "playbooks" / PLAYBOOKS.get(kind, "shorts.md")
+    if not f.exists():
         return ""
-    p = style["profile"]
-    lines = [f"\nStilprofil „{style['name']}“ (abgeleitet aus erfolgreichen Vorbildern – daran orientieren):",
-             p.get("zusammenfassung", "")]
-    lines.append("Titelregeln:\n" + "\n".join(f"- {r}" for r in p.get("titel_regeln", [])))
-    lines.append("Hook-Regeln:\n" + "\n".join(f"- {r}" for r in p.get("hook_regeln", [])))
+    text = f.read_text(encoding="utf-8")
+    text = re.sub(r"(?s)## Offene Hypothesen.*", "", text).strip()  # unbestätigte Ideen nicht als Regel geben
+    return f"\nContent-Playbook des Kanals (verbindliche Regeln):\n{text}\n"
+
+
+def prompt_block(style: dict | None, kind: str = "shorts") -> str:
+    """Abschnitt für die Clip-Auswahl bzw. das Long-Form-Skript: Playbook + Stilprofil + Stil-Baukasten."""
+    parts = [playbook_block(kind)]
+    if not style or not usable(style):
+        return "".join(parts)
+    p = style.get("profile") or {}
+    lines = [f"\nStil „{style['name']}“ (daran orientieren):"]
+    if p.get("zusammenfassung"):
+        lines.append(p["zusammenfassung"])
+    if p.get("titel_regeln"):
+        lines.append("Titelregeln:\n" + "\n".join(f"- {r}" for r in p["titel_regeln"]))
+    if p.get("hook_regeln"):
+        lines.append("Hook-Regeln:\n" + "\n".join(f"- {r}" for r in p["hook_regeln"]))
     if p.get("beispiel_titel"):
         lines.append("Beispieltitel in diesem Stil: " + " | ".join(p["beispiel_titel"][:6]))
     if kind == "shorts" and p.get("shorts_laenge"):
@@ -542,7 +684,24 @@ def prompt_block(style: dict | None, kind: str = "shorts") -> str:
             lines.append(f"Typische Länge erfolgreicher Langvideos: {p['long_laenge']['min']}-{p['long_laenge']['max']} Minuten.")
         if p.get("long_struktur"):
             lines.append(f"Typischer Aufbau: {p['long_struktur']}")
-    return "\n".join(lines) + "\n"
+    rules = p.get("aspekt_regeln") or {}
+    asp = style.get("aspekte") or {}
+    for k, label in references.ASPECTS.items():
+        r = rules.get(k) or []
+        note = (asp.get(k) or {}).get("notiz")
+        if not r and not note and not (asp.get(k) or {}).get("refs"):
+            continue
+        block = [f"{label}:"]
+        if note:
+            block.append(f"- Vorgabe: {note}")
+        block += [f"- {x}" for x in r]
+        if not r:  # noch nicht analysiert: Bausteine der Referenzen direkt mitgeben
+            for ref in references.by_ids((asp.get(k) or {}).get("refs", [])):
+                if ref["bausteine"].get(k):
+                    block.append(f"- wie in „{ref['titel']}“: {ref['bausteine'][k]}")
+        lines.append("\n".join(block))
+    parts.append("\n".join(lines) + "\n")
+    return "".join(parts)
 
 
 def clip_length(style: dict | None) -> tuple[float, float] | None:

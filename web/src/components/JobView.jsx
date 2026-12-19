@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AudioLines, Bot, Check, ChevronDown, ChevronRight, Clapperboard, FileText, Film, Layers, Play, RefreshCw, RotateCcw, Scissors, Sparkles, Trash2, Wand2 } from "lucide-react";
+import { AudioLines, Bot, Check, ChevronDown, ChevronRight, Clapperboard, FileText, Film, Layers, Palette, Play, RefreshCw, RotateCcw, Scissors, Sparkles, Trash2, Wand2 } from "lucide-react";
+import StyleSwitch, { useStyles, styleLabel } from "./StyleSwitch.jsx";
 import { api, sourceUrl } from "../api.js";
 import { go } from "../router.js";
 import { toast } from "../toast.js";
 import ClipCard from "./ClipCard.jsx";
 import ClipEditor from "./ClipEditor.jsx";
+import Storyboard from "./Storyboard.jsx";
 import SourcePreview from "./SourcePreview.jsx";
 import PublishDialog from "./PublishDialog.jsx";
 import { thumbUrl } from "./Sidebar.jsx";
@@ -41,6 +43,7 @@ export default function JobView({ jobId, onChange }) {
   const [posts, setPosts] = useState([]);
   const [publishing, setPublishing] = useState(null);
   const [editingId, setEditingId] = useState(null);
+  const [storyId, setStoryId] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -72,6 +75,8 @@ export default function JobView({ jobId, onChange }) {
     }
   };
 
+  const styleData = useStyles();
+  const [styleOpen, setStyleOpen] = useState(false);
   const clips = job?.clips || [];
   const visible = useMemo(() => clips.filter(FILTERS.find((f) => f.id === filter).match), [clips, filter]);
   const counts = useMemo(() => Object.fromEntries(FILTERS.map((f) => [f.id, clips.filter(f.match).length])), [clips]);
@@ -106,6 +111,9 @@ export default function JobView({ jobId, onChange }) {
             <span className="meta-chip"><Bot size={13} />{job.backend === "claude" ? "Claude" : "OpenAI"}</span>
             <span className="meta-chip"><Clapperboard size={13} />{clips.length || job.count} Clips</span>
             {trackInfo && <span className="meta-chip"><AudioLines size={13} />{trackInfo}</span>}
+            <button className="meta-chip chip-btn" onClick={() => setStyleOpen(true)} disabled={running && job.status !== "wartet"} title="Stil dieses Jobs ansehen oder wechseln">
+              <Palette size={13} />Stil: {styleLabel(job.style_id, styleData, "shorts")}<ChevronDown size={12} />
+            </button>
           </div>
         </div>
         <div className="job-actions">
@@ -137,6 +145,25 @@ export default function JobView({ jobId, onChange }) {
           </button>
         </div>
       </header>
+      {styleOpen && (
+        <StyleSwitch
+          kind="shorts"
+          current={job.style_id}
+          styles={styleData}
+          hasClips={clips.length > 0}
+          rendered={clips.filter((c) => c.datei).map((c) => c.id)}
+          approved={clips.some((c) => c.status === "freigegeben")}
+          onClose={() => setStyleOpen(false)}
+          onApply={async (styleId, then) => {
+            await act(async () => {
+              await api.setJobStyle(job.id, styleId);
+              if (then === "render") await api.render(job.id, clips.filter((c) => c.datei).map((c) => c.id));
+              if (then === "suggest") await api.resuggest(job.id);
+            }, { ok: then === "render" ? "Stil gewechselt – Clips werden neu gerendert" : then === "suggest" ? "Stil gewechselt – neue Vorschläge werden erstellt" : "Stil gespeichert" });
+            setStyleOpen(false);
+          }}
+        />
+      )}
 
       <section className={`card progress-card ${job.status === "fehler" ? "has-error" : ""}`}>
         <div className="stepper">
@@ -184,6 +211,7 @@ export default function JobView({ jobId, onChange }) {
                 clip={c}
                 posts={posts.filter((p) => p.clip_id === c.id)}
                 onEdit={() => setEditingId(c.id)}
+                onStoryboard={() => setStoryId(c.id)}
                 onPublish={() => setPublishing(c)}
                 onStatus={(status, msg) => act(() => api.updateClip(job.id, c.id, { status }), { ok: msg })}
               />
@@ -198,6 +226,16 @@ export default function JobView({ jobId, onChange }) {
         </div>
       )}
 
+      {storyId && clips.find((c) => c.id === storyId) && (() => {
+        const sc = clips.find((c) => c.id === storyId);
+        return (
+          <Storyboard job={job} clip={sc} locked={running}
+            onClose={() => setStoryId(null)} onSaved={load}
+            onEdit={() => { setStoryId(null); setEditingId(sc.id); }}
+            onReject={() => { act(() => api.updateClip(job.id, sc.id, { status: "verworfen" }), { ok: "Clip verworfen" }); setStoryId(null); }}
+            onRender={() => { act(() => api.render(job.id, [sc.id]), { ok: "Clip wird gerendert" }); setStoryId(null); }} />
+        );
+      })()}
       {editing && (
         <ClipEditor
           job={job}

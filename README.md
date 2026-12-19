@@ -1,6 +1,6 @@
 # Cadence
 
-*Content im Takt.* (Intern heißen Ordner und Python-Paket weiterhin `contentfabrik`.)
+*Content im Takt.*
 
 > **Content OS:** Dieser Ordner ist zugleich das Content-Betriebssystem. Agenten starten bei
 > [AGENTS.md](AGENTS.md), die Karte steht in [INDEX.md](INDEX.md), der Projektstand in
@@ -41,7 +41,7 @@ Doppelklick auf **`Cadence starten.cmd`**. Beim ersten Start wird die Oberfläch
 öffnet sich der Browser auf http://localhost:8000. Alternativ:
 
 ```powershell
-.venv\Scripts\python -m contentfabrik web --browser
+.venv\Scripts\python -m cadence web --browser
 ```
 
 - **Neues Video:** Datei auf dem PC auswählen (wird nicht kopiert), Pfad einfügen, hochladen oder einen
@@ -55,8 +55,15 @@ Doppelklick auf **`Cadence starten.cmd`**. Beim ersten Start wird die Oberfläch
   Hashtags lassen sich direkt bearbeiten (Speichern beim Verlassen des Felds). Start und Ende
   verschieben, danach „Neu rendern“. Mit „Original“ siehst du die Stelle im Originalvideo.
 - **Freigeben / Verwerfen** pro Clip. Freigegebene Clips per **Veröffentlichen** einplanen oder sofort hochladen.
-- **Planung:** alle Termine nach Tagen, Upload-Status live, freigegebene Clips automatisch auf feste
-  Uhrzeiten verteilen, fehlgeschlagene Uploads nachholen.
+- **Planung:** Content-Kalender (Monat/Woche) mit allen Veröffentlichungen, Plattform-Filter und Live-Status.
+  Geplante Posts per Drag & Drop auf einen anderen Tag ziehen (Uhrzeit bleibt; nur Status geplant/Fehler/
+  verpasst). Rechte Spalte „Nicht eingeplant“: freigegebene Clips ohne Termin auf einen Tag ziehen → Dialog
+  für Uhrzeit und Plattformen. Klick auf einen Eintrag: Details, verschieben, jetzt hochladen, abbrechen.
+  **Termin entfernen:** ×-Knopf am Eintrag (bzw. Entf-Taste), Button im Detail-Dialog oder Eintrag zurück in
+  „Nicht eingeplant“ ziehen – immer mit Rückfrage. Bei YouTube schon hochgeladene, geplante Videos werden nicht
+  gelöscht: Cadence nimmt den Termin zurück, das Video bleibt privat in YouTube Studio. Verschieben/Zurücknehmen
+  solcher Videos braucht die Berechtigung `youtube.force-ssl` (einmal unter „Konten“ neu verbinden).
+  Alternativ Listenansicht; „Automatisch verteilen“ legt Clips auf feste Uhrzeiten. Code: `web/src/components/Calendar.jsx`.
 - **Konten:** YouTube und TikTok verbinden, Sichtbarkeit und Kategorie festlegen.
 - Jobs laufen nacheinander in einer Warteschlange, weil sie sich die GPU teilen.
 
@@ -67,16 +74,16 @@ Die Oberfläche ist nur auf diesem PC erreichbar (127.0.0.1). Frontend-Entwicklu
 
 ```powershell
 # Podcast / Interview: Kamera folgt dem Gesicht
-.venv\Scripts\python -m contentfabrik verarbeiten "D:\Videos\folge12.mp4"
+.venv\Scripts\python -m cadence verarbeiten "D:\Videos\folge12.mp4"
 
 # Gaming: Facecam oben, Spiel unten (Facecam wird automatisch gesucht)
-.venv\Scripts\python -m contentfabrik verarbeiten "D:\Videos\stream.mp4" --layout gaming
+.venv\Scripts\python -m cadence verarbeiten "D:\Videos\stream.mp4" --layout gaming
 
 # Facecam-Bereich selbst angeben: x,y,breite,höhe als Anteil des Bildes (0..1)
-.venv\Scripts\python -m contentfabrik verarbeiten stream.mp4 --layout gaming --facecam 0.75,0.7,0.25,0.3
+.venv\Scripts\python -m cadence verarbeiten stream.mp4 --layout gaming --facecam 0.75,0.7,0.25,0.3
 
 # Nur Vorschläge, noch nicht rendern
-.venv\Scripts\python -m contentfabrik verarbeiten folge12.mp4 --nur-vorschlaege
+.venv\Scripts\python -m cadence verarbeiten folge12.mp4 --nur-vorschlaege
 ```
 
 Weitere Optionen: `--anzahl 10`, `--backend openai`, `--modell sonnet`, `--whisper large-v3`,
@@ -92,9 +99,52 @@ Benennst du die Spuren in OBS (z. B. „Mikrofon“, „Spiel“), wird direkt n
 der Oberfläche lässt sich die Wahl beim Anlegen überschreiben, auf der Kommandozeile mit
 `--analyse-spur 2 --video-spur 1` (Nummern wie in OBS).
 
-## Stil-Lernen
+## Referenz-Board und Stil-Baukasten
 
-Unter **Stil** legst du Stilprofile an. Quellen:
+- **Referenz-Ordner** (Seite „Referenzen“): ein Ordner pro Creator, Format oder Thema. Hinein kommen beliebig
+  viele **Video-Links** (mehrere auf einmal, einer pro Zeile; Titel, Kanal, Aufrufe, Länge und Vorschaubild
+  holt Cadence per YouTube Data API bzw. oEmbed) und **Screenshots** (ziehen, Strg+V, auch direkt auf eine
+  Ordner-Kachel). Name leer lassen → Kanalname aus den Links.
+- **Einmal pro Ordner:** Format, **Aspekte** (Hook, Schnitt/Tempo, Untertitel, Motion Graphics,
+  Gestaltung/Farben, Titel/Thumbnail, Story/Aufbau, Ton/Musik, Ende/CTA) mit je einem Satz „was genau ist
+  gut“, Tags, „Was ist daran gut?“. Pro Video nur eine optionale Notiz (und ggf. abweichendes Format).
+  **KI-Vorschlag:** Claude liest Screenshots, Vorschaubilder (nur kurz in `data/tmp` für die Analyse) und
+  Video-Titel samt Aufrufen und füllt leere Felder. **Zusammenführen** übernimmt andere Ordner (Links, Bilder,
+  Aspekte, Tags, Texte). Fremde Videos werden **nie** heruntergeladen.
+- **Eine Wahrheit:** Jeder Ordner ist genau eine Datei `content/references/<id>.md` (Kopfdaten als
+  `schluessel: JSON-Wert` inkl. `links`, darunter „Was genau ist daran gut?“, „Bausteine“ – eine Zeile pro
+  Aspekt – und beliebige weitere Abschnitte, die beim Speichern erhalten bleiben). Screenshots in
+  `content/references/bilder/`. Ältere Dateien (ein `link` pro Datei, Altformat ohne Kopfdaten) werden gelesen.
+  Code: `cadence/references.py`.
+- **Stil-Baukasten** (Seite „Stile“): pro Aspekt Referenzen wählen + eigene Vorgabe; Format Shorts/Long-Form/
+  Beides; Standard je Format. Der Baukasten wirkt sofort (geht direkt in den Prompt); „Stil analysieren“
+  leitet zusätzlich konkrete Regeln pro Aspekt ab und übernimmt den Untertitel-Stil aus den Screenshots der
+  Untertitel-Referenzen.
+- **Stil pro Job/Projekt:** gewählt **vor** dem Start („Neues Video“ bzw. neues Long-Form-Projekt).
+  „Standard“ wird beim Anlegen durch den konkreten Stil ersetzt, damit sich ein Job nicht still ändert, wenn
+  später der Standard wechselt. In der Job-Ansicht zeigt der Chip „Stil: …“ den Stil; dort wechseln und dann
+  wahlweise nur speichern, Clips neu rendern (Untertitel) oder neue Clip-Vorschläge (Auswahl, Hooks, Titel).
+  Im Long-Form-Projekt genauso (wirkt beim nächsten Skript und beim Produzieren). API: `PATCH /api/jobs/<id>`.
+- **Storyboard vor dem Rendern (Shorts):** Standard beim Anlegen („Erst Storyboard, dann rendern“). Nach den
+  KI-Vorschlägen zeigt jeder Clip per Klick sein Storyboard: Zeitleiste (Teaser, Einstellungen, Jump-Cuts,
+  Zooms, Dauer des Hook-Texts), alle ~4 s ein Standbild im echten Hochformat mit Hook-Banner und Untertitel-
+  Ausschnitt, entfernte Pausen. Hook-Text und Teaser direkt änderbar, „Passt – rendern“ rendert nur diesen
+  Clip. Kosten: keine KI, ca. 5–10 s pro Clip (Gesichts-/Facecam-Erkennung + Einzelbilder), danach aus dem
+  Cache (`job/storyboard/<clip>/`). Nutzt dieselben Funktionen wie der Renderer (`cadence/storyboard.py`).
+- **Schnitt/Tempo im Renderer (Shorts):** pro Stil im Baukasten (oder von „Stil analysieren“ vorgeschlagen,
+  `profile.schnitt_parameter`; von Hand gesetzte Werte überschreibt die Analyse nicht):
+  - **Jump-Cuts** Aus/Sanft/Normal/Stark = Mindestpause ~0,9/0,6/0,35 s. Geschnitten wird weiterhin nur in
+    gemessener Stille (`render.JUMP_LEVELS`). Die Checkbox „Jump-Cuts“ beim Anlegen schaltet ganz ab.
+  - **Punch-in-Zooms** alle N Sekunden (2–6 s), Stärke 3–20 %: Bild wechselt zwischen normal und gezoomt,
+    an jedem Jump-Cut und spätestens nach N s; der Ton läuft durch (`render.zoom_plan`). Teaser und
+    Clip-Anfang bleiben ungezoomt. Long-Form nutzt das noch nicht.
+- **Im Prompt** (Clip-Auswahl, Hooks, Titel, Long-Form-Skript): immer das Playbook aus `content/playbooks/`
+  (ohne „Offene Hypothesen“), dazu Stilprofil und Baukasten. Motion Graphics, Gestaltung und Ton gehen nur
+  als Vorgabe an die KI – der Renderer setzt sie noch nicht um.
+
+## Stil-Lernen (Kanäle und Ordner)
+
+Unter **Stile** kann ein Stil zusätzlich diese Quellen haben:
 - **Vorbild-Kanäle:** erfolgreiche Kanäle per `@name` oder Link. Gelesen werden nur öffentliche Daten
   über die YouTube Data API (Titel, Aufrufe, Länge, Veröffentlichungszeit). Es wird nichts
   heruntergeladen. Dafür ist ein kostenloser API-Schlüssel aus der Google Cloud Console nötig.
@@ -158,7 +208,7 @@ Alles landet in `data\jobs\<videoname>\`:
 **Clips anpassen:** In `clips.json` Start oder Ende ändern bzw. `"status": "verworfen"` setzen, dann neu rendern:
 
 ```powershell
-.venv\Scripts\python -m contentfabrik rendern data\jobs\folge12 --clips 2,5
+.venv\Scripts\python -m cadence rendern data\jobs\folge12 --clips 2,5
 ```
 
 ## Aufbau
@@ -168,7 +218,9 @@ Alles landet in `data\jobs\<videoname>\`:
 | `transcribe.py` | faster-whisper auf der GPU, Deutsch, Wort-Zeitstempel |
 | `audio_features.py` | Tonauswertung: laute, schnelle und lachende Momente als Hinweise für die KI |
 | `audio_tracks.py` | Mehrere Tonspuren (OBS): Mikrofon- und Mischspur automatisch erkennen |
-| `styles.py` | Stil-Lernen: Vorbild-Kanäle (YouTube-API), Ordner-Analyse, Stilprofil |
+| `styles.py` | Stile: Baukasten pro Aspekt, Vorbild-Kanäle (YouTube-API), Ordner-Analyse, Stilprofil, Schnitt/Tempo, Playbook im Prompt |
+| `references.py` | Referenz-Board: Ordner als Markdown in `content/references/`, Links mit Metadaten, Screenshots, KI-Vorschlag |
+| `storyboard.py` | Storyboard eines Clips vor dem Rendern: Schnittplan + Standbilder im Hochformat |
 | `projects.py` | Long-Form-Pipeline: Skript, Abgleich mit der Aufnahme, Schnitt, Export |
 | `voices.py` / `tts_worker.py` | KI-Stimme und Stimmklon (Chatterbox, eigene Umgebung) |
 | `audio_events.py` | Audio-Modell (MIT AST, AudioSet) für Lachen und Ausrufe, optional, braucht PyTorch |
@@ -177,7 +229,7 @@ Alles landet in `data\jobs\<videoname>\`:
 | `highlights.py` | Prompt (inkl. Bait-Hook-/Retention-Regeln), JSON-Schema, Ausrichtung an Wortgrenzen |
 | `reframe.py` | 9:16-Layouts, Gesichtsverfolgung, Facecam-Erkennung |
 | `subtitles.py` | Untertitel (Animationen jump/pop/bounce/typewriter/karaoke/minimal), Schlüsselwörter, Hook-Banner, Socials-Badges |
-| `render.py` | Bild (ffmpeg, NVENC), Ton (eigene Pegelung), Bait-Hook mit Überblendung, Jump-Cuts in gemessener Stille, Fortschrittsbalken, Socials |
+| `render.py` | Bild (ffmpeg, NVENC), Ton (eigene Pegelung), Bait-Hook mit Überblendung, Jump-Cuts in gemessener Stille (Stärke aus dem Stil), Punch-in-Zooms, Fortschrittsbalken, Socials |
 | `pipeline.py` | Gesamtablauf und Export |
 | `jobs.py` | Job-Verwaltung und Warteschlange für die Weboberfläche |
 | `api.py` | REST-API (FastAPI) und Auslieferung der Oberfläche |

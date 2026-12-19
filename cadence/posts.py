@@ -67,7 +67,7 @@ class PostManager:
         self.current: str | None = None
         self._recover()
         if start_thread:
-            threading.Thread(target=self._loop, name="contentfabrik-planer", daemon=True).start()
+            threading.Thread(target=self._loop, name="cadence-planer", daemon=True).start()
 
     # ------------------------------------------------------------------ Speicher
 
@@ -148,11 +148,24 @@ class PostManager:
         self.wake.set()
         return created
 
+    def _remote_youtube(self, post: dict) -> bool:
+        """Bei YouTube hochgeladen und dort geplant (privat mit publishAt)?"""
+        return post["status"] == SCHEDULED_REMOTE and post["platform"] == "youtube" and bool(post.get("remote_id"))
+
     def cancel(self, post_id: str) -> dict:
+        """Termin zurücknehmen. Geplante YouTube-Videos bleiben privat in YouTube Studio (nichts wird gelöscht)."""
         post = self._get(post_id)
+        if self._remote_youtube(post):
+            if parse_when(post["scheduled_at"]) <= now_utc():
+                raise PostError("Der Termin ist schon vorbei – das Video ist bereits veröffentlicht.")
+            try:
+                youtube.set_publish_at(post["remote_id"], None)
+            except (youtube.YouTubeError, youtube.NeedsLogin) as exc:
+                raise PostError(str(exc))
+            return self._update(post_id, status=CANCELLED, error=None,
+                                note="Termin zurückgenommen – das Video liegt privat in YouTube Studio.")
         if post["status"] not in (PLANNED, FAILED, MISSED):
-            raise PostError("Nur noch nicht hochgeladene Posts können abgebrochen werden. "
-                            "Bereits hochgeladene Videos bitte direkt auf der Plattform löschen.")
+            raise PostError("Bereits veröffentlichte Videos bitte direkt auf der Plattform löschen.")
         return self._update(post_id, status=CANCELLED)
 
     def retry(self, post_id: str, now: bool = False) -> dict:
@@ -168,6 +181,17 @@ class PostManager:
 
     def reschedule(self, post_id: str, scheduled_at: str) -> dict:
         post = self._get(post_id)
+        if self._remote_youtube(post):
+            when = parse_when(scheduled_at)
+            if when <= now_utc() + timedelta(minutes=5):
+                raise PostError("Der neue Termin muss mindestens 5 Minuten in der Zukunft liegen.")
+            if parse_when(post["scheduled_at"]) <= now_utc():
+                raise PostError("Der Termin ist schon vorbei – das Video ist bereits veröffentlicht.")
+            try:
+                youtube.set_publish_at(post["remote_id"], when)
+            except (youtube.YouTubeError, youtube.NeedsLogin) as exc:
+                raise PostError(str(exc))
+            return self._update(post_id, scheduled_at=iso(when))
         if post["status"] not in (PLANNED, FAILED, MISSED):
             raise PostError("Bereits hochgeladene Posts bitte direkt auf der Plattform umplanen.")
         post = self._update(post_id, scheduled_at=iso(parse_when(scheduled_at)), status=PLANNED, error=None)

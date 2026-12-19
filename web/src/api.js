@@ -26,8 +26,10 @@ export const api = {
   createJob: (data) => request("POST", "/api/jobs", data),
   deleteJob: (id) => request("DELETE", `/api/jobs/${encodeURIComponent(id)}`),
   restart: (id) => request("POST", `/api/jobs/${encodeURIComponent(id)}/restart`),
+  setJobStyle: (id, style_id) => request("PATCH", `/api/jobs/${encodeURIComponent(id)}`, { style_id }),
   resuggest: (id) => request("POST", `/api/jobs/${encodeURIComponent(id)}/suggest`),
   render: (id, clipIds = null) => request("POST", `/api/jobs/${encodeURIComponent(id)}/render`, { clip_ids: clipIds }),
+  storyboard: (id, clipId) => request("GET", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/storyboard`),
   updateClip: (id, clipId, patch) => request("PATCH", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}`, patch),
   ytInfo: (url) => request("POST", "/api/download/info", { url }),
   ytDownload: (url, quality, rights) => request("POST", "/api/download", { url, quality, rights }),
@@ -51,14 +53,28 @@ export const api = {
   youtubeApiKey: (key) => request("PUT", "/api/accounts/youtube-api-key", { key }),
   styles: () => request("GET", "/api/styles"),
   style: (id) => request("GET", `/api/styles/${id}`),
-  createStyle: (name) => request("POST", "/api/styles", { name }),
+  createStyle: (name, format = "shorts") => request("POST", "/api/styles", { name, format }),
   updateStyle: (id, patch) => request("PUT", `/api/styles/${id}`, patch),
   deleteStyle: (id) => request("DELETE", `/api/styles/${id}`),
   addStyleChannel: (id, channel) => request("POST", `/api/styles/${id}/channels`, { channel }),
   removeStyleChannel: (id, channelId) => request("DELETE", `/api/styles/${id}/channels/${channelId}`),
   setStyleFolder: (id, path, max_videos = 12) => request("PUT", `/api/styles/${id}/folder`, { path, max_videos }),
   analyzeStyle: (id) => request("POST", `/api/styles/${id}/analyze`),
-  defaultStyle: (id) => request("POST", `/api/styles/${id}/default`),
+  defaultStyle: (id, kind = "shorts") => request("POST", `/api/styles/${id}/default?kind=${kind}`),
+
+  references: () => request("GET", "/api/references"),
+  reference: (id) => request("GET", `/api/references/${id}`),
+  createReference: (data) => request("POST", "/api/references", data),
+  updateReference: (id, patch) => request("PATCH", `/api/references/${id}`, patch),
+  deleteReference: (id) => request("DELETE", `/api/references/${id}`),
+  suggestReference: (id) => request("POST", `/api/references/${id}/suggest`),
+  addReferenceLinks: (id, links) => request("POST", `/api/references/${id}/links`, { links }),
+  mergeReferences: (id, sources) => request("POST", `/api/references/${id}/merge`, { sources }),
+  addReferenceImage: async (id, file) => {
+    const res = await fetch(`/api/references/${id}/images`, { method: "POST", headers: { "X-Filename": file.name || "screenshot.png" }, body: file });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Bild konnte nicht gespeichert werden");
+    return res.json();
+  },
 
   projects: () => request("GET", "/api/projects"),
   project: (id) => request("GET", `/api/projects/${id}`),
@@ -148,3 +164,6 @@ export function formatSize(bytes) {
   const gb = bytes / 1024 ** 3;
   return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
 }
+
+// Bild einer Referenz (Pfad wie in der .md: "bilder/<datei>")
+export const refImageUrl = (path) => `/api/references/images/${encodeURIComponent(path.replace(/^bilder\//, ""))}`;

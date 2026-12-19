@@ -12,6 +12,7 @@ import Toaster from "./components/Toaster.jsx";
 import Styles from "./components/Styles.jsx";
 import Projects from "./components/Projects.jsx";
 import ProjectView from "./components/ProjectView.jsx";
+import References from "./components/References.jsx";
 
 // Hash-Routing: #/ (Übersicht), #/neu, #/job/<id>, #/plan, #/konten
 function readRoute() {
@@ -22,6 +23,8 @@ function readRoute() {
   if (h === "konten") return { view: "accounts", query };
   if (h === "plan") return { view: "plan", query };
   if (h === "stil") return { view: "styles", query };
+  if (h === "referenzen") return { view: "references", query };
+  if (h.startsWith("referenzen/")) return { view: "reference", id: decodeURIComponent(h.slice(11)), query };
   if (h === "longform") return { view: "projects", query };
   if (h.startsWith("projekt/")) return { view: "project", id: decodeURIComponent(h.slice(8)), query };
   return { view: "home", query };
@@ -65,6 +68,8 @@ export default function App() {
   let page;
   if (route.view === "accounts") page = <Accounts query={route.query} />;
   else if (route.view === "styles") page = <Styles />;
+  else if (route.view === "references") page = <References />;
+  else if (route.view === "reference") page = <References folderId={route.id} />;
   else if (route.view === "projects") page = <Projects />;
   else if (route.view === "project") page = <ProjectView key={route.id} projectId={route.id} />;
   else if (route.view === "plan") page = <Planning jobs={jobs} />;
@@ -79,7 +84,7 @@ export default function App() {
       <main className="main">
         {offline && (
           <div className="banner error floating">
-            <WifiOff size={16} /> Keine Verbindung zum Backend. Läuft „python -m contentfabrik web“?
+            <WifiOff size={16} /> Keine Verbindung zum Backend. Läuft „python -m cadence web“?
           </div>
         )}
         {page}

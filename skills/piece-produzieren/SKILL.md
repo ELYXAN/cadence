@@ -11,7 +11,7 @@ Ablauf: **Ziel → Material → Rohschnitt → Gestaltung ⇄ Vorschau → Final
    Hook-Idee, passende Referenzen und Playbook klären (ein, zwei Fragen – Rest aus dem Ordner).
 2. **Material:** Rohvideo in Cadence (Neues Video: PC, Upload oder YouTube-Link mit Rechte-Bestätigung).
    Shorts: Layout, Stil, Retention-Optionen wählen. Long-Form: Projekt mit Skript/Aufnahme.
-3. **Rohschnitt:** Cadence-Vorschläge (Clips + Hooks) prüfen – stimmen Story, Hook, Ende?
+3. **Rohschnitt:** Cadence-Vorschläge (Clips + Hooks) prüfen – stimmen Story, Hook, Ende? Pro Clip das **Storyboard** in Cadence öffnen (Einstellungen, Schnitte, Zooms, Hook) – erst bei „Passt“ rendern.
    **Freigabe durch mich.**
 4. **Gestaltung ⇄ Vorschau:** Hook-Text, Schlüsselwörter, Bait-Hook im Clip-Editor anpassen, rendern,
    ansehen. Feedback als „Stelle – Beobachtung – Wunsch“. Einzelfall → Piece; allgemein → Playbook.

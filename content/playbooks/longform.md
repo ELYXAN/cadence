@@ -1,5 +1,7 @@
 # Playbook: Long-Form (YouTube)
 
+> **Geht wörtlich in jeden KI-Prompt von Cadence** (Clip-Auswahl bzw. Skript) – außer dem Abschnitt „Offene Hypothesen“. Regeln also kurz, eindeutig und umsetzbar formulieren.
+
 Pipeline in Cadence: **Idee → Skript → Aufnahme (Versprecher egal) oder KI-Stimme → Auto-Schnitt.**
 
 ## Regeln

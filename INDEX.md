@@ -24,7 +24,7 @@
 |---|---|
 | `README.md` | Technische Doku der App: Einrichtung, Bedienung, Module |
 | `docs/EINRICHTUNG.md` | YouTube/TikTok verbinden |
-| `contentfabrik/` | Python-Backend (Paketname bleibt intern `contentfabrik`) |
+| `cadence/` | Python-Backend (Paket `cadence`) |
 | `web/` | React-Oberfläche (Vite) |
-| `data/` | Laufzeitdaten: Jobs, Uploads, Stimmen, `secrets/` – nicht versioniert |
+| `data/` | Laufzeitdaten: Jobs (inkl. Storyboard-Cache), Uploads, Stile, Stimmen, `secrets/` – nicht versioniert |
 | `Cadence starten.cmd` | Starter für die Weboberfläche |

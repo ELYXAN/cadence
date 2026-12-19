@@ -4,20 +4,25 @@
 - **Ziel:** Lokale App, die aus Langvideos fertige Shorts macht (Clip-Auswahl per Claude, Schnitt,
   Untertitel, Retention), Long-Form-Videos produziert und nach Freigabe auf YouTube/TikTok postet.
 - **Stand (2026-12-19):** Läuft lokal (`Cadence starten.cmd`, http://localhost:8000). Fertig:
-  Shorts-Pipeline, Weboberfläche, Upload/Planung YouTube+TikTok (ungetestet mit echten Konten),
-  Tonauswertung + Lacherkennung, OBS-Mehrspur, Stil-Lernen (YouTube Data API), Long-Form mit
-  Stimmklon (Chatterbox/ElevenLabs), Retention-Features (Bait-Hook, Jump-Untertitel, Jump-Cuts in
-  Stille, Socials am Ende, Fortschrittsbalken), YouTube-Download (nur mit Rechte-Bestätigung),
-  Branding „Cadence“.
+  Shorts-Pipeline, Weboberfläche im cleanen Dark Mode (shadcn/ui), Upload/Planung YouTube+TikTok mit
+  Content-Kalender (Monat/Woche, Drag & Drop, Termine entfernen/verschieben – auch bei YouTube geplante
+  Videos; vom User getestet), Tonauswertung + Lacherkennung, OBS-Mehrspur, Long-Form mit Stimmklon
+  (Chatterbox/ElevenLabs), Retention-Features (Bait-Hook, Jump-Untertitel, Jump-Cuts in Stille, Socials,
+  Fortschrittsbalken), YouTube-Download (nur mit Rechte-Bestätigung), **Referenz-Board** (Ordner pro
+  Creator/Thema als Markdown), **Stil-Baukasten** (pro Aspekt, Shorts/Long getrennt, Playbook + Stil im
+  Prompt, Stil pro Job umschaltbar), **Schnitt/Tempo im Renderer** (Jump-Cut-Stärke, Punch-in-Zooms),
+  **Storyboard vor dem Rendern** (Standard für neue Jobs). YouTube verbunden mit Testkanal „Vince“
+  (erweiterte Berechtigung); TikTok noch nicht verbunden.
 - **Nächste Schritte:**
-  - Erster echter Job mit Kilodawe-Material (z. B. eine Folge „Trophy Hour“) → Shorts mit Twitch-CTA,
-    Ergebnis gegen [[content/playbooks/shorts]] prüfen. (Bisherige Pokémon-Jobs = nur Technik-Tests.)
-  - YouTube verbinden: Google-App steht im Test-Modus → Testnutzer eintragen oder „App veröffentlichen“
-    (siehe `docs/EINRICHTUNG.md`), dann einen echten Upload testen (nur mit Okay).
-  - Socials eintragen und in echtem Job prüfen.
+  - User liefert weitere Short-Referenzen (Stil ist ihm noch „zu basic“) → Ordner im Board, Stil im
+    Baukasten bauen, „KI-Vorschlag“ und „Stil analysieren“ echt testen (bisher ohne KI-Aufruf geprüft).
+  - Motion Graphics im Renderer (nächster großer Hebel für den Look); danach Schnitt/Tempo + Storyboard
+    auch für Long-Form.
+  - Schnitt/Tempo-Werte nach Feedback als Startwerte für den Shorts-Stil setzen.
+  - Erster echter Job mit Kilodawe-Material (z. B. „Trophy Hour“) über den Storyboard-Ablauf → Shorts mit
+    Twitch-CTA, Ergebnis gegen [[content/playbooks/shorts]] prüfen. (Pokémon-Jobs = nur Technik-Tests.)
+  - TikTok verbinden; Socials eintragen und in echtem Job prüfen.
   - Bait-Hook-Qualität beobachten; Prompt ggf. schärfen.
-  - Idee: Cadence liest `content/playbooks/` und `content/references/` direkt in den Prompt ein
-    (eine Wahrheit für Content-Regeln).
   - Idee: Statistik-Rückkanal (Plattform-Analytics → `content/pieces/` → Learnings).
 - **Technik:** siehe `README.md`; Fallen und Lehren in [[system/learnings]].
 - **Status:** aktiv
@@ -28,6 +33,8 @@
 - [[decisions/2026-12-18-bait-hook|Bait-Hook statt reinem Neugier-Hook]]
 - [[decisions/2026-12-19-name-cadence|Name „Cadence“]]
 - [[decisions/2026-12-19-content-os-integrieren|Content OS ins bestehende Projekt integrieren]]
+- [[decisions/2026-12-19-ui-dark-shadcn|Oberfläche im Dark Mode nach shadcn/ui]]
+- [[decisions/2026-12-19-referenz-board|Referenz-Board und Stil-Baukasten]]
 
 ## Timeline
 - 2026-12-18 | Phase 1 Pipeline, Phase 2 Weboberfläche, Phase 3 Upload/Planung gebaut.
@@ -40,3 +47,14 @@
 - 2026-12-19 | Content OS eingerichtet (AGENTS.md, INDEX, Playbooks, Skills, Learnings).
 - 2026-12-19 | Interview: Content-OS-Dateien für Kilodawe befüllt (Trophy Hunting, Ziel Twitch-Wachstum); Pokémon-Beispiele aus Prompt/UI/Wörterbuch entfernt. Pokémon-Testjobs in `data/jobs` bleiben auf Wunsch erhalten (nur Technik-Tests).
 - 2026-12-19 | Privates GitHub-Backup eingerichtet: `ELYXAN/cadence` (privat).
+- 2026-12-19 | UI-Redesign: cleanes Dark Mode nach shadcn/ui (zinc), monochromes Logo, Referenzen ui-shadcn + ui-contentos-kalender-dark angelegt. Serverstart (`cli.py`) namensunabhängig gemacht; Preview-Konfiguration heißt jetzt „cadence-web“.
+- 2026-12-19 | Python-Paket vollständig in `cadence` umbenannt (Ordner, CLI, Starter, launch.json, Doku).
+- 2026-12-19 | Content-Kalender in „Planung“: Monats-/Wochenansicht, Drag & Drop zum Verschieben, Spalte „Nicht eingeplant“ mit Einplan-Dialog, Plattform-Filter; Listenansicht bleibt.
+- 2026-12-19 | Termine im Kalender entfernen: ×-Knopf, Dialog-Button, Zurückziehen in „Nicht eingeplant“ (mit Rückfrage). Bei YouTube geplante Videos lassen sich jetzt verschieben/zurücknehmen (Video bleibt privat) – braucht erweiterte Google-Berechtigung.
+- 2026-12-19 | YouTube-Testkanal gewechselt (KUS_SWAT_ → „Vince“, mit erweiterter Berechtigung). Eigene Datums-/Uhrzeit-Auswahl im shadcn-Stil statt Browser-Pickern.
+- 2026-12-19 | Referenz-Board (content/references/*.md als Wahrheit, Screenshots, Aspekte, KI-Vorschlag) und Stil-Baukasten (pro Aspekt Referenzen, Shorts/Long getrennt, Standard je Format). Playbooks fließen jetzt in jeden KI-Prompt.
+- 2026-12-19 | Referenzen zu Ordnern umgebaut (pro Creator/Thema: viele Links + Screenshots, Tags/Aspekte einmal pro Ordner, Video-Notizen, Zusammenführen) nach User-Feedback „doppelte Arbeit“.
+- 2026-12-19 | Stil pro Job/Projekt sichtbar und umschaltbar (nur speichern / neu rendern / neue Vorschläge); „Standard“ wird beim Anlegen festgeschrieben. Vorbereitung für Renderer-Kopplung.
+- 2026-12-19 | Renderer an Stil gekoppelt: Jump-Cut-Stärke (Aus/Sanft/Normal/Stark) und Punch-in-Zooms aus „Schnitt/Tempo“. Alte Job-Pfade (Ordner contentfabrik) werden automatisch auf data/ umgebogen.
+- 2026-12-19 | Storyboard-Schritt vor dem Rendern (Standard für neue Jobs): Schnittplan + Standbilder je Clip ohne KI, in ~5–10 s; Freigabe pro Clip rendert nur diesen.
+- 2026-12-19 | Retro: Current Truth aufgeräumt (Kalender + YouTube-Zurücknehmen vom User getestet, Testkanal „Vince“), alles committet und gepusht.

@@ -85,6 +85,9 @@ FPS = 30
 JUMP_GAP = 0.6    # nur Pausen ab dieser Länge (laut Wortzeiten) kommen infrage
 JUMP_PAD = 0.16   # so viel Ruhe bleibt vor und nach jedem Schnitt stehen
 JUMP_MIN_CUT = 0.25
+# Schnitt/Tempo aus dem Stil: (Mindestpause laut Wortzeiten, Ruhe vor/nach dem Schnitt, kürzester Schnitt)
+JUMP_LEVELS = {"sanft": (0.9, 0.20, 0.30), "normal": (JUMP_GAP, JUMP_PAD, JUMP_MIN_CUT), "stark": (0.35, 0.11, 0.15)}
+ZOOM_MIN_CHUNK = 1.0  # kürzeste Einstellung zwischen zwei Zoom-Wechseln (s)
 XFADE = 0.35      # weicher Übergang vom Cold Open in den Clip
 HOOK_SECONDS = 3.2
 
@@ -134,14 +137,16 @@ def edit_list(clip: dict, words: list[dict], opts: dict, audio=None, sr: int = 4
     if opts.get("teaser") and t and not clip.get("teaser_aus"):
         a, b = _snap_teaser(t, words)
         pieces.append({"src": "teaser", "start": a, "end": b})
-    if not opts.get("jumpcuts") or audio is None:
+    level = (opts.get("cut") or {}).get("jumpcuts", "normal")
+    if not opts.get("jumpcuts") or level == "aus" or audio is None:
         pieces.append({"src": "main", "start": start, "end": end})
         return pieces
+    gap, pad, min_cut = JUMP_LEVELS.get(level, JUMP_LEVELS["normal"])
     inside = [w for w in words if w["start"] >= start - 0.05 and w["end"] <= end + 0.05]
     silent = [(start + a, start + b) for a, b in _silence_runs(audio, sr)]
     cur = start
     for w1, w2 in zip(inside, inside[1:]):
-        if w2["start"] - w1["end"] < JUMP_GAP:
+        if w2["start"] - w1["end"] < gap:
             continue
         # längste echte Stille innerhalb der Lücke suchen
         best = None
@@ -151,13 +156,50 @@ def edit_list(clip: dict, words: list[dict], opts: dict, audio=None, sr: int = 4
                 best = (a, b)
         if not best:
             continue
-        cut_a, cut_b = best[0] + JUMP_PAD, best[1] - JUMP_PAD
-        if cut_b - cut_a < JUMP_MIN_CUT:
+        cut_a, cut_b = best[0] + pad, best[1] - pad
+        if cut_b - cut_a < min_cut:
             continue
         pieces.append({"src": "main", "start": cur, "end": cut_a})
         cur = cut_b
     pieces.append({"src": "main", "start": cur, "end": end})
     return [p for p in pieces if p["end"] - p["start"] > 0.1]
+
+
+def zoom_plan(pieces: list[dict], every: float, fps: int = 30) -> list[list[tuple[int, bool]]]:
+    """Punch-in-Zooms: pro Stück eine Liste (Frames, gezoomt?) – nur Bild, der Ton bleibt durchgehend.
+
+    Gewechselt wird an jedem Jump-Cut (kaschiert den Schnitt) und spätestens alle `every` Sekunden.
+    Der Teaser (Cold Open) und der Anfang des Clips bleiben ungezoomt.
+    """
+    plan, zoomed, since, first_main = [], False, 0, True
+    step, min_chunk = max(1, round(every * fps)), round(ZOOM_MIN_CHUNK * fps)
+    for p in pieces:
+        frames = max(1, round((p["end"] - p["start"]) * fps))
+        if p["src"] != "main" or every <= 0:
+            plan.append([(frames, False)])
+            continue
+        if not first_main and since >= min_chunk:
+            zoomed, since = not zoomed, 0  # Wechsel auf dem Jump-Cut
+        first_main = False
+        chunks, left = [], frames
+        while left > 0:
+            n = min(left, max(1, step - since))
+            if left - n < min_chunk:  # kurzer Rest → an diese Einstellung anhängen
+                n = left
+            chunks.append((n, zoomed))
+            left -= n
+            since += n
+            if left > 0:
+                zoomed, since = not zoomed, 0
+        plan.append(chunks)
+    return plan
+
+
+def _zoom_filter(strength: int, layout: str) -> str:
+    z = 1 + strength / 100
+    w, h = round(config.OUT_W * z / 2) * 2, round(config.OUT_H * z / 2) * 2
+    y_rel = 0.5 if layout in ("gaming", "fit") else 0.38  # Gesicht sitzt eher im oberen Drittel
+    return f"scale={w}:{h}:flags=lanczos,crop={config.OUT_W}:{config.OUT_H}:{(w - config.OUT_W) // 2}:{int((h - config.OUT_H) * y_rel)}"
 
 
 def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layout: str = "face",
@@ -178,7 +220,8 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     # 1) Bild für Clip (und Teaser) im Hochformat rendern
     bases = {}
     used_layout = layout
-    clip_audio = read_audio(video, start, end, track=audio_track) if opts.get("jumpcuts") else None
+    cut = opts.get("cut") or {}
+    clip_audio = read_audio(video, start, end, track=audio_track) if opts.get("jumpcuts") and cut.get("jumpcuts") != "aus" else None
     pieces = edit_list(clip, words, opts, audio=clip_audio, sr=AUDIO_SR)
     teaser_piece = next((p for p in pieces if p["src"] == "teaser"), None)
     for src, (a, b) in {"main": (start, end),
@@ -196,13 +239,19 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     fade = int(AUDIO_SR * 0.012)
     ramp = np.linspace(0, 1, max(fade, 1), dtype=np.float32)[:, None]
     xfade_at = None
+    plan = zoom_plan(pieces, float(cut.get("zoom_alle") or 0), FPS)
+    zoom_vf = _zoom_filter(int(cut.get("zoom_staerke") or 8), used_layout)
     for i, p in enumerate(pieces):
         base, base_start = bases[p["src"]]
-        frames = max(1, round((p["end"] - p["start"]) * FPS))
+        frames = sum(n for n, _ in plan[i])
         dur = frames / FPS
-        seg = work / f"s{i:03d}.mp4"
-        _ffmpeg(["-ss", f"{p['start'] - base_start:.3f}", "-i", base.name, "-frames:v", str(frames), "-an",
-                 *enc_hq, "-pix_fmt", "yuv420p", seg.name], cwd=work, timeout=120)
+        off = 0
+        for j, (n, zoomed) in enumerate(plan[i]):
+            seg = work / f"s{i:03d}_{j:02d}.mp4"
+            _ffmpeg(["-ss", f"{p['start'] - base_start + off / FPS:.3f}", "-i", base.name, "-frames:v", str(n), "-an",
+                     *(["-vf", zoom_vf] if zoomed else []), *enc_hq, "-pix_fmt", "yuv420p", seg.name], cwd=work, timeout=120)
+            seg_files.append(seg)
+            off += n
         a = read_audio(video, p["start"], p["start"] + dur, track=audio_track)
         need = int(round(dur * AUDIO_SR))
         a = a[:need] if len(a) >= need else np.concatenate([a, np.zeros((need - len(a), 2), np.float32)])
@@ -221,7 +270,6 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
             a[-fade:] *= ramp[::-1]
         audio = np.concatenate([audio, a])
         t -= overlap
-        seg_files.append(seg)
         for w in words:
             if w["start"] >= p["start"] - 0.02 and w["end"] <= p["start"] + dur + 0.05:
                 out_words.append({**w, "start": w["start"] - p["start"] + t, "end": w["end"] - p["start"] + t,
@@ -289,6 +337,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     shutil.rmtree(work, ignore_errors=True)
     clip["rendered_duration"] = round(total_out, 2)
     clip["cuts"] = sum(1 for p in pieces if p["src"] == "main") - 1
+    clip["zooms"] = sum(1 for chunks in plan for _, z in chunks if z)
     return out_mp4
 
 

@@ -14,5 +14,7 @@
   schicken – ich beurteile visuell. Vorher selbst Standbilder prüfen.
 - Ehrlich über Grenzen: Was nicht getestet oder nicht messbar ist, sag es.
 - Ich teste die App oft parallel – nichts unterbrechen, was bei mir läuft.
+- Features vom echten Arbeitsablauf her bauen (z. B. Referenzen pro Creator sammeln, viele Links auf einmal,
+  Strg+V) – doppelte Klickarbeit ist ein Fehler. Vor dem teuren Schritt (Rendern) eine günstige Vorschau zeigen.
 - Vor allem, was nach außen geht oder nicht rückgängig zu machen ist: erst fragen.
 - Was du über mich und meine Arbeit lernst → `system/learnings.md` und direkt die passende Datei schärfen.

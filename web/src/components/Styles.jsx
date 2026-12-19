@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, FolderOpen, KeyRound, Loader2, Palette, Plus, Sparkles, Star, Trash2, Tv, Users, Wand2, X } from "lucide-react";
+import { Blocks, Check, FileText, FolderOpen, KeyRound, Loader2, Palette, Plus, Search, Sparkles, Star, Trash2, Tv, Users, Wand2, X } from "lucide-react";
+import { createPortal } from "react-dom";
 import { api } from "../api.js";
+import { FORMAT_LABEL, refThumb } from "./References.jsx";
 import { toast } from "../toast.js";
 import FileBrowser from "./FileBrowser.jsx";
 import { Badge } from "./Status.jsx";
@@ -43,10 +45,11 @@ export default function Styles() {
   return (
     <div className="page">
       <header className="page-head">
-        <h1>Stil-Lernen</h1>
+        <h1>Stile</h1>
         <p className="muted">
-          Lass Cadence von erfolgreichen Kanälen lernen: Titelformeln, Hooks, ideale Längen und Posting-Zeiten.
-          Optional zusätzlich aus eigenen oder Referenz-Videos – dann wird auch der Untertitel-Stil übernommen.
+          Bau deinen Stil aus Referenzen zusammen – pro Aspekt (Hook, Schnitt, Untertitel, Motion Graphics …) die passenden
+          Vorbilder. Dazu optional erfolgreiche Kanäle und eigene Videos. Der Stil fließt in Clip-Auswahl, Hooks, Titel,
+          Untertitel und Long-Form-Skripte ein.
         </p>
       </header>
 
@@ -76,10 +79,10 @@ export default function Styles() {
               <span className="style-item-text">
                 <span className="ellipsis">{s.name}</span>
                 <span className="muted small">
-                  {s.running ? "Analyse läuft …" : s.profile ? `${s.channels.length} Kanäle${s.folder ? " + Ordner" : ""}` : "noch nicht analysiert"}
+                  {FORMAT_LABEL[s.format || "beide"]} · {s.running ? "Analyse läuft …" : s.profile ? "analysiert" : Object.keys(s.aspekte || {}).length ? `${Object.keys(s.aspekte).length} Aspekte` : "leer"}
                 </span>
               </span>
-              {data.default === s.id && <Star size={14} className="star" fill="currentColor" />}
+              {Object.values(data.defaults || {}).includes(s.id) && <Star size={14} className="star" fill="currentColor" />}
             </button>
           ))}
           <div className="inline-form">
@@ -89,7 +92,7 @@ export default function Styles() {
         </aside>
 
         {activeId ? (
-          <StyleDetail key={activeId} styleId={activeId} isDefault={data.default === activeId} hasKey={data.has_api_key} onChange={load} onDeleted={() => { setActiveId(null); load(); }} />
+          <StyleDetail key={activeId} styleId={activeId} defaults={data.defaults || {}} hasKey={data.has_api_key} onChange={load} onDeleted={() => { setActiveId(null); load(); }} />
         ) : (
           <div className="empty">
             <Palette size={28} />
@@ -101,7 +104,7 @@ export default function Styles() {
   );
 }
 
-function StyleDetail({ styleId, isDefault, hasKey, onChange, onDeleted }) {
+function StyleDetail({ styleId, defaults, hasKey, onChange, onDeleted }) {
   const [s, setS] = useState(null);
   const [channel, setChannel] = useState("");
   const [busy, setBusy] = useState(false);
@@ -142,6 +145,9 @@ function StyleDetail({ styleId, isDefault, hasKey, onChange, onDeleted }) {
 
   if (!s) return <div className="skeleton hero-skeleton" />;
   const p = s.profile;
+  const kinds = (s.format || "beide") === "beide" ? ["shorts", "long"] : [s.format];
+  const KIND = { shorts: "Shorts", long: "Long-Form" };
+  const hasAspects = Object.keys(s.aspekte || {}).length > 0;
   const sub = s.subtitles || {};
 
   return (
@@ -150,11 +156,14 @@ function StyleDetail({ styleId, isDefault, hasKey, onChange, onDeleted }) {
         <div className="style-title">
           <h2>{s.name}</h2>
           {s.running ? <Badge tone="busy" pulse>Analyse läuft</Badge> : s.status === "fertig" ? <Badge tone="ok">Analysiert</Badge> : s.status === "fehler" ? <Badge tone="bad">Fehler</Badge> : <Badge>Neu</Badge>}
-          {isDefault && <Badge tone="warn">Standard</Badge>}
+          {Object.entries(defaults).filter(([, id]) => id === styleId).map(([k]) => <Badge key={k} tone="warn">Standard {KIND[k]}</Badge>)}
         </div>
         <div className="job-actions">
-          {p && !isDefault && <button className="btn ghost" onClick={() => act(() => api.defaultStyle(styleId), "Als Standard gesetzt")}><Star size={15} />Als Standard</button>}
-          {isDefault && <button className="btn ghost" onClick={() => act(() => api.defaultStyle("keiner"), "Kein Standardstil mehr")}><X size={15} />Standard entfernen</button>}
+          {(p || hasAspects || s.schnitt_manuell) && kinds.map((k) => defaults[k] === styleId ? (
+            <button key={k} className="btn ghost" onClick={() => act(() => api.defaultStyle("keiner", k), `Kein Standard für ${KIND[k]} mehr`)}><X size={15} />Standard {KIND[k]} entfernen</button>
+          ) : (
+            <button key={k} className="btn ghost" onClick={() => act(() => api.defaultStyle(styleId, k), `Standard für ${KIND[k]}`)}><Star size={15} />Standard für {KIND[k]}</button>
+          ))}
           <button className="icon-btn danger" title="Stil löschen" onClick={async () => {
             if (!window.confirm(`Stil „${s.name}“ löschen?`)) return;
             await api.deleteStyle(styleId); toast("Stil gelöscht"); onDeleted();
@@ -162,8 +171,10 @@ function StyleDetail({ styleId, isDefault, hasKey, onChange, onDeleted }) {
         </div>
       </div>
 
+      <StyleBuilder s={s} onSave={(patch) => act(() => api.updateStyle(styleId, patch))} />
+
       <section className="card form-section">
-        <div className="form-section-head"><span className="step-num"><Users size={14} /></span><h2>Vorbild-Kanäle</h2>
+        <div className="form-section-head"><span className="step-num"><Users size={14} /></span><h2>Vorbild-Kanäle <span className="muted">(optional)</span></h2>
           <span className="muted small push">Kanäle, deren Erfolg du nachahmen willst – ähnliches Thema, gleiche Zielgruppe.</span></div>
         <div className="channel-grid">
           {s.channels.map((c) => (
@@ -206,8 +217,8 @@ function StyleDetail({ styleId, isDefault, hasKey, onChange, onDeleted }) {
       </section>
 
       <div className="analyze-bar">
-        <span className="muted small">{s.running ? s.stage : p ? `Zuletzt analysiert: ${new Date(s.analyzed).toLocaleString("de-DE")}` : "Füge Quellen hinzu und starte die Analyse."}</span>
-        <button className="btn primary" disabled={s.running || (!s.channels.length && !s.folder)} onClick={() => act(() => api.analyzeStyle(styleId), "Analyse gestartet")}>
+        <span className="muted small">{s.running ? s.stage : p ? `Zuletzt analysiert: ${new Date(s.analyzed).toLocaleString("de-DE")}` : hasAspects ? "Der Baukasten wirkt schon. Mit der Analyse leitet Claude daraus konkrete Regeln ab." : "Füge Referenzen, Kanäle oder einen Ordner hinzu und starte die Analyse."}</span>
+        <button className="btn primary" disabled={s.running || (!s.channels.length && !s.folder && !hasAspects)} onClick={() => act(() => api.analyzeStyle(styleId), "Analyse gestartet")}>
           {s.running ? <Loader2 size={16} className="spin" /> : <Wand2 size={16} />}{p ? "Neu analysieren" : "Stil analysieren"}
         </button>
       </div>
@@ -219,11 +230,18 @@ function StyleDetail({ styleId, isDefault, hasKey, onChange, onDeleted }) {
             <div className="eyebrow"><Sparkles size={13} />Was diese Inhalte erfolgreich macht</div>
             <p>{p.zusammenfassung}</p>
             <div className="profile-facts">
-              <div><span className="muted small">Shorts-Länge</span><strong>{p.shorts_laenge.min}–{p.shorts_laenge.max} s</strong></div>
-              <div><span className="muted small">Langvideos</span><strong>{p.long_laenge.min}–{p.long_laenge.max} min</strong></div>
+              <div><span className="muted small">Shorts-Länge</span><strong>{p.shorts_laenge?.min}–{p.shorts_laenge?.max} s</strong></div>
+              <div><span className="muted small">Langvideos</span><strong>{p.long_laenge?.min}–{p.long_laenge?.max} min</strong></div>
               <div className="wide"><span className="muted small">Veröffentlichen</span><strong className="small">{p.veroeffentlichung}</strong></div>
             </div>
           </section>
+          {p.aspekt_regeln && Object.values(p.aspekt_regeln).some((r) => r?.length) && (
+            <div className="profile-grid">
+              {Object.entries(p.aspekt_regeln).filter(([, r]) => r?.length).map(([k, r]) => (
+                <section key={k} className="card"><h3 className="profile-h">{ASPECT_LABELS[k] || k}</h3><ul className="rules">{r.map((x) => <li key={x}>{x}</li>)}</ul></section>
+              ))}
+            </div>
+          )}
           <div className="profile-grid">
             <section className="card"><h3 className="profile-h">Titelregeln</h3><ul className="rules">{p.titel_regeln.map((r) => <li key={r}>{r}</li>)}</ul></section>
             <section className="card"><h3 className="profile-h">Hook-Regeln</h3><ul className="rules">{p.hook_regeln.map((r) => <li key={r}>{r}</li>)}</ul></section>
@@ -281,6 +299,181 @@ function StyleDetail({ styleId, isDefault, hasKey, onChange, onDeleted }) {
         </div>
       )}
       {s.log?.length > 0 && s.running && <pre className="log">{s.log.join("\n")}</pre>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- Stil-Baukasten
+
+const ASPECT_LABELS = {
+  hook: "Hook", schnitt: "Schnitt/Tempo", untertitel: "Untertitel", motion: "Motion Graphics", gestaltung: "Gestaltung/Farben",
+  titel: "Titel/Thumbnail", story: "Story/Aufbau", ton: "Ton/Musik", ende: "Ende/CTA",
+};
+const ASPECT_HINT = {
+  hook: "Erste 1–3 Sekunden, Hook-Text",
+  schnitt: "Tempo, Jump-Cuts, Zooms – wird beim Rendern umgesetzt",
+  untertitel: "Position, Farben, Wörter, Animation – wird beim Rendern übernommen",
+  motion: "Einblendungen, Grafiken, Effekte (noch nicht automatisiert – nur Vorgabe für die KI)",
+  gestaltung: "Layout, Farben, Look (noch nicht automatisiert)",
+  titel: "Titelformeln, Thumbnails",
+  story: "Aufbau, Spannungsbogen, Kapitel",
+  ton: "Musik, Soundeffekte (noch nicht automatisiert)",
+  ende: "Schluss, Loop, Call-to-Action",
+};
+
+function StyleBuilder({ s, onSave }) {
+  const [refs, setRefs] = useState([]);
+  const [picker, setPicker] = useState(null); // { aspect, rect }
+  const [notes, setNotes] = useState({});
+  const aspekte = s.aspekte || {};
+
+  useEffect(() => {
+    api.references().then((d) => setRefs(d.references)).catch(() => {});
+  }, []);
+  useEffect(() => {
+    setNotes(Object.fromEntries(Object.entries(aspekte).map(([k, v]) => [k, v.notiz || ""])));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.id]);
+
+  const byId = Object.fromEntries(refs.map((r) => [r.id, r]));
+  const setAspect = (k, val) => {
+    const next = { ...aspekte, [k]: { refs: [], notiz: "", ...aspekte[k], ...val } };
+    onSave({ aspekte: next });
+  };
+
+  return (
+    <section className="card form-section builder">
+      <div className="form-section-head">
+        <span className="step-num"><Blocks size={14} /></span><h2>Stil-Baukasten</h2>
+        <div className="segmented push">
+          {["shorts", "long", "beide"].map((f) => (
+            <button key={f} className={(s.format || "beide") === f ? "active" : ""} onClick={() => onSave({ format: f })}>{{ shorts: "Shorts", long: "Long-Form", beide: "Beides" }[f]}</button>
+          ))}
+        </div>
+      </div>
+      <p className="muted small">Pro Aspekt Referenz-Ordner aus dem <a className="link inline" href="#/referenzen">Referenz-Board</a> wählen und optional eine eigene Vorgabe schreiben. Leere Aspekte bleiben dem Playbook überlassen.</p>
+      <div className="builder-rows">
+        {Object.entries(ASPECT_LABELS).map(([k, label]) => {
+          const a = aspekte[k] || { refs: [], notiz: "" };
+          return (
+            <div key={k} className={`builder-row ${a.refs.length || a.notiz ? "filled" : ""}`}>
+              <div className="builder-label">
+                <strong>{label}</strong>
+                <span className="muted small">{ASPECT_HINT[k]}</span>
+              </div>
+              <div className="builder-content">
+                <div className="builder-refs">
+                  {a.refs.map((id) => {
+                    const r = byId[id];
+                    const thumb = r && refThumb(r);
+                    return (
+                      <span key={id} className="ref-pill" title={r?.bausteine?.[k] || r?.gut || ""}>
+                        {thumb ? <img src={thumb} alt="" /> : <FileText size={13} />}
+                        <span className="ellipsis">{r ? r.titel : `${id} (fehlt)`}</span>
+                        <button onClick={() => setAspect(k, { refs: a.refs.filter((x) => x !== id) })} title="Entfernen"><X size={12} /></button>
+                      </span>
+                    );
+                  })}
+                  <button className="btn ghost sm" onClick={(e) => setPicker({ aspect: k, rect: e.currentTarget.getBoundingClientRect() })}><Plus size={14} />Ordner</button>
+                </div>
+                <input className="builder-note" placeholder="Eigene Vorgabe (optional), z. B. „immer provokante These, max. 6 Wörter“"
+                  value={notes[k] ?? ""} onChange={(e) => setNotes({ ...notes, [k]: e.target.value })}
+                  onBlur={(e) => e.target.value !== (a.notiz || "") && setAspect(k, { notiz: e.target.value })} />
+                {k === "schnitt" && <CutControls s={s} onSave={onSave} />}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {picker && (
+        <RefPicker refs={refs} aspect={picker.aspect} rect={picker.rect} chosen={(aspekte[picker.aspect] || {}).refs || []}
+          format={s.format || "beide"}
+          onPick={(id) => { const a = aspekte[picker.aspect] || { refs: [] }; setAspect(picker.aspect, { refs: [...(a.refs || []), id] }); setPicker(null); }}
+          onClose={() => setPicker(null)} />
+      )}
+    </section>
+  );
+}
+
+function RefPicker({ refs, aspect, rect, chosen, format, onPick, onClose }) {
+  const [q, setQ] = useState("");
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const needle = q.trim().toLowerCase();
+  const fits = (r) => format === "beide" || r.format === format || r.format === "beide";
+  const list = refs
+    .filter((r) => !chosen.includes(r.id))
+    .filter((r) => !needle || `${r.titel} ${r.creator} ${(r.tags || []).join(" ")}`.toLowerCase().includes(needle))
+    .sort((a, b) => (b.aspekte?.includes(aspect) - a.aspekte?.includes(aspect)) || (fits(b) - fits(a)));
+  const top = Math.min(rect.bottom + 6, window.innerHeight - 380);
+  const left = Math.min(rect.left, window.innerWidth - 340);
+  return createPortal(
+    <>
+      <div className="picker-backdrop" onClick={onClose} />
+      <div className="popover ref-picker" style={{ top, left }}>
+        <div className="search-box"><Search size={14} /><input autoFocus placeholder="Ordner suchen …" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        <div className="ref-picker-list">
+          {list.length === 0 && <div className="empty-small">Keine passende Referenz. Leg sie im <a className="link inline" href="#/referenzen">Referenz-Board</a> an.</div>}
+          {list.map((r) => {
+            const thumb = refThumb(r);
+            return (
+              <button key={r.id} className="ref-picker-item" onClick={() => onPick(r.id)}>
+                {thumb ? <img src={thumb} alt="" /> : <span className="ph"><FileText size={14} /></span>}
+                <span className="ref-picker-text">
+                  <span className="ellipsis">{r.titel}</span>
+                  <span className="muted small ellipsis">{FORMAT_LABEL[r.format]} · {r.links?.length || 0} Videos{r.aspekte?.includes(aspect) ? ` · passt: ${ASPECT_LABELS[aspect]}` : ""}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </>,
+    document.body,
+  );
+}
+
+// ---------------------------------------------------------------- Schnitt/Tempo (Renderer)
+
+const CUT_DEFAULT = { jumpcuts: "normal", zoom_alle: 0, zoom_staerke: 8 };
+
+function CutControls({ s, onSave }) {
+  const cut = { ...CUT_DEFAULT, ...(s.schnitt || {}) };
+  const [strength, setStrength] = useState(cut.zoom_staerke);
+  useEffect(() => setStrength(cut.zoom_staerke), [cut.zoom_staerke]);
+  const set = (patch) => onSave({ schnitt: { ...cut, ...patch } });
+  return (
+    <div className="cut-controls">
+      <div className="cut-row">
+        <span className="cut-label">Jump-Cuts</span>
+        <div className="segmented">
+          {[["aus", "Aus"], ["sanft", "Sanft"], ["normal", "Normal"], ["stark", "Stark"]].map(([v, l]) => (
+            <button key={v} className={cut.jumpcuts === v ? "active" : ""} onClick={() => set({ jumpcuts: v })}>{l}</button>
+          ))}
+        </div>
+        <span className="muted small">{{ aus: "keine Pausen entfernen", sanft: "nur lange Pausen (ab ~0,9 s)", normal: "Pausen ab ~0,6 s", stark: "auch kurze Pausen (ab ~0,35 s) – schnelles Tempo" }[cut.jumpcuts]}</span>
+      </div>
+      <div className="cut-row">
+        <span className="cut-label">Punch-in-Zooms</span>
+        <div className="segmented">
+          {[[0, "Aus"], [2, "2 s"], [3, "3 s"], [4, "4 s"], [6, "6 s"]].map(([v, l]) => (
+            <button key={v} className={Number(cut.zoom_alle) === v ? "active" : ""} onClick={() => set({ zoom_alle: v })}>{l}</button>
+          ))}
+        </div>
+        {Number(cut.zoom_alle) > 0 && (
+          <label className="cut-strength">
+            <input type="range" min={3} max={20} value={strength} onChange={(e) => setStrength(Number(e.target.value))} onMouseUp={() => set({ zoom_staerke: strength })} onKeyUp={() => set({ zoom_staerke: strength })} />
+            <span className="range-value">{strength} %</span>
+          </label>
+        )}
+      </div>
+      <span className="muted small">
+        Geschnitten wird nur in echter Stille – nie mitten im Wort. Zooms wechseln an jedem Jump-Cut und spätestens nach der gewählten Zeit; der Ton läuft durch.
+        {s.schnitt_manuell ? " Von Hand gesetzt – die Analyse überschreibt das nicht." : s.schnitt ? " Von der Analyse vorgeschlagen." : ""}
+      </span>
     </div>
   );
 }

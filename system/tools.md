@@ -4,7 +4,7 @@ Keine Zugangsdaten in dieser Datei – die liegen in `data/secrets/` (nicht vers
 
 | Werkzeug | Wofür | Wo / Hinweis |
 |---|---|---|
-| **Cadence** (diese App) | Shorts, Long-Form, Upload, Planung | `Cadence starten.cmd` → http://localhost:8000; Agent startet über `.claude/launch.json` („contentfabrik-web“) |
+| **Cadence** (diese App) | Shorts, Long-Form, Upload, Planung | `Cadence starten.cmd` → http://localhost:8000; Agent startet über `.claude/launch.json` („cadence-web“) |
 | Python `.venv` (3.13) | Backend: faster-whisper, torch cu128, FastAPI, yt-dlp | `requirements.txt` |
 | Python `.venv-tts` | Chatterbox-Stimme (torch 2.6 cu124) | eigener Worker, siehe README |
 | ffmpeg 9.1 (Gyan, winget) | Rendern (NVENC) | Fallen: siehe [[system/learnings]] |

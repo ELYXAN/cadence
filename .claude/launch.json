@@ -2,9 +2,9 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "contentfabrik-web",
-      "runtimeExecutable": "C:\\Users\\Vincent\\Documents\\Projekte\\contentfabrik\\.venv\\Scripts\\python.exe",
-      "runtimeArgs": ["-m", "contentfabrik", "web", "--port", "8000"],
+      "name": "cadence-web",
+      "runtimeExecutable": "C:\\Users\\Vincent\\Documents\\Projekte\\cadence\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": ["-m", "cadence", "web", "--port", "8000"],
       "port": 8000
     }
   ]

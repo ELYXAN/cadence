@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CalendarPlus, Clock, ExternalLink, MoveRight, Send, X } from "lucide-react";
+import { CalendarDays, CalendarPlus, Clock, ExternalLink, List, Send, Sparkles, X } from "lucide-react";
 import { api, toLocalInput } from "../api.js";
 import { toast } from "../toast.js";
 import { PostBadge, PlatformIcon } from "./Status.jsx";
+import ContentCalendar from "./Calendar.jsx";
+import { DatePicker, DateTimePicker } from "./Pickers.jsx";
 
 const dayKey = (iso) => new Date(iso).toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
 
@@ -14,6 +16,29 @@ export default function Planning({ jobs }) {
   const [showDone, setShowDone] = useState(false);
   const [auto, setAuto] = useState({ youtube: true, tiktok: false, times: "18:00", start: toLocalInput(new Date()).slice(0, 10), job: "" });
   const [editing, setEditing] = useState(null);
+  const [editWhen, setEditWhen] = useState("");
+  const [view, setView] = useState(() => localStorage.getItem("cadence.plan.view") || "kalender");
+  const [showAuto, setShowAuto] = useState(false);
+  const [clips, setClips] = useState([]);
+  const setViewSaved = (v) => { setView(v); localStorage.setItem("cadence.plan.view", v); };
+
+  // Freigegebene, gerenderte Clips aller Jobs (für „Nicht eingeplant“)
+  const approvedSig = jobs.map((j) => `${j.id}:${j.approved_count}`).join("|");
+  useEffect(() => {
+    let alive = true;
+    const withApproved = jobs.filter((j) => j.approved_count > 0);
+    Promise.all(withApproved.map((j) => api.job(j.id).catch(() => null))).then((list) => {
+      if (!alive) return;
+      const out = [];
+      for (const job of list.filter(Boolean))
+        for (const c of job.clips || [])
+          if (c.status === "freigegeben" && c.datei)
+            out.push({ job_id: job.id, clip_id: c.id, title: c.title, duration: c.rendered_duration ?? c.end - c.start, score: c.score });
+      setClips(out);
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [approvedSig]);
 
   const load = useCallback(async () => {
     try {
@@ -57,6 +82,13 @@ export default function Planning({ jobs }) {
     return g;
   }, [visible]);
 
+  const unplanned = useMemo(() => {
+    const active = new Set(posts.filter((p) => p.status !== "abgebrochen").map((p) => `${p.job_id}#${p.clip_id}`));
+    return clips.filter((c) => !active.has(`${c.job_id}#${c.clip_id}`)).sort((a, b) => (b.score || 0) - (a.score || 0));
+  }, [clips, posts]);
+  const upcomingCount = posts.filter((p) => ["geplant", "bei youtube geplant", "lädt hoch", "wird verarbeitet"].includes(p.status)).length;
+  const defaultTime = (auto.times.split(/[,\s]+/).find((t) => /^\d{1,2}:\d{2}$/.test(t)) || "18:00").padStart(5, "0");
+
   const platforms = ["youtube", "tiktok"].filter((p) => auto[p]);
   const notConnected = platforms.filter((p) => accounts && !accounts[p].connected);
 
@@ -74,22 +106,31 @@ export default function Planning({ jobs }) {
 
   return (
     <div className="page">
-      <header className="page-head">
-        <h1>Planung</h1>
-        <p className="muted">Freigegebene Clips einplanen und den Stand aller Uploads verfolgen.</p>
+      <header className="page-head plan-head">
+        <div className="plan-title">
+          <h1>Planung</h1>
+          <span className="chip-soft">{upcomingCount} geplant</span>
+        </div>
+        <div className="plan-actions">
+          <button className={`btn ${showAuto ? "" : "ghost"}`} onClick={() => setShowAuto(!showAuto)}><Sparkles size={15} />Automatisch verteilen</button>
+          <div className="segmented">
+            <button className={view === "kalender" ? "active" : ""} onClick={() => setViewSaved("kalender")}><CalendarDays size={14} />Kalender</button>
+            <button className={view === "liste" ? "active" : ""} onClick={() => setViewSaved("liste")}><List size={14} />Liste</button>
+          </div>
+        </div>
       </header>
       {error && <div className="banner error">{error}</div>}
       {notice && <div className="banner ok">{notice}</div>}
 
-      <section className="card">
+      {showAuto && <section className="card auto-card">
         <div className="form-section-head"><span className="step-num"><CalendarPlus size={14} /></span><h2>Freigegebene Clips automatisch verteilen</h2></div>
         <div className="auto-row">
           <label className="check-inline"><input type="checkbox" checked={auto.youtube} onChange={(e) => setAuto({ ...auto, youtube: e.target.checked })} /> <PlatformIcon platform="youtube" /> YouTube</label>
           <label className="check-inline"><input type="checkbox" checked={auto.tiktok} onChange={(e) => setAuto({ ...auto, tiktok: e.target.checked })} /> <PlatformIcon platform="tiktok" /> TikTok</label>
-          <label className="field">
+          <div className="field">
             <span>Ab</span>
-            <input type="date" value={auto.start} onChange={(e) => setAuto({ ...auto, start: e.target.value })} />
-          </label>
+            <DatePicker value={auto.start} min={new Date().toLocaleDateString("sv-SE")} onChange={(start) => setAuto({ ...auto, start })} />
+          </div>
           <label className="field">
             <span>Uhrzeiten pro Tag</span>
             <input value={auto.times} onChange={(e) => setAuto({ ...auto, times: e.target.value })} placeholder="12:00, 18:00" />
@@ -107,8 +148,13 @@ export default function Planning({ jobs }) {
           Jeder freigegebene, noch nicht geplante Clip bekommt den nächsten freien Termin. {approvedTotal} Clip(s) sind insgesamt freigegeben.
           {notConnected.length > 0 && <span className="warn-text"> Noch nicht verbunden: {notConnected.map((p) => (p === "youtube" ? "YouTube" : "TikTok")).join(", ")}. Die Termine werden angelegt, schlagen aber fehl, bis du unter „Konten“ verbindest.</span>}
         </div>
-      </section>
+      </section>}
 
+      {view === "kalender" && (
+        <ContentCalendar posts={posts} unplanned={unplanned} jobName={jobName} accounts={accounts} defaultTime={defaultTime} act={act} />
+      )}
+
+      {view === "liste" && <>
       <div className="filter-row">
         <label className="check-inline"><input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} /> Erledigte anzeigen</label>
       </div>
@@ -128,8 +174,8 @@ export default function Planning({ jobs }) {
                 {p.error && <div className="error-text small">{p.error}</div>}
                 {editing === p.id && (
                   <div className="inline-form">
-                    <input type="datetime-local" defaultValue={toLocalInput(p.scheduled_at)} id={`re-${p.id}`} />
-                    <button className="btn sm primary" onClick={() => act(async () => { await api.reschedulePost(p.id, document.getElementById(`re-${p.id}`).value); setEditing(null); }, "Termin geändert.")}>Speichern</button>
+                    <DateTimePicker value={editWhen} onChange={setEditWhen} min={new Date().toLocaleDateString("sv-SE")} />
+                    <button className="btn sm primary" onClick={() => act(async () => { await api.reschedulePost(p.id, editWhen); setEditing(null); }, "Termin geändert.")}>Speichern</button>
                     <button className="btn sm ghost" onClick={() => setEditing(null)}>Abbrechen</button>
                   </div>
                 )}
@@ -137,9 +183,12 @@ export default function Planning({ jobs }) {
               <PostBadge post={p} />
               <div className="post-actions">
                 {p.url && <a className="btn ghost sm" href={p.url} target="_blank" rel="noreferrer"><ExternalLink size={14} />Öffnen</a>}
+                {p.status === "bei youtube geplant" && accounts?.youtube?.can_manage && new Date(p.scheduled_at) > new Date() && (
+                  <button className="btn ghost sm danger" onClick={() => window.confirm("Termin bei YouTube zurücknehmen? Das Video bleibt privat in YouTube Studio.") && act(() => api.cancelPost(p.id), "Termin entfernt.")}><X size={14} />Entfernen</button>
+                )}
                 {["geplant", "fehler", "verpasst"].includes(p.status) && (
                   <>
-                    <button className="btn ghost sm" onClick={() => setEditing(p.id)}><Clock size={14} />Verschieben</button>
+                    <button className="btn ghost sm" onClick={() => { setEditing(p.id); setEditWhen(toLocalInput(p.scheduled_at)); }}><Clock size={14} />Verschieben</button>
                     <button className="btn sm" onClick={() => act(() => api.retryPost(p.id, true), "Wird jetzt hochgeladen.")}><Send size={14} />Jetzt</button>
                     <button className="icon-btn danger" title="Abbrechen" onClick={() => act(() => api.cancelPost(p.id), "Termin abgebrochen")}><X size={14} /></button>
                   </>
@@ -149,6 +198,7 @@ export default function Planning({ jobs }) {
           ))}
         </section>
       ))}
+      </>}
       <div className="muted small footnote">Zeiten in deiner lokalen Zeitzone. YouTube-Termine werden sofort hochgeladen und von YouTube selbst veröffentlicht. TikTok-Termine lädt Cadence zum Termin hoch.</div>
     </div>
   );

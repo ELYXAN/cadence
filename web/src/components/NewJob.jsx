@@ -227,8 +227,8 @@ export default function NewJob({ config, onCreated }) {
           <label className="field">
             <span>Stil</span>
             <select value={styleId} onChange={(e) => setStyleId(e.target.value)}>
-              <option value="standard">Standard{styles.default ? ` (${styles.styles.find((x) => x.id === styles.default)?.name || ""})` : " (keiner)"}</option>
-              {styles.styles.filter((x) => x.profile).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              <option value="standard">Standard{styles.defaults?.shorts ? ` (${styles.styles.find((x) => x.id === styles.defaults.shorts)?.name || ""})` : " (keiner)"}</option>
+              {styles.styles.filter((x) => (x.profile || Object.keys(x.aspekte || {}).length || x.schnitt_manuell) && x.format !== "long").map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
               <option value="keiner">Kein Stilprofil</option>
             </select>
           </label>
@@ -263,10 +263,10 @@ export default function NewJob({ config, onCreated }) {
             </select></label>
         </div>
         <label className="switch-row">
-          <input type="checkbox" className="switch" checked={autoRender} onChange={(e) => setAutoRender(e.target.checked)} />
+          <input type="checkbox" className="switch" checked={!autoRender} onChange={(e) => setAutoRender(!e.target.checked)} />
           <span>
-            <strong>Clips direkt rendern</strong>
-            <span className="muted small block">Aus: erst die Vorschläge prüfen, dann gezielt rendern.</span>
+            <strong>Erst Storyboard, dann rendern</strong>
+            <span className="muted small block">Empfohlen: Nach den KI-Vorschlägen siehst du pro Clip, wie geschnitten wird (Einstellungen, Schnitte, Zooms, Hook) und renderst nur, was passt. Aus: alle Clips sofort rendern.</span>
           </span>
         </label>
         <button className="link" onClick={() => setAdvanced(!advanced)}>

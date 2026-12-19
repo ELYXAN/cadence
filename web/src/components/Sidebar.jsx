@@ -1,4 +1,4 @@
-import { CalendarClock, Clapperboard, LayoutDashboard, Link2, Palette, Plus } from "lucide-react";
+import { CalendarClock, Clapperboard, LayoutDashboard, Library, Link2, Palette, Plus } from "lucide-react";
 import { go } from "../router.js";
 import Logo from "./Logo.jsx";
 import { Progress, isRunning, jobTone } from "./Status.jsx";
@@ -9,7 +9,8 @@ export const thumbUrl = (jobId, clipId) =>
 const NAV = [
   { view: "home", href: "#/", label: "Übersicht", icon: LayoutDashboard },
   { view: "projects", href: "#/longform", label: "Long-Form", icon: Clapperboard, also: ["project"] },
-  { view: "styles", href: "#/stil", label: "Stil", icon: Palette },
+  { view: "references", href: "#/referenzen", label: "Referenzen", icon: Library, also: ["reference"] },
+  { view: "styles", href: "#/stil", label: "Stile", icon: Palette },
   { view: "plan", href: "#/plan", label: "Planung", icon: CalendarClock },
   { view: "accounts", href: "#/konten", label: "Konten", icon: Link2 },
 ];
@@ -19,15 +20,15 @@ export default function Sidebar({ jobs, route }) {
   return (
     <aside className="sidebar">
       <a className="brand" href="#/">
-        <Logo size={32} animated />
+        <Logo size={28} animated />
         <span>
           Cadence
-          <small>Content im Takt</small>
+          <small>Workspace Kilodawe</small>
         </span>
       </a>
 
-      <button className="btn primary block" onClick={() => go("/neu")}>
-        <Plus size={16} /> Neues Video
+      <button className="btn block side-cta" onClick={() => go("/neu")}>
+        <Plus size={15} /> Neues Video
       </button>
 
       <nav className="nav">

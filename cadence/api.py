@@ -1,6 +1,6 @@
 """REST-API und Auslieferung der Weboberfläche.
 
-Start:  .venv\\Scripts\\python -m contentfabrik web
+Start:  .venv\\Scripts\\python -m cadence web
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import accounts, config, tiktok, youtube
+from . import llm as llm_mod
 from .jobs import JobError, JobManager
 from .posts import PostError, PostManager
 from .render import slug
@@ -62,7 +63,7 @@ def get_config():
         ],
         "whisper_models": ["large-v3-turbo", "large-v3", "medium", "small"],
         "defaults": {"layout": "face", "backend": "claude", "count": config.DEFAULT_CLIP_COUNT,
-                     "whisper": config.DEFAULT_WHISPER_MODEL, "auto_render": True},
+                     "whisper": config.DEFAULT_WHISPER_MODEL, "auto_render": False},
     }
 
 
@@ -117,6 +118,15 @@ def delete_job(job_id: str):
         raise _err(exc)
 
 
+@app.patch("/api/jobs/{job_id}")
+def update_job(job_id: str, body: dict):
+    """Zurzeit nur der Stil: {"style_id": "<id>" | "standard" | "keiner"}."""
+    try:
+        return jobs().set_style(job_id, body.get("style_id"))
+    except JobError as exc:
+        raise _err(exc)
+
+
 @app.post("/api/jobs/{job_id}/restart")
 def restart_job(job_id: str):
     try:
@@ -142,6 +152,17 @@ def render(job_id: str, body: RenderIn):
         return {"ok": True}
     except JobError as exc:
         raise _err(exc)
+
+
+@app.get("/api/jobs/{job_id}/clips/{clip_id}/storyboard")
+def clip_storyboard(job_id: str, clip_id: int):
+    """Storyboard eines Clips: Einstellungen, Schnitte, Zooms, Standbilder (dauert beim ersten Mal einige Sekunden)."""
+    try:
+        return jobs().storyboard(job_id, clip_id)
+    except JobError as exc:
+        raise _err(exc)
+    except RuntimeError as exc:  # ffmpeg
+        raise HTTPException(500, str(exc)[-600:])
 
 
 @app.patch("/api/jobs/{job_id}/clips/{clip_id}")
@@ -509,12 +530,18 @@ def list_styles():
                          for c in s.get("channels", [])]
         s.pop("log", None)
         lite.append(s)
-    return {"styles": lite, "default": styles_mod.default_style_id(), "has_api_key": styles_mod.has_api_key()}
+    return {"styles": lite, "default": styles_mod.default_style_id(), "defaults": styles_mod.defaults(),
+            "has_api_key": styles_mod.has_api_key()}
+
+
+class StyleIn(BaseModel):
+    name: str
+    format: str = "shorts"
 
 
 @app.post("/api/styles")
-def create_style(body: NameIn):
-    return styles_mod.create(body.name)
+def create_style(body: StyleIn):
+    return styles_mod.create(body.name, body.format)
 
 
 @app.get("/api/styles/{style_id}")
@@ -585,9 +612,99 @@ def analyze_style(style_id: str):
 
 
 @app.post("/api/styles/{style_id}/default")
-def default_style(style_id: str):
-    styles_mod.set_default(None if style_id == "keiner" else style_id)
+def default_style(style_id: str, kind: str = "shorts"):
+    styles_mod.set_default(None if style_id == "keiner" else style_id, kind if kind in ("shorts", "long") else "shorts")
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- Referenz-Board (content/references/*.md)
+
+from . import references as refs_mod  # noqa: E402
+
+
+def _ref_err(exc: Exception) -> HTTPException:
+    return HTTPException(404 if "nicht gefunden" in str(exc) else 400, str(exc))
+
+
+@app.get("/api/references")
+def list_references():
+    return {"references": refs_mod.list_refs(), "aspects": refs_mod.ASPECTS}
+
+
+@app.post("/api/references")
+def create_reference(body: dict):
+    try:
+        return refs_mod.create(body)
+    except refs_mod.ReferenceError_ as exc:
+        raise _ref_err(exc)
+
+
+@app.get("/api/references/images/{name}")
+def reference_image(name: str):
+    try:
+        return FileResponse(refs_mod.image_path(name), headers={"Cache-Control": "max-age=3600"})
+    except refs_mod.ReferenceError_ as exc:
+        raise _ref_err(exc)
+
+
+@app.get("/api/references/{ref_id}")
+def get_reference(ref_id: str):
+    try:
+        return refs_mod.load(ref_id)
+    except refs_mod.ReferenceError_ as exc:
+        raise _ref_err(exc)
+
+
+@app.patch("/api/references/{ref_id}")
+def update_reference(ref_id: str, patch: dict):
+    try:
+        return refs_mod.update(ref_id, patch)
+    except refs_mod.ReferenceError_ as exc:
+        raise _ref_err(exc)
+
+
+@app.delete("/api/references/{ref_id}")
+def delete_reference(ref_id: str):
+    try:
+        refs_mod.delete(ref_id)
+        return {"ok": True}
+    except refs_mod.ReferenceError_ as exc:
+        raise _ref_err(exc)
+
+
+@app.post("/api/references/{ref_id}/images")
+async def add_reference_image(ref_id: str, request: Request):
+    """Screenshot hinzufügen: Body = Bilddatei, Dateiname im Header X-Filename."""
+    try:
+        return refs_mod.add_image(ref_id, await request.body(), request.headers.get("x-filename", "bild.png"))
+    except refs_mod.ReferenceError_ as exc:
+        raise _ref_err(exc)
+
+
+@app.post("/api/references/{ref_id}/links")
+def add_reference_links(ref_id: str, body: dict):
+    """Mehrere Links auf einmal (Liste oder Text mit einem Link pro Zeile)."""
+    try:
+        return refs_mod.add_links(ref_id, body.get("links") or [])
+    except refs_mod.ReferenceError_ as exc:
+        raise _ref_err(exc)
+
+
+@app.post("/api/references/{ref_id}/merge")
+def merge_references(ref_id: str, body: dict):
+    try:
+        return refs_mod.merge(ref_id, list(body.get("sources") or []))
+    except refs_mod.ReferenceError_ as exc:
+        raise _ref_err(exc)
+
+
+@app.post("/api/references/{ref_id}/suggest")
+def suggest_reference(ref_id: str):
+    """KI-Vorschlag für Aspekte/Bausteine (läuft synchron, dauert ca. 20-90 s)."""
+    try:
+        return refs_mod.suggest(ref_id)
+    except (refs_mod.ReferenceError_, llm_mod.LLMError) as exc:
+        raise HTTPException(400, str(exc))
 
 
 # ---------------------------------------------------------------- Long-Form-Projekte & Stimmen
