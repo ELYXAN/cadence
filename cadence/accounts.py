@@ -33,11 +33,12 @@ DEFAULT_SETTINGS = {
         "is_aigc": False,
     },
     "shorts": {
-        "hook_text": True,            # Hook-Banner in den ersten Sekunden
-        "teaser": True,               # Bait-Hook: provokante Aussage kurz vorneweg
+        "hook_text": False,           # Hook-Banner in den ersten Sekunden (aus: Hook pro Clip selbst wählen)
+        "teaser": False,              # Bait-Hook: Aussage kurz vorneweg (aus: im Storyboard selbst wählen)
         "jumpcuts": True,             # Pausen herausschneiden
         "progress_bar": False,        # Fortschrittsbalken am unteren Rand
-        "animation": "jump",          # Untertitel-Animation (wenn kein Stil gewählt ist)
+        "motion": False,              # Motion Graphics (v1 gefiel dem User nicht → standardmäßig aus)
+        "animation": "clean",         # Untertitel-Vorlage/Animation (wenn kein Stil gewählt ist)
         "font": "Arial Black",
         "emphasis_color": "#FF3B5C",
         "socials_on": False,          # Socials am Ende einblenden

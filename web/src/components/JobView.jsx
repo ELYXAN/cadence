@@ -193,6 +193,7 @@ export default function JobView({ jobId, onChange }) {
 
       {clips.length > 0 ? (
         <>
+          {job.duration > 0 && <ClipTimeline duration={job.duration} clips={clips} onOpen={(id) => setStoryId(id)} />}
           <div className="toolbar">
             <div className="segmented">
               {FILTERS.map((f) => (
@@ -260,6 +261,25 @@ export default function JobView({ jobId, onChange }) {
           onDone={() => { setPublishing(null); toast("Veröffentlichung eingeplant"); load(); }}
         />
       )}
+    </div>
+  );
+}
+
+/** Wo im Video liegen die Clips? Zeigt Lücken sofort (z. B. wenn ein Teil des Videos leer ausging). */
+function ClipTimeline({ duration, clips, onOpen }) {
+  const fmtMin = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  const ticks = Array.from({ length: 5 }, (_, i) => (duration * i) / 4);
+  return (
+    <div className="clip-timeline">
+      <div className="ct-head"><span className="small">Lage der Clips im Video</span><span className="muted small">{fmtMin(duration)} min</span></div>
+      <div className="ct-track">
+        {clips.map((c) => (
+          <button key={c.id} className={`ct-clip ${c.status}`} title={`${c.title} – ${fmtMin(c.start)}–${fmtMin(c.end)}`}
+            style={{ left: `${(c.start / duration) * 100}%`, width: `max(4px, ${((c.end - c.start) / duration) * 100}%)` }}
+            onClick={() => onOpen(c.id)} />
+        ))}
+      </div>
+      <div className="ct-scale">{ticks.map((t, i) => <span key={i}>{fmtMin(t)}</span>)}</div>
     </div>
   );
 }

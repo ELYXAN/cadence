@@ -7,22 +7,27 @@
   Shorts-Pipeline, Weboberfläche im cleanen Dark Mode (shadcn/ui), Upload/Planung YouTube+TikTok mit
   Content-Kalender (Monat/Woche, Drag & Drop, Termine entfernen/verschieben – auch bei YouTube geplante
   Videos; vom User getestet), Tonauswertung + Lacherkennung, OBS-Mehrspur, Long-Form mit Stimmklon
-  (Chatterbox/ElevenLabs), Retention-Features (Bait-Hook, Jump-Untertitel, Jump-Cuts in Stille, Socials,
-  Fortschrittsbalken), YouTube-Download (nur mit Rechte-Bestätigung), **Referenz-Board** (Ordner pro
+  (Chatterbox/ElevenLabs), Retention-Features (Jump-Cuts in Stille, Socials, Fortschrittsbalken; Bait-Hook/Hook-Banner nur noch
+  auf Wunsch), YouTube-Download (nur mit Rechte-Bestätigung), **Referenz-Board** (Ordner pro
   Creator/Thema als Markdown), **Stil-Baukasten** (pro Aspekt, Shorts/Long getrennt, Playbook + Stil im
   Prompt, Stil pro Job umschaltbar), **Schnitt/Tempo im Renderer** (Jump-Cut-Stärke, Punch-in-Zooms),
-  **Storyboard vor dem Rendern** (Standard für neue Jobs). YouTube verbunden mit Testkanal „Vince“
+  **Storyboard vor dem Rendern** (Standard für neue Jobs), Untertitel-Vorlage **„Clean“** (Standard), Hooks standardmäßig aus (pro Clip selbst wählen), Motion Graphics v1 eingebaut, aber **standardmäßig aus** (gefiel dem User nicht), Clip-Suche bei
+  langen Videos abschnittsweise + Zeitleiste der Clip-Lage. YouTube verbunden mit Testkanal „Vince“
   (erweiterte Berechtigung); TikTok noch nicht verbunden.
 - **Nächste Schritte:**
   - User liefert weitere Short-Referenzen (Stil ist ihm noch „zu basic“) → Ordner im Board, Stil im
     Baukasten bauen, „KI-Vorschlag“ und „Stil analysieren“ echt testen (bisher ohne KI-Aufruf geprüft).
-  - Motion Graphics im Renderer (nächster großer Hebel für den Look); danach Schnitt/Tempo + Storyboard
+  - Referenzen mit sichtbarer Animation sammeln (Zeitstempel + Bildschirmaufnahme/dichte Bildfolgen), dann
+    Motion Graphics neu angehen – danach Schnitt/Tempo + Storyboard
     auch für Long-Form.
   - Schnitt/Tempo-Werte nach Feedback als Startwerte für den Shorts-Stil setzen.
   - Erster echter Job mit Kilodawe-Material (z. B. „Trophy Hour“) über den Storyboard-Ablauf → Shorts mit
     Twitch-CTA, Ergebnis gegen [[content/playbooks/shorts]] prüfen. (Pokémon-Jobs = nur Technik-Tests.)
   - TikTok verbinden; Socials eintragen und in echtem Job prüfen.
-  - Bait-Hook-Qualität beobachten; Prompt ggf. schärfen.
+  - Trophy-Job (87 min) mit der neuen abschnittsweisen Suche neu vorschlagen lassen (User: „später“; vorher
+    Freigaben zurücknehmen) und echten KI-Lauf prüfen.
+  - Hooks: User noch unschlüssig, was zum Format passt – Erfahrungen mit der eigenen Auswahl sammeln; alte
+    Bait-Hook-Regeln in `highlights.py` ggf. entfernen (Playbook als einzige Wahrheit).
   - Idee: Statistik-Rückkanal (Plattform-Analytics → `content/pieces/` → Learnings).
 - **Technik:** siehe `README.md`; Fallen und Lehren in [[system/learnings]].
 - **Status:** aktiv
@@ -58,3 +63,8 @@
 - 2026-12-19 | Renderer an Stil gekoppelt: Jump-Cut-Stärke (Aus/Sanft/Normal/Stark) und Punch-in-Zooms aus „Schnitt/Tempo“. Alte Job-Pfade (Ordner contentfabrik) werden automatisch auf data/ umgebogen.
 - 2026-12-19 | Storyboard-Schritt vor dem Rendern (Standard für neue Jobs): Schnittplan + Standbilder je Clip ohne KI, in ~5–10 s; Freigabe pro Clip rendert nur diesen.
 - 2026-12-19 | Retro: Current Truth aufgeräumt (Kalender + YouTube-Zurücknehmen vom User getestet, Testkanal „Vince“), alles committet und gepusht.
+- 2026-12-19 | Referenzen „Shorts – Untertitel“ und „Shorts – Motion Graphics“ aus 6 angesehenen Shorts angelegt. Hooks standardmäßig aus + eigene Hook-Auswahl im Storyboard; Untertitel-Vorlage „Clean“ als Standard.
+- 2026-12-19 | Motion Graphics v1: KI schlägt pro Clip Kernaussage, Zahl und Markierungen vor (wörtlich aus dem Transkript), Renderer setzt Blur-Overlay, Zähler-Karte und rote Kreise/Striche um; Bearbeitung im Storyboard.
+- 2026-12-19 | Feedback: Motion Graphics v1 nicht gut, Video ohne besser → standardmäßig aus.
+- 2026-12-19 | Lange Videos (> 30 min): Clip-Suche abschnittsweise (~20 min) + Schlussrunde, damit jeder Teil gründlich gelesen wird; Zeitleiste „Lage der Clips im Video“ im Job. Anlass: Trophy-Job (87 min) hatte keine Clips aus der zweiten Hälfte.
+- 2026-12-19 | Retro: Stand aufgeräumt, alles committet und gepusht.

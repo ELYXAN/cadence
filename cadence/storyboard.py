@@ -22,7 +22,8 @@ CARD_SECONDS = 4.0  # lange Einstellungen bekommen alle ~4 s ein weiteres Bild
 
 def _key(clip: dict, opts: dict, cut: dict, layout: str, facecam) -> str:
     raw = json.dumps([clip.get("start"), clip.get("end"), clip.get("teaser"), clip.get("teaser_aus"),
-                      opts.get("teaser"), opts.get("jumpcuts"), cut, layout, facecam], sort_keys=True, default=str)
+                      clip.get("teaser_manuell"), opts.get("teaser"), opts.get("jumpcuts"), cut, layout, facecam],
+                     sort_keys=True, default=str)
     return hashlib.sha1(raw.encode()).hexdigest()[:12]
 
 
@@ -66,7 +67,7 @@ def build(job_dir: Path, video: Path, clip: dict, words: list[dict], layout: str
 
     teaser = next((p for p in pieces if p["src"] == "teaser"), None)
     hook_len = 0.0
-    if opts.get("hook_text") and clip.get("hook_text"):
+    if clip.get("hook_text") and (opts.get("hook_text") or clip.get("hook_text_manuell")):
         hook_len = min(max(render.HOOK_SECONDS, (teaser["end"] - teaser["start"] + 0.8) if teaser else 0), total * 0.45)
 
     # Karten fürs Storyboard: pro Einstellung mindestens eine, lange Einstellungen alle ~4 s
@@ -125,6 +126,7 @@ def build(job_dir: Path, video: Path, clip: dict, words: list[dict], layout: str
         "cuts": len(removed), "zooms": sum(1 for s in shots if s["zoomed"]),
         "hook": {"text": clip.get("hook_text") or "", "until": round(hook_len, 2)},
         "teaser": bool(teaser), "cut": cut, "layout": layout,
+        "hook_on": bool(opts.get("hook_text")), "teaser_on": bool(opts.get("teaser")),
     }
     cached.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     return data

@@ -1,7 +1,7 @@
 """Findet die besten Stellen für Shorts im Transkript und schreibt Titel/Texte dazu."""
 from __future__ import annotations
 
-from . import audio_features, config, llm, styles
+from . import audio_features, config, llm, motion, styles
 from .transcribe import all_words
 
 CLIP_SCHEMA = {
@@ -15,7 +15,7 @@ CLIP_SCHEMA = {
                 "type": "object",
                 "additionalProperties": False,
                 "required": ["start", "end", "score", "title", "hook", "reason",
-                             "description", "hashtags", "hook_text", "teaser_start", "teaser_end", "emphasis"],
+                             "description", "hashtags", "hook_text", "teaser_start", "teaser_end", "emphasis", "motion"],
                 "properties": {
                     "start": {"type": "number", "description": "Startzeit in Sekunden"},
                     "end": {"type": "number", "description": "Endzeit in Sekunden"},
@@ -29,6 +29,7 @@ CLIP_SCHEMA = {
                     "teaser_start": {"type": "number", "description": "Bait-Hook: Start einer provokanten/kontroversen gesprochenen Aussage (ganzer Satz, 1,5-6 s, im Clip oder thematisch passend aus dem restlichen Video), die VOR dem Clip gezeigt wird; -1 wenn keine passt"},
                     "teaser_end": {"type": "number", "description": "Ende des Teasers; -1 wenn keiner"},
                     "emphasis": {"type": "array", "items": {"type": "string"}, "description": "3-8 Schlüsselwörter aus dem gesprochenen Text, die in den Untertiteln hervorgehoben werden (Zahlen, Emotionen, Pointe)"},
+                    "motion": motion.SCHEMA,
                 },
             },
         }
@@ -71,7 +72,7 @@ Bait-Hook – der Kanal ist noch unbekannt, niemand schaut aus Treue. Die ersten
 - Gute Shorts lösen Reaktionen aus: Clips mit Meinung, Widerspruchspotenzial oder „Das kann nicht dein Ernst sein“-
   Momenten bevorzugen – Kommentare und Diskussionen pushen neue Kanäle.
 - emphasis: die Wörter, die hängen bleiben sollen – sie werden groß und farbig eingeblendet.
-{style_rules}{audio_rules}
+{motion_rules}{style_rules}{audio_rules}
 Transkript:
 {transcript}
 """
@@ -127,25 +128,122 @@ def snap_to_words(clip: dict, words: list[dict], duration: float) -> dict:
     return clip
 
 
+# ---------------------------------------------------------------- Lange Videos: abschnittsweise suchen
+
+LONG_VIDEO_SEC = 30 * 60   # ab dieser Länge wird in Abschnitten gesucht
+PART_SEC = 20 * 60         # Länge eines Abschnitts
+PART_OVERLAP = 90          # Überlappung, damit Clips an Abschnittsgrenzen nicht verloren gehen
+PARALLEL = 3               # gleichzeitige KI-Aufrufe
+
+SELECT_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["auswahl"],
+    "properties": {"auswahl": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False, "required": ["id", "score"],
+        "properties": {"id": {"type": "integer"}, "score": {"type": "integer", "description": "Viral-Potenzial 1-100 im Vergleich aller Kandidaten"}},
+    }}},
+}
+
+SELECT_PROMPT = """Du bist ein erfahrener Short-Form-Editor für deutschsprachige YouTube Shorts und TikToks.
+Aus einem {minutes:.0f}-minütigen Video wurden abschnittsweise Kandidaten für Shorts gesucht (jeder Abschnitt
+wurde vollständig gelesen). Wähle jetzt aus ALLEN Kandidaten die {count} besten Shorts aus.
+
+- Maßstab: Funktioniert der Clip ohne Vorwissen, hält er bis zum Ende, löst er Reaktionen aus?
+- Bewerte jeden Kandidaten im Vergleich zu allen anderen neu (score 1-100).
+- Keine zwei Clips mit fast gleichem Inhalt. Bei gleich guten Kandidaten lieber über das Video verteilen.
+{style_rules}
+Kandidaten:
+{candidates}
+
+Gib die {count} besten als Liste (id, score) zurück, bester zuerst."""
+
+
+def _slice(transcript: dict, audio: dict | None, a: float, b: float) -> tuple[dict, dict | None]:
+    tr = {**transcript, "segments": [s for s in transcript["segments"] if s["end"] > a and s["start"] < b]}
+    aud = None
+    if audio:
+        aud = {**audio, "segments": [f for f in audio.get("segments", []) if f["end"] > a and f["start"] < b],
+               "top": [m for m in audio.get("top", []) if m["end"] > a and m["start"] < b]}
+    return tr, aud
+
+
+def _search_long(transcript, audio, count, duration, ask, backend, model, style_rules, log) -> list[dict]:
+    """Jeden Abschnitt vollständig durchsuchen, dann aus allen Kandidaten die besten wählen."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    n_parts = max(2, round(duration / PART_SEC))
+    step = duration / n_parts
+    per_part = max(3, -(-count * 2 // n_parts))  # aufgerundet: insgesamt ca. doppelt so viele Kandidaten wie gebraucht
+    ranges = [(max(0.0, i * step - PART_OVERLAP), min(duration, (i + 1) * step + PART_OVERLAP)) for i in range(n_parts)]
+    log(f"Langes Video ({duration / 60:.0f} min): suche in {n_parts} Abschnitten je {per_part} Kandidaten …")
+
+    def one(i_rng):
+        i, (a, b) = i_rng
+        tr, aud = _slice(transcript, audio, a, b)
+        note = (f"(Hinweis: Dies ist Abschnitt {i + 1} von {n_parts} des Videos, Minute {a / 60:.0f}–{b / 60:.0f}. "
+                f"Suche die besten Stellen in DIESEM Abschnitt; Zeiten bleiben die Zeiten des ganzen Videos.)\n")
+        found = ask(tr, aud, per_part, note)
+        log(f"  Abschnitt {i + 1}/{n_parts} (Min. {a / 60:.0f}–{b / 60:.0f}): {len(found)} Kandidaten")
+        return [dict(c, abschnitt=i + 1) for c in found if a - 5 <= float(c.get("start", -1)) <= b + 5]
+
+    with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
+        cands = [c for part in pool.map(one, enumerate(ranges)) for c in part]
+    # Doppelte aus den Überlappungen entfernen (bessere Bewertung gewinnt)
+    cands.sort(key=lambda c: -int(c.get("score", 0)))
+    unique = []
+    for c in cands:
+        if not any(float(c["start"]) < float(o["end"]) and float(o["start"]) < float(c["end"]) for o in unique):
+            unique.append(c)
+    if len(unique) <= count:
+        return unique
+    words = all_words(transcript)
+    lines = []
+    for i, c in enumerate(unique):
+        text = " ".join(w["word"].strip() for w in words if c["start"] <= w["start"] <= c["end"])
+        text = " ".join(text.split()[:70])
+        lines.append(f"[{i}] Minute {float(c['start']) / 60:.1f}, {float(c['end']) - float(c['start']):.0f} s, "
+                     f"Abschnitt-Score {c.get('score')}\n    Titel: {c.get('title')}\n    Hook: {c.get('hook')}\n"
+                     f"    Warum: {c.get('reason')}\n    Text: {text} …")
+    log(f"Schlussrunde: {len(unique)} Kandidaten aus dem ganzen Video, wähle die besten {count} …")
+    sel = llm.ask(backend, SELECT_PROMPT.format(minutes=duration / 60, count=count, style_rules=style_rules,
+                                                candidates="\n".join(lines)), SELECT_SCHEMA, model=model)
+    chosen, seen = [], set()
+    for item in sel.get("auswahl", []):
+        i = item.get("id")
+        if isinstance(i, int) and 0 <= i < len(unique) and i not in seen:
+            seen.add(i)
+            chosen.append(dict(unique[i], score=int(item.get("score") or unique[i].get("score", 0))))
+    # Reserve: falls Clips später wegen Länge/Überschneidung wegfallen, rücken die nächstbesten nach
+    rest = [c for i, c in enumerate(unique) if i not in seen]
+    return chosen + rest
+
+
 def find_highlights(transcript: dict, backend: str = "claude", count: int = config.DEFAULT_CLIP_COUNT,
                     content_type: str = "Podcast / Interview", model: str | None = None, log=print,
                     audio: dict | None = None, gaming: bool = False, style: dict | None = None) -> list[dict]:
-    audio_rules = ""
-    if audio:
-        audio_rules = AUDIO_RULES.format(focus=FOCUS["gaming" if gaming else "default"], top=format_top(audio))
     min_s, max_s = styles.clip_length(style) or (config.MIN_CLIP_SEC, config.MAX_CLIP_SEC)
-    prompt = PROMPT.format(content_type=content_type, count=count, min_s=min_s,
-                           max_s=max_s, transcript=format_transcript(transcript, audio),
-                           audio_rules=audio_rules, style_rules=styles.prompt_block(style, "shorts"))
+    style_rules = styles.prompt_block(style, "shorts")
     if style:
         log(f"Stilprofil „{style['name']}“ wird angewendet")
-    log(f"Suche die besten Stellen mit Backend '{backend}' …")
-    data = llm.ask(backend, prompt, CLIP_SCHEMA, model=model)
-
     words = all_words(transcript)
     duration = float(transcript.get("duration") or (words[-1]["end"] if words else 0))
+
+    def ask(tr: dict, aud: dict | None, n: int, note: str = "") -> list[dict]:
+        rules = AUDIO_RULES.format(focus=FOCUS["gaming" if gaming else "default"], top=format_top(aud)) if aud else ""
+        prompt = PROMPT.format(content_type=content_type, count=n, min_s=min_s, max_s=max_s,
+                               transcript=note + format_transcript(tr, aud), audio_rules=rules,
+                               style_rules=style_rules, motion_rules=motion.PROMPT_RULES)
+        return llm.ask(backend, prompt, CLIP_SCHEMA, model=model).get("clips", [])
+
+    if duration <= LONG_VIDEO_SEC:
+        log(f"Suche die besten Stellen mit Backend '{backend}' …")
+        ordered = sorted(ask(transcript, audio, count), key=lambda c: -int(c.get("score", 0)))
+    else:
+        ordered = _search_long(transcript, audio, count, duration, ask, backend, model, style_rules, log)
+
     clips: list[dict] = []
-    for raw in sorted(data.get("clips", []), key=lambda c: -int(c.get("score", 0))):
+    for raw in ordered:
+        if len(clips) >= count:
+            break
         c = snap_to_words(dict(raw), words, duration)
         length = c["end"] - c["start"]
         if length < min_s * 0.75 or length > max_s * 1.2:
@@ -167,7 +265,9 @@ def find_highlights(transcript: dict, backend: str = "claude", count: int = conf
                 c["teaser"] = {"start": t["start"], "end": t["end"]}
         c.pop("teaser_start", None)
         c.pop("teaser_end", None)
+        c.pop("abschnitt", None)
         c["emphasis"] = [e.strip() for e in c.get("emphasis", []) if e.strip()][:10]
+        c["motion"] = motion.clean(c.get("motion"))
         ton = audio_features.clip_energy(audio, c["start"], c["end"])
         if ton:
             c["ton"] = ton

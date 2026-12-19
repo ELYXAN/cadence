@@ -125,12 +125,35 @@ der Oberfläche lässt sich die Wahl beim Anlegen überschreiben, auf der Komman
   später der Standard wechselt. In der Job-Ansicht zeigt der Chip „Stil: …“ den Stil; dort wechseln und dann
   wahlweise nur speichern, Clips neu rendern (Untertitel) oder neue Clip-Vorschläge (Auswahl, Hooks, Titel).
   Im Long-Form-Projekt genauso (wirkt beim nächsten Skript und beim Produzieren). API: `PATCH /api/jobs/<id>`.
+- **Clip-Auswahl über das ganze Video:** Transkript und Tonauswertung umfassen immer das komplette Video.
+  Bis 30 min liest die KI alles in einem Durchgang. **Längere Videos** werden in Abschnitte von ~20 min
+  (90 s Überlappung) zerlegt; die KI sucht in jedem Abschnitt Kandidaten (zusammen ca. doppelt so viele wie
+  gewünscht, bis zu 3 Abschnitte gleichzeitig), danach wählt eine Schlussrunde aus allen Kandidaten die besten
+  (`highlights._search_long`, Konstanten `LONG_VIDEO_SEC`, `PART_SEC`). Fallen Clips wegen Länge/Überschneidung
+  weg, rücken die nächstbesten nach. In der Job-Ansicht zeigt „Lage der Clips im Video“, wo die Clips liegen.
 - **Storyboard vor dem Rendern (Shorts):** Standard beim Anlegen („Erst Storyboard, dann rendern“). Nach den
   KI-Vorschlägen zeigt jeder Clip per Klick sein Storyboard: Zeitleiste (Teaser, Einstellungen, Jump-Cuts,
   Zooms, Dauer des Hook-Texts), alle ~4 s ein Standbild im echten Hochformat mit Hook-Banner und Untertitel-
   Ausschnitt, entfernte Pausen. Hook-Text und Teaser direkt änderbar, „Passt – rendern“ rendert nur diesen
   Clip. Kosten: keine KI, ca. 5–10 s pro Clip (Gesichts-/Facecam-Erkennung + Einzelbilder), danach aus dem
   Cache (`job/storyboard/<clip>/`). Nutzt dieselben Funktionen wie der Renderer (`cadence/storyboard.py`).
+- **Hooks** sind standardmäßig aus (kein automatischer Teaser, kein Hook-Banner). Im Storyboard pro Clip:
+  „Stelle wählen“ → Satz aus dem Transkript (rund um den Clip oder ganzes Video, mit Anhören) wird als Einstieg
+  vorangestellt (`teaser_manuell`); ein selbst gesetzter Hook-Text wird ebenfalls gerendert (`hook_text_manuell`).
+  KI-Vorschläge bleiben als Vorschlag sichtbar. API: `GET /api/jobs/<id>/sentences`.
+- **Untertitel-Vorlage „Clean“** (Standard): 1–2 Wörter, Segoe UI Black, Großbuchstaben, ohne Satzzeichen,
+  weiß mit feiner Kontur und weichem Schatten; Schlüsselwörter einzeln auf Farbbalken (Farbe = „Farbe aktives
+  Wort“ des Stils, Standard Gelb) mit kurzem Pop (`subtitles._write_clean`).
+- **Motion Graphics** (Shorts, Schalter beim Anlegen, Standard an; Referenz `content/references/shorts-motion-graphics.md`):
+  die KI schlägt pro Clip vor (Feld `motion` im Clip-Schema bzw. „KI-Vorschlag“ im Storyboard), alles im
+  Storyboard änderbar. Texte müssen wörtlich im Gesprochenen vorkommen – daraus ergeben sich die Zeiten
+  (`motion.find_phrase`).
+  - **Kernaussage:** Hintergrund weich unscharf + abgedunkelt (ffmpeg boxblur-Overlay mit Alpha-Fade), Aussage
+    groß und gestapelt in der Mitte, Schlüsselwörter gelb; normale Untertitel pausieren solange.
+  - **Zähler-Karte:** dunkle Karte mit rotem Akzentstreifen, Zahl zählt in ~0,7 s hoch, Beschriftung darunter.
+  - **Markierungen:** max. 2 Wörter werden beim Sprechen rot umkreist oder durchgestrichen (Strich „zeichnet“
+    sich per ASS-Clip; nur mit der Untertitel-Vorlage „Clean“).
+  Code: `cadence/motion.py`, Einbindung in `render.py` (Blur) und `subtitles._write_clean` (Markierungen).
 - **Schnitt/Tempo im Renderer (Shorts):** pro Stil im Baukasten (oder von „Stil analysieren“ vorgeschlagen,
   `profile.schnitt_parameter`; von Hand gesetzte Werte überschreibt die Analyse nicht):
   - **Jump-Cuts** Aus/Sanft/Normal/Stark = Mindestpause ~0,9/0,6/0,35 s. Geschnitten wird weiterhin nur in
@@ -220,6 +243,7 @@ Alles landet in `data\jobs\<videoname>\`:
 | `audio_tracks.py` | Mehrere Tonspuren (OBS): Mikrofon- und Mischspur automatisch erkennen |
 | `styles.py` | Stile: Baukasten pro Aspekt, Vorbild-Kanäle (YouTube-API), Ordner-Analyse, Stilprofil, Schnitt/Tempo, Playbook im Prompt |
 | `references.py` | Referenz-Board: Ordner als Markdown in `content/references/`, Links mit Metadaten, Screenshots, KI-Vorschlag |
+| `motion.py` | Motion Graphics: KI-Schema, Text→Zeit-Zuordnung, ASS-Effekte (Kernaussage, Zähler-Karte, Markierungen) |
 | `storyboard.py` | Storyboard eines Clips vor dem Rendern: Schnittplan + Standbilder im Hochformat |
 | `projects.py` | Long-Form-Pipeline: Skript, Abgleich mit der Aufnahme, Schnitt, Export |
 | `voices.py` / `tts_worker.py` | KI-Stimme und Stimmklon (Chatterbox, eigene Umgebung) |
