@@ -1,14 +1,60 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, CalendarClock, CheckCircle2, Clapperboard, Film, Plus, Send, Sparkles } from "lucide-react";
 import { api } from "../api.js";
 import { go } from "../router.js";
 import { thumbUrl } from "./Sidebar.jsx";
 import { JobBadge, PlatformIcon, PostBadge, Progress, isRunning } from "./Status.jsx";
 
-const greeting = () => {
-  const h = new Date().getHours();
-  return h < 11 ? "Guten Morgen" : h < 18 ? "Hallo" : "Guten Abend";
-};
+// ---------------------------------------------------------------- Begrüßung
+// Je nach Tageszeit/Wochentag eine zufällige Begrüßung (pro Besuch fest), darunter wechselnde Zeilen:
+// erst was gerade ansteht (offene Clips, laufende Jobs, nächster Post), dann lockere Sprüche.
+
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const shuffle = (a) => a.map((v) => [Math.random(), v]).sort((x, y) => x[0] - y[0]).map(([, v]) => v);
+
+const HELLO = [
+  { to: 5, words: ["Noch wach?", "Nachtschicht?", "Späte Stunde, gute Ideen.", "Die besten Schnitte entstehen nachts."] },
+  { to: 11, words: ["Guten Morgen!", "Moin!", "Morgen! Kaffee steht?", "Frisch in den Tag."] },
+  { to: 14, words: ["Mahlzeit!", "Hallo!", "Schön, dass du da bist.", "Mittagspause = Schnittpause?"] },
+  { to: 18, words: ["Hallo!", "Schönen Nachmittag!", "Na, wie läuft’s?", "Willkommen zurück!"] },
+  { to: 22, words: ["Guten Abend!", "’n Abend!", "Feierabend-Schnitt?", "Willkommen zurück!"] },
+  { to: 24, words: ["Späte Schicht?", "Noch eine Runde?", "Guten Abend!", "Einer geht noch."] },
+];
+const WEEKDAY = { 1: ["Neue Woche, neue Shorts."], 5: ["Endlich Freitag!"], 6: ["Schönes Wochenende!"], 0: ["Entspannten Sonntag!"] };
+const ASK = ["Was machen wir heute draus?", "Was schneiden wir heute?", "Bereit für ein paar neue Clips?", "Welches Video wird heute zum Highlight?"];
+const LINES = [
+  "Langes Video rein, fertige Shorts raus – transkribiert, geschnitten, untertitelt und geplant.",
+  "Jeder gute Short ist eine Einladung in den nächsten Stream.",
+  "Tipp: Im Clip-Studio gehst du mit „Freigeben & weiter“ alle Clips am Stück durch.",
+  "Die erste Sekunde entscheidet – ein starker Einstieg schlägt jeden Effekt.",
+  "Tipp: B-Roll zeigt, wovon gerade die Rede ist – direkt im Studio auf YouTube suchen.",
+  "Heute schon eine Platin geholt? Dann ab in den Short damit.",
+  "Regelmäßig posten schlägt perfekt posten.",
+];
+
+function useGreeting({ open, running, next }) {
+  const hello = useMemo(() => {
+    const now = new Date();
+    const slot = HELLO.find((x) => now.getHours() < x.to);
+    const words = [...slot.words, ...(WEEKDAY[now.getDay()] || [])];
+    return { title: pick(words), ask: pick(ASK) };
+  }, []);
+  const lines = useMemo(() => {
+    const facts = [];
+    if (open > 0) facts.push(open === 1 ? "Ein Clip wartet auf deine Freigabe." : `${open} Clips warten auf deine Freigabe.`);
+    if (running > 0) facts.push(running === 1 ? "Ein Video wird gerade verarbeitet." : `${running} Videos werden gerade verarbeitet.`);
+    if (next) facts.push(`Als Nächstes geht „${next.title}“ ${new Date(next.scheduled_at).toLocaleString("de-DE", { weekday: "long", hour: "2-digit", minute: "2-digit" })} Uhr raus.`);
+    return [...facts, ...shuffle(LINES)];
+  }, [open, running, next?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    setI(0);
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return undefined;
+    const t = setInterval(() => setI((n) => n + 1), 7000);
+    return () => clearInterval(t);
+  }, [lines]);
+  return { ...hello, line: lines[i % lines.length], lineKey: i };
+}
 
 export default function Overview({ jobs }) {
   const [posts, setPosts] = useState([]);
@@ -30,6 +76,9 @@ export default function Overview({ jobs }) {
   const published = posts.filter((p) => p.status === "veröffentlicht").length;
   const running = jobs.filter((j) => isRunning(j.status));
   const notConnected = accounts && ["youtube", "tiktok"].filter((p) => !accounts[p].connected);
+  const openClips = jobs.reduce((n, j) => n + (isRunning(j.status) ? 0 : j.open_count || 0), 0);
+  const nextPost = [...upcoming].sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at))[0];
+  const g = useGreeting({ open: openClips, running: running.length, next: nextPost });
 
   const stats = [
     { label: "Videos verarbeitet", value: jobs.length, icon: Film, tone: "violet" },
@@ -42,13 +91,16 @@ export default function Overview({ jobs }) {
     <div className="page">
       <header className="hero">
         <div>
-          <div className="eyebrow"><Sparkles size={14} /> Cadence</div>
-          <h1>{greeting()}! Was machen wir heute draus?</h1>
-          <p className="muted">Langes Video rein, fertige Shorts raus – transkribiert, geschnitten, untertitelt und geplant.</p>
+          <div className="eyebrow"><Sparkles size={14} /> {new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" })}</div>
+          <h1>{g.title} <span className="hero-ask">{g.ask}</span></h1>
+          <p key={g.lineKey} className="muted hero-line">{g.line}</p>
         </div>
-        <button className="btn primary lg" onClick={() => go("/neu")}>
-          <Plus size={18} /> Neues Video
-        </button>
+        <div className="hero-actions">
+          {openClips > 0 && <button className="btn lg" onClick={() => go("/studio?naechster=1")} title="Nächsten offenen Clip im Clip-Studio öffnen"><Clapperboard size={17} /> {openClips} zu prüfen</button>}
+          <button className="btn primary lg" onClick={() => go("/neu")}>
+            <Plus size={18} /> Neu erstellen
+          </button>
+        </div>
       </header>
 
       <div className="stats">
@@ -64,7 +116,7 @@ export default function Overview({ jobs }) {
       </div>
 
       {notConnected?.length > 0 && (
-        <a className="callout" href="#/konten">
+        <a className="callout" href={`#/einstellungen?bereich=${notConnected[0]}`}>
           <span>
             <strong>{notConnected.map((p) => (p === "youtube" ? "YouTube" : "TikTok")).join(" und ")} noch nicht verbunden.</strong>{" "}
             Verbinde deine Konten, damit freigegebene Clips automatisch hochgeladen werden.

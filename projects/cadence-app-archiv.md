@@ -1,0 +1,42 @@
+# Archiv: Timeline Cadence (App)
+
+Ältere Einträge aus [[projects/cadence-app]]. Nur bei Bedarf lesen.
+
+- 2026-12-18 | Phase 1 Pipeline, Phase 2 Weboberfläche, Phase 3 Upload/Planung gebaut.
+- 2026-12-18 | Tonauswertung, Lacherkennung (AST-Modell), OBS-Mehrspur, UI-Redesign.
+- 2026-12-18 | Stil-Lernen, Long-Form-Pipeline, ElevenLabs, Stimmqualität verbessert.
+- 2026-12-18 | Retention v1 (Hook-Banner, Cold Open, Jump-Cuts, Animationen) → Feedback: Wörter abgeschnitten, harter Cut, Flackern.
+- 2026-12-18 | Retention v2: Bait-Hook + Überblendung, Jump-Cuts nur in Stille, Glow entfernt, Jump-Animation, Socials.
+- 2026-12-18 | YouTube-Download (yt-dlp) mit Rechte-Bestätigung.
+- 2026-12-19 | Umbenannt in „Cadence“ (Logo, Texte, Starter). YouTube-Login scheiterte an Google-Test-Modus → Hinweise in App und Doku.
+- 2026-12-19 | Content OS eingerichtet (AGENTS.md, INDEX, Playbooks, Skills, Learnings).
+- 2026-12-19 | Interview: Content-OS-Dateien für Kilodawe befüllt (Trophy Hunting, Ziel Twitch-Wachstum); Pokémon-Beispiele aus Prompt/UI/Wörterbuch entfernt. Pokémon-Testjobs in `data/jobs` bleiben auf Wunsch erhalten (nur Technik-Tests).
+- 2026-12-19 | Privates GitHub-Backup eingerichtet: `ELYXAN/cadence` (privat).
+- 2026-12-19 | UI-Redesign: cleanes Dark Mode nach shadcn/ui (zinc), monochromes Logo, Referenzen ui-shadcn + ui-contentos-kalender-dark angelegt. Serverstart (`cli.py`) namensunabhängig gemacht; Preview-Konfiguration heißt jetzt „cadence-web“.
+- 2026-12-19 | Python-Paket vollständig in `cadence` umbenannt (Ordner, CLI, Starter, launch.json, Doku).
+- 2026-12-19 | Content-Kalender in „Planung“: Monats-/Wochenansicht, Drag & Drop zum Verschieben, Spalte „Nicht eingeplant“ mit Einplan-Dialog, Plattform-Filter; Listenansicht bleibt.
+- 2026-12-19 | Termine im Kalender entfernen: ×-Knopf, Dialog-Button, Zurückziehen in „Nicht eingeplant“ (mit Rückfrage). Bei YouTube geplante Videos lassen sich jetzt verschieben/zurücknehmen (Video bleibt privat) – braucht erweiterte Google-Berechtigung.
+- 2026-12-19 | YouTube-Testkanal gewechselt (KUS_SWAT_ → „Vince“, mit erweiterter Berechtigung). Eigene Datums-/Uhrzeit-Auswahl im shadcn-Stil statt Browser-Pickern.
+- 2026-12-19 | Referenz-Board (content/references/*.md als Wahrheit, Screenshots, Aspekte, KI-Vorschlag) und Stil-Baukasten (pro Aspekt Referenzen, Shorts/Long getrennt, Standard je Format). Playbooks fließen jetzt in jeden KI-Prompt.
+- 2026-12-19 | Referenzen zu Ordnern umgebaut (pro Creator/Thema: viele Links + Screenshots, Tags/Aspekte einmal pro Ordner, Video-Notizen, Zusammenführen) nach User-Feedback „doppelte Arbeit“.
+- 2026-12-19 | Stil pro Job/Projekt sichtbar und umschaltbar (nur speichern / neu rendern / neue Vorschläge); „Standard“ wird beim Anlegen festgeschrieben. Vorbereitung für Renderer-Kopplung.
+- 2026-12-19 | Renderer an Stil gekoppelt: Jump-Cut-Stärke (Aus/Sanft/Normal/Stark) und Punch-in-Zooms aus „Schnitt/Tempo“. Alte Job-Pfade (Ordner contentfabrik) werden automatisch auf data/ umgebogen.
+- 2026-12-19 | Storyboard-Schritt vor dem Rendern (Standard für neue Jobs): Schnittplan + Standbilder je Clip ohne KI, in ~5–10 s; Freigabe pro Clip rendert nur diesen.
+- 2026-12-19 | Retro: Current Truth aufgeräumt (Kalender + YouTube-Zurücknehmen vom User getestet, Testkanal „Vince“), alles committet und gepusht.
+- 2026-12-19 | Referenzen „Shorts – Untertitel“ und „Shorts – Motion Graphics“ aus 6 angesehenen Shorts angelegt. Hooks standardmäßig aus + eigene Hook-Auswahl im Storyboard; Untertitel-Vorlage „Clean“ als Standard.
+- 2026-12-19 | Motion Graphics v1: KI schlägt pro Clip Kernaussage, Zahl und Markierungen vor (wörtlich aus dem Transkript), Renderer setzt Blur-Overlay, Zähler-Karte und rote Kreise/Striche um; Bearbeitung im Storyboard.
+- 2026-12-19 | Feedback: Motion Graphics v1 nicht gut, Video ohne besser → standardmäßig aus.
+- 2026-12-19 | Lange Videos (> 30 min): Clip-Suche abschnittsweise (~20 min) + Schlussrunde, damit jeder Teil gründlich gelesen wird; Zeitleiste „Lage der Clips im Video“ im Job. Anlass: Trophy-Job (87 min) hatte keine Clips aus der zweiten Hälfte.
+- 2026-12-19 | Retro: Stand aufgeräumt, alles committet und gepusht.
+- 2026-12-19 | Masken-Editor: eigene 9:16-Layouts pro Szene (Ausschnitte ziehen/platzieren mit Einrasten, Füllen/Einpassen, Facecam suchen, Hintergrund unscharf/Farbe/Bild, eigene Bilder/Logos, Untertitel-Position, echte ffmpeg-Vorschau). Auswahl bei „Neues Video“, Kopie im Job; Renderer, Storyboard und Untertitel nutzen die Maske. Mit Trophy-Clip getestet (auch mit Zooms). Beispielmaske „Trophy Hour – Beispiel“ angelegt.
+- 2026-12-19 | Masken: Hintergrund „Gameplay“ (Video stumm in Schleife, Startpunkt je Clip verschieden). Getestet mit Trophy-Cam oben + Pokémon-Gameplay unten.
+- 2026-12-19 | Gameplay-Hintergrund wieder ausgebaut (User: Gameplay gehört zum Video, nicht zur Maske). Stattdessen B-Roll-Einblendungen pro Clip im Storyboard: Material, Startpunkt, Länge, Ton, Startwort, freier Platz; „KI: Stellen finden“ mit Spiel/Szene/YouTube-Suchbegriff. Mit Trophy-Clip gerendert (Vollbild + Bild-in-Bild), UI im Testjob geprüft und zurückgesetzt.
+- 2026-12-19 | Untertitel-Stil „Bunt“ als Standard (aktives Wort ploppt farbig auf, Farbe wechselt, keine Kästen), eigene Schriften (Montserrat, Anton, Inter), Socials mit Icons ohne roten Hintergrund, rotes Test-Banner der Beispielmaske ersetzt (auch im Job „Trophy Hunter am LIMIT“), KI-Korrektur der Untertitel vor dem Rendern (getestet: „Chisera → Schießerei“), Download-Dateinamen = Originaltitel, „Neues Video“ merkt sich Eingaben.
+- 2026-12-19 | Retro: Masken, B-Roll, Untertitel „Bunt“, Korrektur, Socials, Download-Namen dokumentiert; alles committet und gepusht.
+- 2026-12-19 | B-Roll Stufe 3: YouTube-Suche im Storyboard (reines Gameplay zuerst, Warn-Markierungen), eingebetteter Player zum Stelle-Wählen, Download nur des Abschnitts nach `data/broll/` (12 s in ~11 s), Quelle an der Einblendung. Im Trophy-Job per Headless-Chrome durchgeklickt und zurückgesetzt. Claude-Code-Statuszeile mit Abo-Limits eingerichtet.
+- 2026-12-19 | B-Roll-Dialog nach User-Feedback („Buttons verschoben, Segment schlecht erkennbar“): Segment-Leisten (ganzes Video + Zoom, ziehbar), Start/Länge/„Ende = Player“/„Segment abspielen“, Felder und Buttons auf einer Linie; im Panel Länge/Ton ausgerichtet, Regler ohne Rahmen.
+- 2026-12-19 | B-Roll-Einblendungen bis 5 min (vorher 60 s) für späteres Long-Form; Abschnitts-Download mit echtem Fortschritt/Restzeit und einem Wiederholungsversuch.
+- 2026-12-19 | Struktur-Umbau nach Arbeitsablauf (User: Shorts-Funktionen „verschachtelt und versteckt“): Seitenleiste Neu erstellen · Übersicht · Videos (Shorts + Long-Form als Tabs, ersetzt Job-Liste und Seite Long-Form) · Planung · Gestaltung (Stile, Masken, Referenzen) · Einstellungen (Konten, Shorts-Standards, Stimmen). Clip-Studio als ganze Seite (Clips links, Vorschau Video/Storyboard + Zeitleiste, Werkzeug-Tabs Schnitt/Untertitel/B-Roll/Effekte/Posten, „Freigeben & weiter“). Übersicht mit wechselnden Begrüßungen nach Tageszeit/Wochentag und Hinweisen auf offene Clips. Headless durchgeklickt, keine Konsolenfehler.
+- 2026-12-19 | Nach Feedback: „Clip-Studio“ als eigener Punkt in der Seitenleiste (macht weiter, wo man war, sonst nächster offener Clip) + „Im Studio prüfen“ auf Job-Seite, „Studio“ pro Video, „zu prüfen“ auf der Übersicht. Einstellungen mit eigener Seitenleiste (YouTube, TikTok, Shorts-Standards, KI-Stimme, Eigene Stimmen). Test-Server-Modus `--test` (kein Planer, keine Job-Wiederherstellung).
+- 2026-12-19 | Umbau nach User-Feedback: Import sucht nur die besten Stellen (Startformat Facecam oben/Spiel unten automatisch); Clip-Studio mit Live-Vorschau im Browser (cadence/preview.py + LivePreview.jsx, gleiche Schnittlogik wie der Renderer) und geführten Schritten, Rendern nur im letzten Schritt; Look pro Video mit Abweichung pro Clip (cadence/look.py); KI-Untertitelprüfung automatisch im Schritt „Untertitel“ bzw. vor dem Rendern; Motion Graphics und Storyboard entfernt. Vorschau gegen echten Render verglichen (Schnitt, Zoom, Maske, Wortzeiten, Größe, Zeilen gleich).
+- 2026-12-19 | Twitch-Icon korrigiert (Socials-Einblendung + Banner der Beispielmaske „Trophy Hour“, auch im Trophy-Job), Live-Vorschau zeichnet echte Socials-Icons; harmlose Verbindungsabbruch-Meldungen in der Konsole ausgeblendet.

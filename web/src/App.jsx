@@ -10,25 +10,32 @@ import Accounts from "./components/Accounts.jsx";
 import Planning from "./components/Planning.jsx";
 import Toaster from "./components/Toaster.jsx";
 import Styles from "./components/Styles.jsx";
-import Projects from "./components/Projects.jsx";
+import Videos from "./components/Videos.jsx";
+import ClipStudio from "./components/ClipStudio.jsx";
+import StudioEntry from "./components/StudioEntry.jsx";
 import ProjectView from "./components/ProjectView.jsx";
 import References from "./components/References.jsx";
 import Masks from "./components/Masks.jsx";
 
-// Hash-Routing: #/ (Übersicht), #/neu, #/job/<id>, #/plan, #/konten
+// Hash-Routing: #/ (Übersicht), #/neu, #/videos, #/job/<id>, #/job/<id>/clip/<n> (Studio), #/projekt/<id>,
+// #/plan, #/stil, #/masken, #/referenzen, #/einstellungen. Alte Adressen (#/konten, #/longform) leiten um.
 function readRoute() {
   const [h, q = ""] = window.location.hash.replace(/^#\/?/, "").split("?");
   const query = Object.fromEntries(new URLSearchParams(q));
+  const studio = h.match(/^job\/(.+)\/clip\/([^/]+)$/);
+  if (studio) return { view: "studio", id: decodeURIComponent(studio[1]), clip: decodeURIComponent(studio[2]), query };
   if (h.startsWith("job/")) return { view: "job", id: decodeURIComponent(h.slice(4)), query };
   if (h === "neu") return { view: "new", query };
-  if (h === "konten") return { view: "accounts", query };
+  if (h === "videos") return { view: "videos", query };
+  if (h === "studio") return { view: "studio-entry", query };
+  if (h === "einstellungen" || h === "konten") return { view: "settings", query };
   if (h === "plan") return { view: "plan", query };
   if (h === "stil") return { view: "styles", query };
   if (h === "masken") return { view: "masks", query };
   if (h.startsWith("masken/")) return { view: "masks", id: decodeURIComponent(h.slice(7)), query };
   if (h === "referenzen") return { view: "references", query };
   if (h.startsWith("referenzen/")) return { view: "reference", id: decodeURIComponent(h.slice(11)), query };
-  if (h === "longform") return { view: "projects", query };
+  if (h === "longform") return { view: "videos", query: { ...query, tab: "long" } };
   if (h.startsWith("projekt/")) return { view: "project", id: decodeURIComponent(h.slice(8)), query };
   return { view: "home", query };
 }
@@ -69,23 +76,26 @@ export default function App() {
   }, [refreshJobs]);
 
   let page;
-  if (route.view === "accounts") page = <Accounts query={route.query} />;
+  if (route.view === "settings") page = <Accounts query={route.query} />;
   else if (route.view === "styles") page = <Styles />;
   else if (route.view === "masks") page = <Masks maskId={route.id} />;
   else if (route.view === "references") page = <References />;
   else if (route.view === "reference") page = <References folderId={route.id} />;
-  else if (route.view === "projects") page = <Projects />;
+  else if (route.view === "videos") page = <Videos key={route.query.tab || "shorts"} jobs={jobs} query={route.query} />;
+  else if (route.view === "studio-entry") page = <StudioEntry jobs={jobs} query={route.query} />;
+  else if (route.view === "studio") page = <ClipStudio key={route.id} jobId={route.id} clipId={route.clip} query={route.query} onChange={refreshJobs} />;
   else if (route.view === "project") page = <ProjectView key={route.id} projectId={route.id} />;
   else if (route.view === "plan") page = <Planning jobs={jobs} />;
   else if (route.view === "job") page = <JobView key={route.id} jobId={route.id} onChange={refreshJobs} />;
   else if (route.view === "new")
-    page = config && <NewJob config={config} onCreated={(job) => { refreshJobs(); go(`/job/${encodeURIComponent(job.id)}`); }} />;
+    page = config && <NewJob key={route.query.art || "shorts"} config={config} query={route.query} onCreated={(job) => { refreshJobs(); go(`/job/${encodeURIComponent(job.id)}`); }} />;
   else page = <Overview jobs={jobs} />;
+  const full = route.view === "studio"; // Studio nutzt die ganze Fläche ohne Seitenrand
 
   return (
     <div className="app">
       <Sidebar jobs={jobs} route={route} />
-      <main className="main">
+      <main className={`main ${full ? "full" : ""}`}>
         {offline && (
           <div className="banner error floating">
             <WifiOff size={16} /> Keine Verbindung zum Backend. Läuft „python -m cadence web“?

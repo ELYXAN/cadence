@@ -3,29 +3,36 @@
 ## Current Truth
 - **Ziel:** Lokale App, die aus Langvideos fertige Shorts macht (Clip-Auswahl per Claude, Schnitt,
   Untertitel, Retention), Long-Form-Videos produziert und nach Freigabe auf YouTube/TikTok postet.
-- **Stand (2026-12-19):** Läuft lokal (`Cadence starten.cmd`, http://localhost:8000). Fertig:
+- **Stand (2026-12-23):** Läuft lokal (`Cadence starten.cmd`, http://localhost:8000). Fertig:
+  **Neue Struktur nach Arbeitsablauf** (Neu erstellen · Übersicht · Videos · Clip-Studio · Planung · Gestaltung ·
+  Einstellungen, [[decisions/2026-12-19-app-struktur-studio]]). **Import sucht nur die besten Stellen**, alles Weitere im
+  **Clip-Studio mit Live-Vorschau** (Canvas, Playhead, Jump-Cuts live) und geführten Schritten Zuschnitt → Layout →
+  Untertitel (KI-Prüfung automatisch) → **Caption & Titel** (Aufhänger im Bild ab dem ersten Frame, KI-Ideen; noch nicht vom User getestet) → B-Roll → Feinschliff → Posten & Rendern; Look pro Video, Clip kann abweichen
+  ([[decisions/2026-12-19-clip-studio-live]]; Vorschau gegen Render verglichen, noch nicht vom User getestet).
   Shorts-Pipeline, Weboberfläche im cleanen Dark Mode (shadcn/ui), Upload/Planung YouTube+TikTok mit
   Content-Kalender (Monat/Woche, Drag & Drop, Termine entfernen/verschieben – auch bei YouTube geplante
   Videos; vom User getestet), Tonauswertung + Lacherkennung, OBS-Mehrspur, Long-Form mit Stimmklon
-  (Chatterbox/ElevenLabs), Retention-Features (Jump-Cuts in Stille, Socials, Fortschrittsbalken; Bait-Hook/Hook-Banner nur noch
+  (Chatterbox/ElevenLabs), Retention-Features (Jump-Cuts in Stille, Socials, Fortschrittsbalken; Einstieg vorneweg nur noch
   auf Wunsch), YouTube-Download (nur mit Rechte-Bestätigung), **Referenz-Board** (Ordner pro
   Creator/Thema als Markdown), **Stil-Baukasten** (pro Aspekt, Shorts/Long getrennt, Playbook + Stil im
   Prompt, Stil pro Job umschaltbar), **Schnitt/Tempo im Renderer** (Jump-Cut-Stärke, Punch-in-Zooms),
-  **Storyboard vor dem Rendern** (Standard für neue Jobs), **Masken-Editor** (eigene Hochformat-Layouts pro
-  Szene statt Presets; vom User angesehen, „gefällt richtig gut“), **B-Roll-Einblendungen** im Storyboard
-  (manuell + „KI: Stellen finden“; noch nicht vom User getestet), Untertitel-Vorlage **„Clean“** (Standard), Hooks standardmäßig aus (pro Clip selbst wählen), Motion Graphics v1 eingebaut, aber **standardmäßig aus** (gefiel dem User nicht), Clip-Suche bei
+  **Masken-Editor** (eigene Hochformat-Layouts pro
+  Szene statt Presets; vom User angesehen, „gefällt richtig gut“), **B-Roll-Einblendungen** im Clip-Studio
+  (manuell + „KI: Stellen finden“ + **YouTube-Suche mit Abschnitts-Download**; noch nicht vom User getestet), Untertitel-Vorlagen **„Bunt“/„Clean“**, Hooks standardmäßig aus (pro Clip selbst wählen), Motion Graphics und Storyboard **entfernt** (gefielen nicht), Clip-Suche bei
   langen Videos abschnittsweise + Zeitleiste der Clip-Lage. YouTube verbunden mit Testkanal „Vince“
   (erweiterte Berechtigung); TikTok noch nicht verbunden.
 - **Nächste Schritte:**
+  - Clip-Studio mit Live-Vorschau vom User testen lassen (Feedback zu Schritten, Vorschau-Treue, fehlenden Werkzeugen);
+    Ideen: Abweichungen Vorschau/Render bei Socials-Icons und Kippen der Bunt-Wörter, Überblendung Einstieg live.
+  - Danach Studio-Prinzip für Long-Form (eigene Werkzeuge beim Editing),
+    Test-Jobs archivieren/ausblenden (Pokémon/obs/podcast-Tests stehen noch unter „Videos“).
   - Masken-Editor vom User testen lassen: echte Maske fürs Trophy-Hour-Overlay bauen, Job damit anlegen.
     Ideen danach: Maske pro Job umschalten (wie Stil), abgerundete Ecken/Rahmen, Gesichtsverfolgung pro Ausschnitt.
-  - B-Roll Stufe 3 (vom User gewünscht): Cadence sucht zu KI-Vorschlägen selbst auf YouTube (Walkthrough-Kanäle,
-    reines Gameplay ohne Facecam, gute Qualität), zeigt Treffer mit Vorschau; nach Freigabe durch den User wird nur
-    der passende Abschnitt geladen (yt-dlp `--download-sections`) und eingesetzt. Rechte-Risiko (Content ID) ist
-    dem User bekannt – Freigabe bleibt Pflicht. VODs scheiden aus (nach 60 Tagen weg).
+  - B-Roll Stufe 3 vom User testen lassen (Storyboard → Einblendung → „Auf YouTube suchen“). Ideen danach: KI schlägt
+    die passende Stelle im gefundenen Video vor (Kapitel/Transkript), mehrere Treffer vergleichen.
   - Später: B-Roll auch für Long-Form.
   - Neuen Untertitel-Look „Bunt“, Socials und Korrektur vom User im echten Job prüfen lassen (Job „Trophy Hunter am
-    LIMIT“: im Storyboard „KI prüfen“, dann neu rendern).
+    LIMIT“: im Clip-Studio, Tab „Untertitel“ → „KI prüfen“, dann neu rendern).
   - Idee: bestätigte Korrekturen (Spielnamen) als Wörterbuch an Whisper geben (initial_prompt/hotwords).
   - User liefert weitere Short-Referenzen (Stil ist ihm noch „zu basic“) → Ordner im Board, Stil im
     Baukasten bauen, „KI-Vorschlag“ und „Stil analysieren“ echt testen (bisher ohne KI-Aufruf geprüft).
@@ -38,10 +45,11 @@
   - TikTok verbinden; Socials eintragen und in echtem Job prüfen.
   - Trophy-Job (87 min) mit der neuen abschnittsweisen Suche neu vorschlagen lassen (User: „später“; vorher
     Freigaben zurücknehmen) und echten KI-Lauf prüfen.
-  - Hooks: User noch unschlüssig, was zum Format passt – Erfahrungen mit der eigenen Auswahl sammeln; alte
+  - Caption vom User testen lassen: Position bei „Facecam oben“ (liegt je nach Textlänge über dem Gesicht), Standard-Look, Ton der KI-Ideen.
+  - Hooks (gesprochener Einstieg): User noch unschlüssig, was zum Format passt – Erfahrungen mit der eigenen Auswahl sammeln; alte
     Bait-Hook-Regeln in `highlights.py` ggf. entfernen (Playbook als einzige Wahrheit).
   - Idee: Statistik-Rückkanal (Plattform-Analytics → `content/pieces/` → Learnings).
-- **Technik:** siehe `README.md`; Fallen und Lehren in [[system/learnings]].
+- **Technik:** siehe `README.md`; Fallen und Lehren in [[system/learnings-render]] und [[system/learnings-ui]].
 - **Status:** aktiv
 
 ## Wichtige Entscheidungen
@@ -54,36 +62,12 @@
 - [[decisions/2026-12-19-referenz-board|Referenz-Board und Stil-Baukasten]]
 - [[decisions/2026-12-19-eigene-masken|Eigene Masken pro Szene statt nur Presets]]
 - [[decisions/2026-12-19-b-roll-einblendungen|Gameplay als B-Roll pro Clip statt Masken-Hintergrund]]
+- [[decisions/2026-12-19-app-struktur-studio|App-Struktur nach Arbeitsablauf + Clip-Studio]]
+- [[decisions/2026-12-19-clip-studio-live|Import nur Stellen, Clip-Studio mit Live-Vorschau]]
+- [[decisions/2026-12-23-caption-ersetzt-hook-text|Caption im Bild ersetzt den Hook-Text]]
 
 ## Timeline
-- 2026-12-18 | Phase 1 Pipeline, Phase 2 Weboberfläche, Phase 3 Upload/Planung gebaut.
-- 2026-12-18 | Tonauswertung, Lacherkennung (AST-Modell), OBS-Mehrspur, UI-Redesign.
-- 2026-12-18 | Stil-Lernen, Long-Form-Pipeline, ElevenLabs, Stimmqualität verbessert.
-- 2026-12-18 | Retention v1 (Hook-Banner, Cold Open, Jump-Cuts, Animationen) → Feedback: Wörter abgeschnitten, harter Cut, Flackern.
-- 2026-12-18 | Retention v2: Bait-Hook + Überblendung, Jump-Cuts nur in Stille, Glow entfernt, Jump-Animation, Socials.
-- 2026-12-18 | YouTube-Download (yt-dlp) mit Rechte-Bestätigung.
-- 2026-12-19 | Umbenannt in „Cadence“ (Logo, Texte, Starter). YouTube-Login scheiterte an Google-Test-Modus → Hinweise in App und Doku.
-- 2026-12-19 | Content OS eingerichtet (AGENTS.md, INDEX, Playbooks, Skills, Learnings).
-- 2026-12-19 | Interview: Content-OS-Dateien für Kilodawe befüllt (Trophy Hunting, Ziel Twitch-Wachstum); Pokémon-Beispiele aus Prompt/UI/Wörterbuch entfernt. Pokémon-Testjobs in `data/jobs` bleiben auf Wunsch erhalten (nur Technik-Tests).
-- 2026-12-19 | Privates GitHub-Backup eingerichtet: `ELYXAN/cadence` (privat).
-- 2026-12-19 | UI-Redesign: cleanes Dark Mode nach shadcn/ui (zinc), monochromes Logo, Referenzen ui-shadcn + ui-contentos-kalender-dark angelegt. Serverstart (`cli.py`) namensunabhängig gemacht; Preview-Konfiguration heißt jetzt „cadence-web“.
-- 2026-12-19 | Python-Paket vollständig in `cadence` umbenannt (Ordner, CLI, Starter, launch.json, Doku).
-- 2026-12-19 | Content-Kalender in „Planung“: Monats-/Wochenansicht, Drag & Drop zum Verschieben, Spalte „Nicht eingeplant“ mit Einplan-Dialog, Plattform-Filter; Listenansicht bleibt.
-- 2026-12-19 | Termine im Kalender entfernen: ×-Knopf, Dialog-Button, Zurückziehen in „Nicht eingeplant“ (mit Rückfrage). Bei YouTube geplante Videos lassen sich jetzt verschieben/zurücknehmen (Video bleibt privat) – braucht erweiterte Google-Berechtigung.
-- 2026-12-19 | YouTube-Testkanal gewechselt (KUS_SWAT_ → „Vince“, mit erweiterter Berechtigung). Eigene Datums-/Uhrzeit-Auswahl im shadcn-Stil statt Browser-Pickern.
-- 2026-12-19 | Referenz-Board (content/references/*.md als Wahrheit, Screenshots, Aspekte, KI-Vorschlag) und Stil-Baukasten (pro Aspekt Referenzen, Shorts/Long getrennt, Standard je Format). Playbooks fließen jetzt in jeden KI-Prompt.
-- 2026-12-19 | Referenzen zu Ordnern umgebaut (pro Creator/Thema: viele Links + Screenshots, Tags/Aspekte einmal pro Ordner, Video-Notizen, Zusammenführen) nach User-Feedback „doppelte Arbeit“.
-- 2026-12-19 | Stil pro Job/Projekt sichtbar und umschaltbar (nur speichern / neu rendern / neue Vorschläge); „Standard“ wird beim Anlegen festgeschrieben. Vorbereitung für Renderer-Kopplung.
-- 2026-12-19 | Renderer an Stil gekoppelt: Jump-Cut-Stärke (Aus/Sanft/Normal/Stark) und Punch-in-Zooms aus „Schnitt/Tempo“. Alte Job-Pfade (Ordner contentfabrik) werden automatisch auf data/ umgebogen.
-- 2026-12-19 | Storyboard-Schritt vor dem Rendern (Standard für neue Jobs): Schnittplan + Standbilder je Clip ohne KI, in ~5–10 s; Freigabe pro Clip rendert nur diesen.
-- 2026-12-19 | Retro: Current Truth aufgeräumt (Kalender + YouTube-Zurücknehmen vom User getestet, Testkanal „Vince“), alles committet und gepusht.
-- 2026-12-19 | Referenzen „Shorts – Untertitel“ und „Shorts – Motion Graphics“ aus 6 angesehenen Shorts angelegt. Hooks standardmäßig aus + eigene Hook-Auswahl im Storyboard; Untertitel-Vorlage „Clean“ als Standard.
-- 2026-12-19 | Motion Graphics v1: KI schlägt pro Clip Kernaussage, Zahl und Markierungen vor (wörtlich aus dem Transkript), Renderer setzt Blur-Overlay, Zähler-Karte und rote Kreise/Striche um; Bearbeitung im Storyboard.
-- 2026-12-19 | Feedback: Motion Graphics v1 nicht gut, Video ohne besser → standardmäßig aus.
-- 2026-12-19 | Lange Videos (> 30 min): Clip-Suche abschnittsweise (~20 min) + Schlussrunde, damit jeder Teil gründlich gelesen wird; Zeitleiste „Lage der Clips im Video“ im Job. Anlass: Trophy-Job (87 min) hatte keine Clips aus der zweiten Hälfte.
-- 2026-12-19 | Retro: Stand aufgeräumt, alles committet und gepusht.
-- 2026-12-19 | Masken-Editor: eigene 9:16-Layouts pro Szene (Ausschnitte ziehen/platzieren mit Einrasten, Füllen/Einpassen, Facecam suchen, Hintergrund unscharf/Farbe/Bild, eigene Bilder/Logos, Untertitel-Position, echte ffmpeg-Vorschau). Auswahl bei „Neues Video“, Kopie im Job; Renderer, Storyboard und Untertitel nutzen die Maske. Mit Trophy-Clip getestet (auch mit Zooms). Beispielmaske „Trophy Hour – Beispiel“ angelegt.
-- 2026-12-19 | Masken: Hintergrund „Gameplay“ (Video stumm in Schleife, Startpunkt je Clip verschieden). Getestet mit Trophy-Cam oben + Pokémon-Gameplay unten.
-- 2026-12-19 | Gameplay-Hintergrund wieder ausgebaut (User: Gameplay gehört zum Video, nicht zur Maske). Stattdessen B-Roll-Einblendungen pro Clip im Storyboard: Material, Startpunkt, Länge, Ton, Startwort, freier Platz; „KI: Stellen finden“ mit Spiel/Szene/YouTube-Suchbegriff. Mit Trophy-Clip gerendert (Vollbild + Bild-in-Bild), UI im Testjob geprüft und zurückgesetzt.
-- 2026-12-19 | Untertitel-Stil „Bunt“ als Standard (aktives Wort ploppt farbig auf, Farbe wechselt, keine Kästen), eigene Schriften (Montserrat, Anton, Inter), Socials mit Icons ohne roten Hintergrund, rotes Test-Banner der Beispielmaske ersetzt (auch im Job „Trophy Hunter am LIMIT“), KI-Korrektur der Untertitel vor dem Rendern (getestet: „Chisera → Schießerei“), Download-Dateinamen = Originaltitel, „Neues Video“ merkt sich Eingaben.
-- 2026-12-19 | Retro: Masken, B-Roll, Untertitel „Bunt“, Korrektur, Socials, Download-Namen dokumentiert; alles committet und gepusht.
+Älteres (bis 2026-12-19): [[projects/cadence-app-archiv]] – nur bei Bedarf lesen.
+
+- 2026-12-23 | Schritt „Caption & Titel“ im Clip-Studio: Caption ab dem ersten Bild (Looks „Farbige Wörter“ und „Weißer Kasten“, Farben/Größe/Position/Dauer, pro Video oder Clip), Titel dort änderbar, KI-Ideen für beides; ersetzt den Hook-Text. Referenz „Shorts – Captions“ angelegt. An einer Kopie des Trophy-Jobs gerendert und mit der Vorschau verglichen. Fehler behoben: Titel- oder Statusänderungen markierten gerenderte Clips fälschlich als „geändert“.
+- 2026-12-23 | Kontext sparen: Learnings nach Themen geteilt, Timeline archiviert, Lese-Regel im Skill.

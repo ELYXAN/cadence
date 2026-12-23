@@ -12,9 +12,9 @@ description: Wertet einen Chat aus, pflegt system/learnings.md und verbessert Pl
    - allgemeine Content-Regel → `content/playbooks/…`
    - Kanal-Infos → `content/kanal.md`; über mich → `USER.md`; Zusammenarbeit → `SOUL.md`
    - Entscheidung mit Begründung → `decisions/JJJJ-MM-TT-titel.md`
-   - Korrektur/Lehre → `system/learnings.md` (mit „was im System geändert“)
+   - Korrektur/Lehre → passende Themendatei laut `system/learnings.md` (mit „was im System geändert“)
    - wiederkehrender Ablauf → neuer oder geschärfter Skill
-3. Prüf `system/learnings.md` auf wiederkehrende Muster, die eine Regel oder einen Skill rechtfertigen.
+3. Prüf die Learnings (`system/learnings*.md`) auf wiederkehrende Muster, die eine Regel oder einen Skill rechtfertigen.
 4. Zeig mir eine kurze Liste: was wohin geschrieben wird, welche Verbesserung du ableitest.
 5. Nach meinem Okay umsetzen. (Sage ich direkt „speicher alles ab“, gilt das als Okay.)
 6. Prüfen, ob `INDEX.md` und das Skill-Verzeichnis in `AGENTS.md` noch stimmen.

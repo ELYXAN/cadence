@@ -16,7 +16,7 @@
 | `system/rules.md` | Warum die Prinzipien gelten (mit Beispielen) |
 | `system/templates/` | Vorlagen: Projekt, Entscheidung, Piece, Referenz |
 | `system/tools.md` | Werkzeuge & Dienste (Cadence, ffmpeg, Claude Code, APIs) – ohne Zugangsdaten |
-| `system/learnings.md` | Verbesserungsmotor: was gelernt wurde und was sich dadurch geändert hat |
+| `system/learnings.md` | Verbesserungsmotor: Übersicht + Allgemeines; Themen in `system/learnings-render.md`, `-ui.md`, `-content.md` |
 
 ## Cadence (Code der App)
 
@@ -26,5 +26,5 @@
 | `docs/EINRICHTUNG.md` | YouTube/TikTok verbinden |
 | `cadence/` | Python-Backend (Paket `cadence`) |
 | `web/` | React-Oberfläche (Vite) |
-| `data/` | Laufzeitdaten: Jobs (inkl. Storyboard-Cache), Uploads, Stile, Masken, Stimmen, `secrets/` – nicht versioniert |
+| `data/` | Laufzeitdaten: Jobs (inkl. Masken-Kopien), Uploads, B-Roll-Abschnitte, Stile, Masken, Stimmen, `secrets/` – nicht versioniert |
 | `Cadence starten.cmd` | Starter für die Weboberfläche |

@@ -3,7 +3,7 @@
 Einrichtung (einmalig, siehe docs/EINRICHTUNG.md):
   developers.tiktok.com → App anlegen (Plattform Desktop) → Produkte „Login Kit“ und „Content Posting
   API“ (Direct Post einschalten) → Scopes video.publish, video.upload → Redirect-URI
-  REDIRECT_URI eintragen → Client Key und Client Secret in der Weboberfläche unter „Konten“ eintragen.
+  REDIRECT_URI eintragen → Client Key und Client Secret in der Weboberfläche unter „Einstellungen → TikTok“ eintragen.
 
 Bis TikTok die App geprüft hat (Audit), sind Direkt-Posts nur privat (SELF_ONLY) sichtbar.
 
@@ -159,7 +159,7 @@ def access_token() -> str:
     if tok.get("expires_at", 0) > time.time():
         return tok["access_token"]
     if tok.get("refresh_expires_at", 0) <= time.time():
-        raise NeedsLogin("Der TikTok-Login ist abgelaufen. Bitte unter „Konten“ erneut verbinden.")
+        raise NeedsLogin("Der TikTok-Login ist abgelaufen. Bitte unter „Einstellungen → TikTok“ erneut verbinden.")
     app = _app()
     try:
         data = _token_request({"client_key": app["client_key"], "client_secret": app["client_secret"],

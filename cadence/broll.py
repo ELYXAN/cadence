@@ -9,6 +9,8 @@ Pro Clip eine Liste `clip["broll"]`, jede Einblendung:
   volume     – Ton der Einblendung 0..1 (0 = stumm); wird auf Sprachlautstärke normiert und dann skaliert
   status     – "vorschlag" (KI, noch prüfen) oder "aktiv" (wird gerendert)
   spiel, szene, suche, grund – Angaben der KI (suche = Suchbegriff für YouTube)
+  quelle_url, quelle_titel, quelle_kanal, quelle_start – Herkunft, wenn das Material per YouTube-Suche
+               als Abschnitt geladen wurde (downloader.start_section); quelle_start = Sekunde im Original
 
 Bild: in der Endmontage über das fertige Hochformat (nach Zooms, unter den Untertiteln), weich ein-/ausgeblendet.
 Ton: nach der Pegelung der Stimme dazugemischt.
@@ -24,6 +26,7 @@ from . import llm
 from .config import OUT_H, OUT_W
 
 FADE = 0.2
+MAX_DUR = 300.0   # längste Einblendung in Sekunden (5 min, für Long-Form); bei Shorts kürzt das Clip-Ende
 STATES = ("vorschlag", "aktiv")
 
 
@@ -45,7 +48,7 @@ def clean_item(b: dict) -> dict:
         "id": str(b.get("id") or uuid.uuid4().hex[:8])[:16],
         "file": file,
         "src_start": round(max(0.0, float(b.get("src_start") or 0)), 2),
-        "dur": round(min(max(float(b.get("dur") or 3), 0.5), 60.0), 2),
+        "dur": round(min(max(float(b.get("dur") or 3), 0.5), MAX_DUR), 2),
         "at": round(max(0.0, float(b.get("at") or 0)), 2),
         "anchor": str(b.get("anchor") or "").strip()[:160],
         "box": _box(b.get("box") or [0, 0, 1, 1]),
@@ -53,6 +56,8 @@ def clean_item(b: dict) -> dict:
         "volume": round(min(max(float(b.get("volume") if b.get("volume") is not None else 0.2), 0.0), 1.0), 2),
         "status": status,
         **{k: str(b.get(k) or "").strip()[:200] for k in ("spiel", "szene", "suche", "grund")},
+        **{k: str(b.get(k) or "").strip()[:300] for k in ("quelle_url", "quelle_titel", "quelle_kanal")},
+        "quelle_start": round(max(0.0, float(b.get("quelle_start") or 0)), 2),
     }
 
 
@@ -173,7 +178,7 @@ SCHEMA = {
 
 def suggest(clip: dict, words: list[dict], backend: str = "claude", model: str | None = None) -> list[dict]:
     """KI schlägt B-Roll-Stellen vor (Status "vorschlag", noch ohne Datei)."""
-    from .motion import find_phrase
+    from .textmatch import find_phrase
 
     cw = [w for w in words if clip["start"] - 0.05 <= w["start"] <= clip["end"] + 0.05]
     text = " ".join(w["word"].strip() for w in cw)

@@ -1,7 +1,7 @@
 """Findet die besten Stellen für Shorts im Transkript und schreibt Titel/Texte dazu."""
 from __future__ import annotations
 
-from . import audio_features, config, llm, motion, styles
+from . import audio_features, caption, config, llm, styles
 from .transcribe import all_words
 
 CLIP_SCHEMA = {
@@ -15,7 +15,7 @@ CLIP_SCHEMA = {
                 "type": "object",
                 "additionalProperties": False,
                 "required": ["start", "end", "score", "title", "hook", "reason",
-                             "description", "hashtags", "hook_text", "teaser_start", "teaser_end", "emphasis", "motion"],
+                             "description", "hashtags", "hook_text", "teaser_start", "teaser_end", "emphasis"],
                 "properties": {
                     "start": {"type": "number", "description": "Startzeit in Sekunden"},
                     "end": {"type": "number", "description": "Endzeit in Sekunden"},
@@ -25,11 +25,10 @@ CLIP_SCHEMA = {
                     "reason": {"type": "string", "description": "Warum diese Stelle funktioniert"},
                     "description": {"type": "string", "description": "Beschreibung für YouTube/TikTok, 1-3 Sätze"},
                     "hashtags": {"type": "array", "items": {"type": "string"}},
-                    "hook_text": {"type": "string", "description": "Bait-Einblendung für die ersten 3 Sekunden: max. 7 Wörter, steile/polarisierende These oder provokante Frage, durch den Clip gedeckt"},
+                    "hook_text": {"type": "string", "description": "Caption: großer Aufhänger-Text im Bild ab dem ersten Frame, 4-10 Wörter, Ragebait-Potenzial, durch den Clip gedeckt, 1-2 Schlüsselwörter mit *Sternchen*"},
                     "teaser_start": {"type": "number", "description": "Bait-Hook: Start einer provokanten/kontroversen gesprochenen Aussage (ganzer Satz, 1,5-6 s, im Clip oder thematisch passend aus dem restlichen Video), die VOR dem Clip gezeigt wird; -1 wenn keine passt"},
                     "teaser_end": {"type": "number", "description": "Ende des Teasers; -1 wenn keiner"},
                     "emphasis": {"type": "array", "items": {"type": "string"}, "description": "3-8 Schlüsselwörter aus dem gesprochenen Text, die in den Untertiteln hervorgehoben werden (Zahlen, Emotionen, Pointe)"},
-                    "motion": motion.SCHEMA,
                 },
             },
         }
@@ -65,14 +64,12 @@ Bait-Hook – der Kanal ist noch unbekannt, niemand schaut aus Treue. Die ersten
   Ein ganzer, für sich verständlicher Satz (1,5-6 s), nicht mitten im Wort starten oder enden.
   Sie darf im Clip liegen oder aus einer anderen Stelle des Videos stammen, wenn sie zum Thema des Clips passt.
   Gibt es keine echte steile Aussage, nimm den emotionalsten Moment (Ausruf, Lacher) – sonst -1.
-- hook_text: die Einblendung dazu (max. 7 Wörter) – als steile These, provokante Frage oder Behauptung formuliert,
-  die zum Kommentieren reizt, z. B. „Diese Platin ist komplett überbewertet“, „Niemand braucht Trophäen-Guides“,
-  „Würdest du das auch machen?“. Zuspitzen ist erwünscht, aber durch den Clip gedeckt – keine erfundenen Fakten,
-  keine falschen Behauptungen über reale Personen. Keine Emojis.
+- hook_text: die Caption, der große Text oben im Video:
+{caption_rules}
 - Gute Shorts lösen Reaktionen aus: Clips mit Meinung, Widerspruchspotenzial oder „Das kann nicht dein Ernst sein“-
   Momenten bevorzugen – Kommentare und Diskussionen pushen neue Kanäle.
 - emphasis: die Wörter, die hängen bleiben sollen – sie werden groß und farbig eingeblendet.
-{motion_rules}{style_rules}{audio_rules}
+{style_rules}{audio_rules}
 Transkript:
 {transcript}
 """
@@ -231,7 +228,7 @@ def find_highlights(transcript: dict, backend: str = "claude", count: int = conf
         rules = AUDIO_RULES.format(focus=FOCUS["gaming" if gaming else "default"], top=format_top(aud)) if aud else ""
         prompt = PROMPT.format(content_type=content_type, count=n, min_s=min_s, max_s=max_s,
                                transcript=note + format_transcript(tr, aud), audio_rules=rules,
-                               style_rules=style_rules, motion_rules=motion.PROMPT_RULES)
+                               style_rules=style_rules, caption_rules=caption.RULES)
         return llm.ask(backend, prompt, CLIP_SCHEMA, model=model).get("clips", [])
 
     if duration <= LONG_VIDEO_SEC:
@@ -254,7 +251,7 @@ def find_highlights(transcript: dict, backend: str = "claude", count: int = conf
             continue
         c["hashtags"] = [h if h.startswith("#") else f"#{h}" for h in c.get("hashtags", [])]
         c["status"] = "vorgeschlagen"
-        c["hook_text"] = (c.get("hook_text") or "").strip()[:60]
+        c["hook_text"] = caption.clean_text(c.get("hook_text"))
         ts, te = float(c.get("teaser_start", -1) or -1), float(c.get("teaser_end", -1) or -1)
         if ts >= 0 and te > ts:
             t = snap_to_words({"start": ts, "end": te}, words, duration)
@@ -267,7 +264,6 @@ def find_highlights(transcript: dict, backend: str = "claude", count: int = conf
         c.pop("teaser_end", None)
         c.pop("abschnitt", None)
         c["emphasis"] = [e.strip() for e in c.get("emphasis", []) if e.strip()][:10]
-        c["motion"] = motion.clean(c.get("motion"))
         ton = audio_features.clip_energy(audio, c["start"], c["end"])
         if ton:
             c["ton"] = ton

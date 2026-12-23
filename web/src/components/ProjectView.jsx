@@ -99,7 +99,7 @@ export default function ProjectView({ projectId }) {
 
   return (
     <div className="page">
-      <nav className="crumbs"><a href="#/longform">Long-Form</a> <ChevronRight size={14} /> <span>Projekt</span></nav>
+      <nav className="crumbs"><a href="#/videos?tab=long">Videos</a> <ChevronRight size={14} /> <span>Projekt</span></nav>
       {styleOpen && (
         <StyleSwitch kind="long" current={p.style_id} styles={styleData}
           hint="Wirkt beim nächsten Skript („Neu schreiben“) und beim Produzieren (Untertitel)."
@@ -224,7 +224,7 @@ export default function ProjectView({ projectId }) {
                   {String(m.voice_id || "").startsWith("el:") || voiceOptions(voices).elOwn.some((v) => v.id === m.voice_id) ? (
                     <p className="muted small">ElevenLabs verbraucht ca. {wordCount(script) * 7} Zeichen für dieses Skript{voices.elevenlabs?.character_limit ? ` (noch ${(voices.elevenlabs.character_limit - voices.elevenlabs.character_count).toLocaleString("de-DE")} frei)` : ""}.</p>
                   ) : null}
-                  {!voices.voices.length && <a className="link small" href="#/longform">Eigene Stimme klonen →</a>}
+                  {!voices.voices.length && <a className="link small" href="#/einstellungen?bereich=stimmen">Eigene Stimme klonen →</a>}
                 </>
               )}
 

@@ -74,7 +74,7 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
                   <span>
                     <strong>{label}</strong>
                     <span className="muted small block">
-                      {taken.has(id) ? "Schon eingeplant" : acc.connected ? (id === "youtube" ? acc.channel || "Verbunden" : `@${acc.username || "verbunden"}`) : <>Nicht verbunden – <a href="#/konten" onClick={onClose}>Konten</a></>}
+                      {taken.has(id) ? "Schon eingeplant" : acc.connected ? (id === "youtube" ? acc.channel || "Verbunden" : `@${acc.username || "verbunden"}`) : <>Nicht verbunden – <a href={`#/einstellungen?bereich=${id}`} onClick={onClose}>Einstellungen</a></>}
                     </span>
                   </span>
                 </label>
@@ -106,7 +106,7 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
                 </div>
               )}
             </div>
-            <div className="muted small">Texte änderst du direkt auf der Clip-Karte. Maßgeblich ist der Stand beim Hochladen. Standard-Sichtbarkeit unter „Konten“.</div>
+            <div className="muted small">Texte änderst du im Clip-Studio unter „Posten“. Maßgeblich ist der Stand beim Hochladen. Standard-Sichtbarkeit unter „Einstellungen“ (YouTube/TikTok).</div>
 
             {error && <div className="banner error">{error}</div>}
             <div className="actions-end">

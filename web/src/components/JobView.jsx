@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AudioLines, Bot, Check, ChevronDown, ChevronRight, Clapperboard, FileText, Film, Layers, Palette, Play, RefreshCw, RotateCcw, Scissors, Sparkles, Trash2, Wand2 } from "lucide-react";
+import { AudioLines, Bot, Check, ChevronDown, ChevronRight, Clapperboard, FileText, Film, Layers, Palette, PanelsTopLeft, Play, RefreshCw, RotateCcw, Scissors, Sparkles, Trash2, Wand2 } from "lucide-react";
 import StyleSwitch, { useStyles, styleLabel } from "./StyleSwitch.jsx";
 import { api, sourceUrl } from "../api.js";
 import { go } from "../router.js";
 import { toast } from "../toast.js";
 import ClipCard from "./ClipCard.jsx";
-import ClipEditor from "./ClipEditor.jsx";
-import Storyboard from "./Storyboard.jsx";
-import SourcePreview from "./SourcePreview.jsx";
+import { studioUrl } from "./ClipStudio.jsx";
 import PublishDialog from "./PublishDialog.jsx";
 import { thumbUrl } from "./Sidebar.jsx";
 import { JobBadge, Progress, isRunning } from "./Status.jsx";
@@ -39,11 +37,8 @@ export default function JobView({ jobId, onChange }) {
   const [error, setError] = useState(null);
   const [filter, setFilter] = useState("alle");
   const [showLog, setShowLog] = useState(false);
-  const [preview, setPreview] = useState(null);
   const [posts, setPosts] = useState([]);
   const [publishing, setPublishing] = useState(null);
-  const [editingId, setEditingId] = useState(null);
-  const [storyId, setStoryId] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -85,9 +80,7 @@ export default function JobView({ jobId, onChange }) {
   if (!job) return <div className="page"><div className="skeleton hero-skeleton" /></div>;
 
   const changed = clips.filter((c) => c.veraendert && c.status !== "verworfen").map((c) => c.id);
-  const unrendered = clips.filter((c) => !c.datei && c.status !== "verworfen").map((c) => c.id);
   const canAct = !running;
-  const editing = clips.find((c) => c.id === editingId);
   const step = stepIndex(job);
   const trackInfo = Number.isInteger(job.analysis_track)
     ? `Analyse Spur ${job.analysis_track + 1} · Ton ${job.render_track === "mix" ? "gemischt" : Number.isInteger(job.render_track) ? `Spur ${job.render_track + 1}` : "Standard"}`
@@ -96,7 +89,7 @@ export default function JobView({ jobId, onChange }) {
   return (
     <div className="page">
       <nav className="crumbs">
-        <a href="#/">Übersicht</a> <ChevronRight size={14} /> <span>Video</span>
+        <a href="#/videos">Videos</a> <ChevronRight size={14} /> <a href="#/videos?tab=shorts">Shorts</a> <ChevronRight size={14} /> <span>Video</span>
       </nav>
 
       <header className="job-hero">
@@ -117,17 +110,21 @@ export default function JobView({ jobId, onChange }) {
           </div>
         </div>
         <div className="job-actions">
+          {clips.length > 0 && (() => {
+            const first = clips.find((c) => c.status === "gerendert" || c.status === "vorgeschlagen") || clips[0];
+            const openN = clips.filter((c) => c.status === "gerendert" || c.status === "vorgeschlagen").length;
+            return (
+              <button className="btn primary" onClick={() => go(studioUrl(job.id, first.id))} title="Clips nacheinander im Clip-Studio bearbeiten und freigeben">
+                <PanelsTopLeft size={16} />{openN > 0 ? `Im Studio prüfen (${openN})` : "Im Studio öffnen"}
+              </button>
+            );
+          })()}
           {(job.status === "fehler" || job.status === "unterbrochen") && (
             <button className="btn primary" onClick={() => act(() => api.restart(job.id), { ok: "Job wird fortgesetzt" })}><RotateCcw size={16} />Fortsetzen</button>
           )}
-          {canAct && unrendered.length > 0 && (
-            <button className="btn primary" onClick={() => act(() => api.render(job.id, unrendered), { ok: "Rendern gestartet" })}>
-              <Film size={16} />{unrendered.length} rendern
-            </button>
-          )}
           {canAct && changed.length > 0 && (
             <button className="btn" onClick={() => act(() => api.render(job.id, changed), { ok: "Rendern gestartet" })}>
-              <RefreshCw size={16} />{changed.length} geänderte rendern
+              <RefreshCw size={16} />{changed.length} geänderte neu rendern
             </button>
           )}
           {canAct && job.status !== "unbekannt" && (
@@ -193,7 +190,7 @@ export default function JobView({ jobId, onChange }) {
 
       {clips.length > 0 ? (
         <>
-          {job.duration > 0 && <ClipTimeline duration={job.duration} clips={clips} onOpen={(id) => setStoryId(id)} />}
+          {job.duration > 0 && <ClipTimeline duration={job.duration} clips={clips} onOpen={(id) => go(studioUrl(job.id, id))} />}
           <div className="toolbar">
             <div className="segmented">
               {FILTERS.map((f) => (
@@ -202,7 +199,7 @@ export default function JobView({ jobId, onChange }) {
                 </button>
               ))}
             </div>
-            <span className="muted small">Sortiert nach KI-Score</span>
+            <span className="muted small">Sortiert nach KI-Score · Klick auf einen Clip öffnet das Studio</span>
           </div>
           <div className="clip-grid">
             {visible.map((c) => (
@@ -211,8 +208,7 @@ export default function JobView({ jobId, onChange }) {
                 job={job}
                 clip={c}
                 posts={posts.filter((p) => p.clip_id === c.id)}
-                onEdit={() => setEditingId(c.id)}
-                onStoryboard={() => setStoryId(c.id)}
+                onOpen={(tab) => go(studioUrl(job.id, c.id, tab))}
                 onPublish={() => setPublishing(c)}
                 onStatus={(status, msg) => act(() => api.updateClip(job.id, c.id, { status }), { ok: msg })}
               />
@@ -227,31 +223,6 @@ export default function JobView({ jobId, onChange }) {
         </div>
       )}
 
-      {storyId && clips.find((c) => c.id === storyId) && (() => {
-        const sc = clips.find((c) => c.id === storyId);
-        return (
-          <Storyboard job={job} clip={sc} locked={running}
-            onClose={() => setStoryId(null)} onSaved={load}
-            onEdit={() => { setStoryId(null); setEditingId(sc.id); }}
-            onReject={() => { act(() => api.updateClip(job.id, sc.id, { status: "verworfen" }), { ok: "Clip verworfen" }); setStoryId(null); }}
-            onRender={() => { act(() => api.render(job.id, [sc.id]), { ok: "Clip wird gerendert" }); setStoryId(null); }} />
-        );
-      })()}
-      {editing && (
-        <ClipEditor
-          job={job}
-          clip={editing}
-          locked={running}
-          posts={posts.filter((p) => p.clip_id === editing.id)}
-          onClose={() => setEditingId(null)}
-          onSaved={load}
-          onPreview={() => setPreview(editing)}
-          onPublish={() => setPublishing(editing)}
-          onRender={() => act(() => api.render(job.id, [editing.id]), { ok: "Clip wird neu gerendert" })}
-          onStatus={(status, msg) => act(() => api.updateClip(job.id, editing.id, { status }), { ok: msg })}
-        />
-      )}
-      {preview && <SourcePreview job={job} clip={preview} onClose={() => setPreview(null)} />}
       {publishing && (
         <PublishDialog
           job={job}

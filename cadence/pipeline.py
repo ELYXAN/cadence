@@ -120,13 +120,14 @@ def process(video: Path, layout: str = "face", backend: str = "claude", count: i
 def render_clips(job: Path, video: Path, clips: list[dict], transcript: dict, layout: str = "face",
                  facecam=None, only_ids: set[int] | None = None, with_subs: bool = True, log=print,
                  progress=None, audio_track=None, sub_style: dict | None = None, opts: dict | None = None,
-                 cut_style: dict | None = None, mask: dict | None = None) -> None:
+                 cut_style: dict | None = None, mask: dict | None = None, look_for=None) -> None:
+    """look_for(clip) → wirksamer Look (look.effective) pro Clip; ohne: gemeinsame Werte von oben (Kommandozeile)."""
     from . import accounts
 
     words = mark_loud_words(all_words(transcript), job / "audio.json")
     shorts = accounts.load_settings()["shorts"]
     if opts is None:
-        opts = {k: shorts[k] for k in ("hook_text", "teaser", "jumpcuts", "progress_bar", "motion")}
+        opts = {k: shorts[k] for k in ("teaser", "jumpcuts", "progress_bar")}
     opts = dict(opts)
     if cut_style:
         opts["cut"] = cut_style  # Schnitt/Tempo aus dem Stil
@@ -144,9 +145,15 @@ def render_clips(job: Path, video: Path, clips: list[dict], transcript: dict, la
         if progress:
             progress(i / max(len(todo), 1))
         log(f"Rendere #{c['id']}: {c['title']} …")
-        mp4 = render.render_clip(video, c, words, out_dir, layout=layout, facecam=facecam,
-                                 with_subs=with_subs, log=log, audio_track=audio_track, sub_style=sub_style,
-                                 opts=opts, mask=mask)
+        if look_for:
+            eff = look_for(c)
+            mp4 = render.render_clip(video, c, words, out_dir, layout=eff["layout"], facecam=facecam,
+                                     with_subs=with_subs, log=log, audio_track=audio_track,
+                                     sub_style=eff["subtitles"], opts=eff["opts"], mask=eff["mask"])
+        else:
+            mp4 = render.render_clip(video, c, words, out_dir, layout=layout, facecam=facecam,
+                                     with_subs=with_subs, log=log, audio_track=audio_track, sub_style=sub_style,
+                                     opts=opts, mask=mask)
         old = c.get("datei")
         if old and (job / old) != mp4:  # Titel geändert → alte Dateien aufräumen
             for suffix in (".mp4", ".json", ".ass"):
@@ -164,7 +171,7 @@ def render_clips(job: Path, video: Path, clips: list[dict], transcript: dict, la
                          rendered_duration=c.get("rendered_duration"), cuts=c.get("cuts"))
                 if f.get("status") != "freigegeben":
                     f["status"] = "gerendert"
-                if (f.get("start"), f.get("end")) == (c["start"], c["end"]):
+                if all(f.get(k) == c.get(k) for k in ("start", "end", "hook_text")):
                     f.pop("veraendert", None)
                 export_metadata(f, mp4)
         save_clips(job, fresh)

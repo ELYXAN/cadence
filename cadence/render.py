@@ -80,7 +80,7 @@ def write_wav(path: Path, audio: np.ndarray, sr: int = AUDIO_SR) -> Path:
     return path
 
 
-DEFAULT_OPTS = {"hook_text": True, "teaser": True, "jumpcuts": True, "progress_bar": False}
+DEFAULT_OPTS = {"teaser": True, "jumpcuts": True, "progress_bar": False}
 FPS = 30
 JUMP_GAP = 0.6    # nur Pausen ab dieser Länge (laut Wortzeiten) kommen infrage
 JUMP_PAD = 0.16   # so viel Ruhe bleibt vor und nach jedem Schnitt stehen
@@ -89,7 +89,6 @@ JUMP_MIN_CUT = 0.25
 JUMP_LEVELS = {"sanft": (0.9, 0.20, 0.30), "normal": (JUMP_GAP, JUMP_PAD, JUMP_MIN_CUT), "stark": (0.35, 0.11, 0.15)}
 ZOOM_MIN_CHUNK = 1.0  # kürzeste Einstellung zwischen zwei Zoom-Wechseln (s)
 XFADE = 0.35      # weicher Übergang vom Cold Open in den Clip
-HOOK_SECONDS = 3.2
 
 
 def _silence_runs(audio, sr: int, rel_db: float = -18.0, win: float = 0.02) -> list[tuple[float, float]]:
@@ -297,12 +296,8 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     if audio.size:
         write_wav(work / "ton.wav", final_audio)
 
-    # 3) Endmontage: Untertitel, Hook-Banner, Fortschrittsbalken
+    # 3) Endmontage: Untertitel, Fortschrittsbalken, Caption
     filters, events, extra_styles = [], [], ""
-    if clip.get("hook_text") and (opts.get("hook_text") or clip.get("hook_text_manuell")):
-        # Hook-Text bleibt über den Bait-Hook und den Übergang hinweg stehen
-        hook_len = max(HOOK_SECONDS, (teaser_piece["end"] - teaser_piece["start"] + 0.8) if teaser_piece else 0)
-        events += subtitles.hook_events(clip["hook_text"], min(hook_len, total * 0.45))
     soc = opts.get("socials_cfg")
     outro = 0.0
     if soc and any((v or "").strip() for v in soc["handles"].values()):
@@ -322,20 +317,11 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
         extra_styles, soc_events = subtitles.socials_events(soc["handles"], s0, s1, y_rel=y_rel,
                                                             headline=soc.get("text", ""), font=font)
         events += soc_events
-    # Motion Graphics (Kernaussage mit Blur, Zähler-Karte, Wort umkreisen/durchstreichen)
-    mg = {"blur": [], "hide": []}
-    if opts.get("motion", False) and clip.get("motion"):
-        from . import motion
-        mg_font = (sub_style or {}).get("font") if (sub_style or {}).get("font") in subtitles.CLEAN_FONTS else subtitles.CLEAN_FONTS[0]
-        emph = {motion._norm(p) for e in (clip.get("emphasis") or []) for p in e.split()} - {""}
-        mg = motion.build(clip["motion"], out_words, total, used_layout, mg_font, emph)
-        events += mg["events"]
-        extra_styles += mg["styles"]
     if with_subs or events:
         ass = subtitles.write_ass(out_words if with_subs else [], 0, total + outro + 1, work / "untertitel.ass",
                                   layout=used_layout, style=sub_style, extra_events=events,
                                   sub_y=(mask or {}).get("subtitles", {}).get("y") if used_layout == "mask" else None,
-                                  emphasis=clip.get("emphasis"), extra_styles=extra_styles, hide=mg["hide"])
+                                  emphasis=clip.get("emphasis"), extra_styles=extra_styles)
         if outro:
             filters.append(f"tpad=stop_mode=clone:stop_duration={outro}")
         filters.append(f"ass={ass.name}{subtitles.fontsdir_option()}")
@@ -343,19 +329,18 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
         write_wav(work / "ton.wav", np.concatenate([final_audio, np.zeros((int(outro * AUDIO_SR), 2), np.float32)]))
     total_out = total + outro
     chain = "[0:v]" + (",".join(filters) if filters else "null")
-    if mg["blur"]:
-        # Kernaussage: unscharfe, abgedunkelte Kopie weich über das Bild blenden (eine Stelle pro Clip)
-        b0, b1 = mg["blur"][0]
-        fd = min(0.18, (b1 - b0) / 3)
-        chain = (f"[0:v]split[vm][vb];[vb]boxblur=22:2,eq=brightness=-0.22:saturation=0.75,format=yuva420p,"
-                 f"fade=t=in:st={b0:.3f}:d={fd:.3f}:alpha=1,fade=t=out:st={b1 - fd:.3f}:d={fd:.3f}:alpha=1[vbl];"
-                 f"[vm][vbl]overlay=format=auto:enable='between(t,{b0 - 0.05:.3f},{b1 + 0.05:.3f})',format=yuv420p"
-                 + ("," + ",".join(filters) if filters else ""))
     if opts.get("progress_bar"):
         # Farbiger Streifen, der Bild für Bild von links hereinschiebt (overlay wertet t pro Frame aus)
         color = (sub_style or {}).get("highlight", "#FFE500").lstrip("#") or "FFE500"
         chain += (f"[base];color=c=0x{color}:s={config.OUT_W}x14:r={FPS}[bar];"
                   f"[base][bar]overlay=x=-w+w*min(t/{total:.3f}\\,1):y=H-14:eval=frame:shortest=1")
+    # Caption (Aufhänger-Text) ganz oben, ab dem ersten Bild – dasselbe PNG wie in der Live-Vorschau
+    from . import caption
+    cap = caption.build(clip, opts.get("caption_cfg"), total)
+    if cap:
+        cap["img"].save(work / "caption.png")
+        chain += (f"[ohnecap];movie=caption.png,format=rgba[cap];"
+                  f"[ohnecap][cap]overlay=x={cap['x']}:y={cap['y']}:enable='lt(t,{cap['until']:.3f})'")
     # Bild-Ebenen der Maske (Logos, Rahmen) erst hier: stehen bei Zooms ruhig, Untertitel liegen darüber
     src, pre = "0:v", reframe.mask_image_chain(mask if used_layout == "mask" else None, "0:v", "mimg")
     if pre:

@@ -1,7 +1,9 @@
 """YouTube-Videos in den Upload-Ordner von Cadence herunterladen (yt-dlp).
 
-Gedacht für eigene Videos oder Videos, an denen man die Rechte hat – die Oberfläche
+Ganze Videos: gedacht für eigene Videos oder Videos, an denen man die Rechte hat – die Oberfläche
 fragt das vor jedem Download ab.
+B-Roll: Suche auf YouTube und Download nur eines kurzen Abschnitts (`start_section`) nach Freigabe
+durch den User im Storyboard – Content-ID-Risiko trägt der User bewusst.
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ from . import config
 from .render import slug
 
 DOWNLOAD_DIR = config.DATA_DIR / "uploads"
+BROLL_DIR = config.DATA_DIR / "broll"   # Abschnitte fremder Videos als B-Roll
 QUALITIES = {"1080": 1080, "1440": 1440, "best": None}
 URL_RE = re.compile(r"^https?://(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/", re.I)
 
@@ -100,6 +103,58 @@ class DownloadManager:
             item = self.items.get(did)
             return dict(item) if item else None
 
+    def start_section(self, url: str, start: float, end: float) -> dict:
+        url = _check_url(url)
+        start, end = max(0.0, float(start)), float(end)
+        from .broll import MAX_DUR
+        if end - start < 0.5 or end - start > MAX_DUR + 30:   # + Puffer vor/nach der Einblendung
+            raise DownloadError(f"Der Abschnitt muss zwischen 0,5 s und {int(MAX_DUR // 60)} min lang sein.")
+        did = uuid.uuid4().hex[:10]
+        item = {"id": did, "url": url, "status": "läuft", "progress": 0.0, "speed": None, "eta": None,
+                "title": None, "channel": None, "path": None, "error": None, "started": time.time(),
+                "start": start, "end": end}
+        with self.lock:
+            self.items[did] = item
+        threading.Thread(target=self._run_section, args=(item,), daemon=True).start()
+        return dict(item)
+
+    def _run_section(self, item: dict) -> None:
+        import yt_dlp
+
+        BROLL_DIR.mkdir(parents=True, exist_ok=True)
+
+        try:
+            meta = info(item["url"])
+            if meta.get("duration") and item["start"] >= meta["duration"]:
+                raise DownloadError("Der Startpunkt liegt hinter dem Videoende.")
+            item.update(title=meta["title"], channel=meta["channel"], url=meta["url"])
+            name = f"{file_title(meta['title'] or meta['id'], 90)} ({meta['id']}) {_clock(item['start'])}-{_clock(item['end'])}"
+            target = BROLL_DIR / f"{name}.mp4"
+            outtmpl = str(BROLL_DIR / f"{name.replace('%', '%%')}.%(ext)s")
+            pfile = BROLL_DIR / f".progress-{item['id']}.txt"
+            for attempt in (1, 2):   # ffmpeg bricht gelegentlich ab (einmal beobachtet) – dann ein zweiter Versuch
+                if target.exists():
+                    break
+                stop = threading.Event()
+                threading.Thread(target=_watch_progress, args=(item, pfile, stop), daemon=True).start()
+                try:
+                    with yt_dlp.YoutubeDL(_section_opts(item["start"], item["end"], outtmpl, pfile)) as ydl:
+                        ydl.download([meta["url"]])
+                except Exception:
+                    if attempt == 2:
+                        raise
+                    item.update(progress=0.0, eta=None)
+                finally:
+                    stop.set()
+                    pfile.unlink(missing_ok=True)
+            if not target.exists():
+                target = next(iter(sorted(BROLL_DIR.glob(f"{glob_escape(name)}.*"))), None)
+                if not target:
+                    raise DownloadError("Download abgeschlossen, aber keine Datei gefunden.")
+            item.update(status="fertig", progress=1.0, path=str(target))
+        except Exception as e:
+            item.update(status="fehler", error=e.args[0] if isinstance(e, DownloadError) else _clean_error(e))
+
     def _run(self, item: dict, height: int | None) -> None:
         import yt_dlp
 
@@ -155,3 +210,98 @@ class DownloadManager:
             item.update(status="fertig", progress=1.0, path=str(found))
         except Exception as e:
             item.update(status="fehler", error=e.args[0] if isinstance(e, DownloadError) else _clean_error(e))
+
+
+# ---------------------------------------------------------------- B-Roll: YouTube-Suche + Abschnitt laden
+
+# Hinweise im Titel → Punkte: reines Gameplay ohne Kommentar zählt am meisten, Reaktionen/Reviews/Facecam schlecht
+_HINTS = [("no commentary", "ohne Kommentar", 3), ("no talking", "ohne Kommentar", 3), ("ohne kommentar", "ohne Kommentar", 3),
+          ("keine kommentare", "ohne Kommentar", 3), ("gameplay", "Gameplay", 1), ("walkthrough", "Walkthrough", 1),
+          ("longplay", "Longplay", 1), ("full game", "ganzes Spiel", 1), ("4k", "4K", 1), ("2160p", "4K", 1),
+          ("1440p", "1440p", 1), ("60fps", "60 fps", 1), ("60 fps", "60 fps", 1),
+          ("reaction", "Reaktion", -3), ("react", "Reaktion", -3), ("review", "Review", -3), ("trailer", "Trailer", -2),
+          ("facecam", "Facecam", -3), ("livestream", "Stream", -2), ("#shorts", "Short", -3), ("tier list", "Tierlist", -3),
+          ("explained", "Erklärvideo", -2), ("podcast", "Podcast", -3), ("compilation", "Zusammenschnitt", -1),
+          ("meme", "Meme", -2)]
+
+
+def _rate(title: str, duration: float | None) -> tuple[int, list[str], list[str]]:
+    t = (title or "").lower()
+    hits = {}
+    for key, label, pts in _HINTS:
+        if key in t:
+            hits[label] = pts   # gleiche Bezeichnung nur einmal zählen
+    if duration and duration < 60:
+        hits["sehr kurz"] = -3
+    good = [k for k, v in hits.items() if v > 0]
+    bad = [k for k, v in hits.items() if v < 0]
+    return sum(hits.values()), good, bad
+
+
+def search(query: str, n: int = 12) -> list[dict]:
+    """YouTube-Suche für B-Roll-Material (nur Metadaten, kein Download). Passendes reines Gameplay zuerst."""
+    import yt_dlp
+
+    query = (query or "").strip()
+    if not query:
+        raise DownloadError("Bitte einen Suchbegriff eingeben.")
+    try:
+        with yt_dlp.YoutubeDL({**_base_opts(), "extract_flat": "in_playlist", "skip_download": True}) as ydl:
+            res = ydl.extract_info(f"ytsearch{max(1, min(n, 25))}:{query}", download=False)
+    except Exception as e:
+        raise DownloadError(_clean_error(e))
+    out = []
+    for rank, e in enumerate(res.get("entries") or []):
+        if not e or not e.get("id") or e.get("live_status") in ("is_live", "is_upcoming"):
+            continue
+        score, good, bad = _rate(e.get("title"), e.get("duration"))
+        out.append({"id": e["id"], "title": e.get("title"), "channel": e.get("channel") or e.get("uploader"),
+                    "duration": e.get("duration"), "views": e.get("view_count"),
+                    "thumbnail": f"https://i.ytimg.com/vi/{e['id']}/mqdefault.jpg",
+                    "url": f"https://www.youtube.com/watch?v={e['id']}",
+                    "good": good, "bad": bad, "score": score, "rank": rank})
+    out.sort(key=lambda r: (-r["score"], r["rank"]))  # passendes reines Gameplay zuerst, sonst YouTube-Reihenfolge
+    return out
+
+
+def _clock(s: float) -> str:
+    s = int(s)
+    return f"{s // 60}-{s % 60:02d}"
+
+
+def _section_opts(start: float, end: float, outtmpl: str, progress_file: Path) -> dict:
+    from yt_dlp.utils import download_range_func
+
+    # Für den genauen Schnitt kodiert ffmpeg den Abschnitt neu. Engpass ist YouTube (~1,2 MB/s pro Verbindung,
+    # ≈ 1,8× Echtzeit), nicht der Encoder – NVENC war nicht schneller, aber die Datei 3× größer.
+    # yt-dlp meldet bei Abschnitten keinen Fortschritt → ffmpeg schreibt ihn per -progress in eine Datei.
+    args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-progress", str(progress_file)]
+    return {
+        **_base_opts(),
+        "format": ("bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080][ext=mp4]+ba[ext=m4a]/"
+                   "bv*[height<=1080]+ba/b[height<=1080]/b"),
+        "merge_output_format": "mp4",
+        "download_ranges": download_range_func(None, [(start, end)]),
+        "force_keyframes_at_cuts": True,   # genauer Schnitt statt nächstem Keyframe
+        "external_downloader_args": {"ffmpeg_o": args},
+        "outtmpl": outtmpl, "retries": 5, "fragment_retries": 5,
+    }
+
+
+def _watch_progress(item: dict, progress_file: Path, stop: threading.Event) -> None:
+    """Liest out_time aus der -progress-Datei von ffmpeg → item["progress"] und Restzeit."""
+    total = max(0.5, item["end"] - item["start"])
+    while not stop.wait(0.5):
+        try:
+            lines = progress_file.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except OSError:
+            continue
+        us = [ln.split("=", 1)[1] for ln in lines if ln.startswith("out_time_us=")]
+        sp = [ln.split("=", 1)[1].rstrip("x") for ln in lines if ln.startswith("speed=")]
+        try:
+            done = int(us[-1]) / 1e6 if us else 0.0
+            speed = float(sp[-1]) if sp and sp[-1] not in ("N/A", "") else None
+        except ValueError:
+            continue
+        item["progress"] = min(0.97, max(0.0, done / total))
+        item["eta"] = round((total - done) / speed) if speed else None

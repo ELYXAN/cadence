@@ -1,6 +1,6 @@
 """ElevenLabs-Anbindung: Sprachausgabe, Instant Voice Cloning, Stimmen- und Guthabenabfrage.
 
-Einrichtung: elevenlabs.io → Profil → API-Schlüssel erstellen → in Cadence unter „Konten“
+Einrichtung: elevenlabs.io → Profil → API-Schlüssel erstellen → in Cadence unter „Einstellungen → KI-Stimme“
 eintragen. Stimmklon braucht mindestens das Starter-Abo; das Free-Abo erlaubt keine kommerzielle Nutzung.
 Abgerechnet wird nach Zeichen (≈ 1 Credit pro Zeichen bei v4/v3/Multilingual v2).
 """

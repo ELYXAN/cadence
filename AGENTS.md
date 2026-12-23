@@ -10,7 +10,7 @@ oder welcher Chat gerade arbeitet (Claude Code, Codex, …).
 1. `INDEX.md` – die Karte: was wo liegt
 2. `USER.md` – wer ich bin, woran und wie ich arbeite
 3. `SOUL.md` – wie du mit mir arbeitest
-4. `system/learnings.md` – was aus früheren Korrekturen gelernt wurde
+4. `system/learnings.md` – allgemeine Learnings und Übersicht; Themendateien (`system/learnings-*.md`) nur passend zur Aufgabe
 5. je nach Aufgabe:
    - **an der App arbeiten** → `projects/cadence-app.md` (Stand, offene Punkte) und `README.md` (Technik),
      Ablauf in `skills/cadence-entwickeln/SKILL.md`
@@ -48,7 +48,7 @@ Danach gezielt nur die Dateien lesen, die die Aufgabe braucht.
    selbstständig. **Nach außen** (echte Uploads/Posts auf meine Kanäle, Nachrichten, Pushes in fremde
    Systeme) oder **nicht umkehrbar** (löschen, Geld): nur mit meinem ausdrücklichen Okay.
 8. **Learnings sind der Verbesserungsmotor.** Jede Korrektur kommt als Einzeiler in
-   `system/learnings.md` **und** schärft sofort die passende Stelle (Playbook, Skill, `SOUL.md`, Code).
+   die passende Datei `system/learnings*.md` **und** schärft sofort die passende Stelle (Playbook, Skill, `SOUL.md`, Code).
    Einzelfall-Feedback („bei 0:17 Karte höher“) gehört nur ins jeweilige Piece; allgemeine Regeln
    („Karten nie übers Kinn“) ins Playbook.
 

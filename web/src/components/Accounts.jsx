@@ -1,10 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Copy, KeyRound, LogIn, Unplug, Upload } from "lucide-react";
+import { AudioLines, Copy, KeyRound, LogIn, Mic, Smartphone, Unplug, Upload } from "lucide-react";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
 import { PlatformIcon } from "./Status.jsx";
 import VoiceSettings from "./VoiceSettings.jsx";
 import ShortsSettings from "./ShortsSettings.jsx";
+import { Voices } from "./Projects.jsx";
+
+// Einstellungen mit eigener Seitenleiste: Bereiche in Gruppen, je ein Tab (#/einstellungen?bereich=<id>).
+// Neue Einstellungen bekommen hier einen eigenen Eintrag statt die Seite zu verlängern. Früher „Konten“ – #/konten leitet hierher.
+const NAV = [
+  { group: "Veröffentlichen", items: [
+    { id: "youtube", label: "YouTube", platform: "youtube" },
+    { id: "tiktok", label: "TikTok", platform: "tiktok" },
+  ] },
+  { group: "Produktion", items: [
+    { id: "shorts", label: "Shorts-Standards", icon: Smartphone, hint: "Socials, Animation" },
+  ] },
+  { group: "Stimmen", items: [
+    { id: "ki-stimme", label: "KI-Stimme", icon: AudioLines, hint: "Chatterbox, ElevenLabs" },
+    { id: "stimmen", label: "Eigene Stimmen", icon: Mic, hint: "Stimmklon" },
+  ] },
+];
+const IDS = NAV.flatMap((g) => g.items.map((i) => i.id));
+const ALIAS = { konten: "youtube" };
+const initialTab = (q) => {
+  const b = ALIAS[q?.bereich] || q?.bereich;
+  if (IDS.includes(b)) return b;
+  if (q?.tiktok || q?.tiktok_error) return "tiktok";
+  return "youtube";
+};
 
 const YT_CATEGORIES = [
   ["20", "Gaming"],
@@ -69,21 +94,51 @@ export default function Accounts({ query }) {
       await api.saveSettings({ [section]: { [key]: value } });
     });
 
+  const [tab, setTab] = useState(() => initialTab(query));
+  useEffect(() => { if (query?.bereich) setTab(initialTab(query)); }, [query?.bereich]); // eslint-disable-line react-hooks/exhaustive-deps
+  const choose = (id) => {
+    setTab(id);
+    window.history.replaceState(null, "", `#/einstellungen?bereich=${id}`);
+    document.querySelector(".main")?.scrollTo({ top: 0 });
+  };
+
   if (!data) return <div className="page muted">Lade …</div>;
   const { youtube: yt, tiktok: tt, settings } = data;
   const ttOptions = creator?.privacy_level_options || Object.keys(TT_PRIVACY);
 
   return (
-    <div className="page narrow">
+    <div className="page">
       <header className="page-head">
-        <h1>Konten</h1>
-        <p className="muted">Verbinde YouTube und TikTok, damit freigegebene Clips automatisch hochgeladen werden. Zugangsdaten bleiben auf diesem PC (Ordner data\secrets).</p>
+        <h1>Einstellungen</h1>
+        <p className="muted">Zugangsdaten bleiben auf diesem PC (Ordner data\secrets).</p>
       </header>
+      <div className="settings-layout">
+        <nav className="settings-side">
+          {NAV.map((g) => (
+            <div key={g.group} className="settings-group">
+              <div className="settings-group-label">{g.group}</div>
+              {g.items.map(({ id, label, platform, icon: Icon, hint }) => {
+                const acc = platform && data[platform];
+                return (
+                  <button key={id} className={`settings-item ${tab === id ? "active" : ""}`} onClick={() => choose(id)}>
+                    {platform ? <PlatformIcon platform={platform} size={18} /> : <Icon size={16} />}
+                    <span className="settings-item-text">
+                      <span>{label}</span>
+                      <span className="settings-item-hint">{acc ? (acc.connected ? "verbunden" : "nicht verbunden") : hint}</span>
+                    </span>
+                    {acc && <span className={`settings-dot ${acc.connected ? "ok" : ""}`} />}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+        <div className="settings-main">
       {error && <div className="banner error">{error}</div>}
       {notice && <div className="banner ok">{notice}</div>}
 
       {/* ---------------- YouTube ---------------- */}
-      <section className="card account-card">
+      {tab === "youtube" && <section className="card account-card">
         <div className="account-head">
           <PlatformIcon platform="youtube" size={40} />
           <div>
@@ -159,10 +214,10 @@ export default function Accounts({ query }) {
         {yt.connected && (
           <button className="btn ghost sm danger" onClick={() => act(api.youtubeDisconnect, "YouTube getrennt.")}><Unplug size={14} />YouTube trennen</button>
         )}
-      </section>
+      </section>}
 
       {/* ---------------- TikTok ---------------- */}
-      <section className="card account-card">
+      {tab === "tiktok" && <section className="card account-card">
         <div className="account-head">
           <PlatformIcon platform="tiktok" size={40} />
           <div>
@@ -225,10 +280,13 @@ export default function Accounts({ query }) {
         {tt.connected && (
           <button className="btn ghost sm danger" onClick={() => act(api.tiktokDisconnect, "TikTok getrennt.")}><Unplug size={14} />TikTok trennen</button>
         )}
-      </section>
+      </section>}
 
-      <ShortsSettings data={data} onReload={load} />
-      <VoiceSettings data={data} onReload={load} />
+      {tab === "shorts" && <ShortsSettings data={data} onReload={load} />}
+      {tab === "ki-stimme" && <VoiceSettings data={data} onReload={load} />}
+      {tab === "stimmen" && <Voices />}
+        </div>
+      </div>
     </div>
   );
 }

@@ -25,21 +25,14 @@ export function ProjectBadge({ status }) {
   return <Badge tone={s.tone} pulse={projectRunning(status) && status !== "wartet"}>{s.label}</Badge>;
 }
 
-export default function Projects() {
-  const [list, setList] = useState(null);
+/** Neue Long-Form-Idee → Projekt anlegen (unter „Neu erstellen“). */
+export function LongFormIdea() {
   const [styles, setStyles] = useState({ styles: [] });
   const [idea, setIdea] = useState("");
   const [minutes, setMinutes] = useState(8);
   const [styleId, setStyleId] = useState("standard");
   const [busy, setBusy] = useState(false);
-
-  const load = useCallback(() => api.projects().then(setList).catch((e) => toast(e.message, "bad")), []);
-  useEffect(() => {
-    load();
-    api.styles().then(setStyles).catch(() => {});
-    const t = setInterval(load, 4000);
-    return () => clearInterval(t);
-  }, [load]);
+  useEffect(() => { api.styles().then(setStyles).catch(() => {}); }, []);
 
   const create = async () => {
     setBusy(true);
@@ -54,59 +47,64 @@ export default function Projects() {
   };
 
   return (
-    <div className="page">
-      <header className="page-head">
-        <h1>Long-Form</h1>
-        <p className="muted">Von der Idee zum fertig geschnittenen YouTube-Video: Skript schreiben lassen, aufnehmen (Versprecher egal) oder die KI-Stimme sprechen lassen – den Schnitt macht Cadence.</p>
-      </header>
+    <section className="card idea-card">
+      <div className="form-section-head"><span className="step-num"><Lightbulb size={14} /></span><h2>Worum geht es?</h2></div>
+      <textarea rows={3} placeholder="z. B. „Diese PS3-Platins musst du vor der Server-Abschaltung noch holen“" value={idea} onChange={(e) => setIdea(e.target.value)} />
+      <div className="idea-row">
+        <label className="field"><span>Ziellänge</span>
+          <div className="range"><input type="range" min="2" max="30" value={minutes} onChange={(e) => setMinutes(e.target.value)} /><strong className="range-value">{minutes}′</strong></div>
+        </label>
+        <label className="field"><span>Stil</span>
+          <select value={styleId} onChange={(e) => setStyleId(e.target.value)}>
+            <option value="standard">Standard{styles.defaults?.long ? ` (${styles.styles.find((s) => s.id === styles.defaults.long)?.name || ""})` : " (keiner)"}</option>
+            {styles.styles.filter((s) => (s.profile || Object.keys(s.aspekte || {}).length || s.schnitt_manuell) && s.format !== "shorts").map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            <option value="keiner">Kein Stilprofil</option>
+          </select>
+        </label>
+        <button className="btn primary lg" disabled={idea.trim().length < 10 || busy} onClick={create}>
+          {busy ? <Loader2 size={17} className="spin" /> : <Sparkles size={17} />}Skript schreiben lassen
+        </button>
+      </div>
+    </section>
+  );
+}
 
-      <section className="card idea-card">
-        <div className="form-section-head"><span className="step-num"><Lightbulb size={14} /></span><h2>Neue Video-Idee</h2></div>
-        <textarea rows={3} placeholder="Worum geht es? z. B. „Diese PS3-Platins musst du vor der Server-Abschaltung noch holen“" value={idea} onChange={(e) => setIdea(e.target.value)} />
-        <div className="idea-row">
-          <label className="field"><span>Ziellänge</span>
-            <div className="range"><input type="range" min="2" max="30" value={minutes} onChange={(e) => setMinutes(e.target.value)} /><strong className="range-value">{minutes}′</strong></div>
-          </label>
-          <label className="field"><span>Stil</span>
-            <select value={styleId} onChange={(e) => setStyleId(e.target.value)}>
-              <option value="standard">Standard{styles.defaults?.long ? ` (${styles.styles.find((s) => s.id === styles.defaults.long)?.name || ""})` : " (keiner)"}</option>
-              {styles.styles.filter((s) => (s.profile || Object.keys(s.aspekte || {}).length || s.schnitt_manuell) && s.format !== "shorts").map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              <option value="keiner">Kein Stilprofil</option>
-            </select>
-          </label>
-          <button className="btn primary lg" disabled={idea.trim().length < 10 || busy} onClick={create}>
-            {busy ? <Loader2 size={17} className="spin" /> : <Sparkles size={17} />}Skript schreiben lassen
-          </button>
-        </div>
-      </section>
+/** Alle Long-Form-Projekte (Tab unter „Videos“). */
+export function ProjectList({ query = "" }) {
+  const [list, setList] = useState(null);
+  const load = useCallback(() => api.projects().then(setList).catch((e) => toast(e.message, "bad")), []);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 4000);
+    return () => clearInterval(t);
+  }, [load]);
+  const q = query.trim().toLowerCase();
+  const shown = (list || []).filter((p) => !q || `${p.title} ${p.idea}`.toLowerCase().includes(q));
 
-      <section className="section">
-        <div className="section-head"><h2>Projekte</h2></div>
-        {list === null ? <div className="skeleton hero-skeleton" /> : list.length === 0 ? (
-          <div className="empty"><Clapperboard size={26} /><div>Noch keine Projekte. Beschreib oben deine erste Video-Idee.</div></div>
-        ) : (
-          <div className="project-list">
-            {list.map((p) => (
-              <a key={p.id} className="project-row card" href={`#/projekt/${p.id}`}>
-                <span className="project-thumb">
-                  {p.output ? <img src={`/api/projects/${p.id}/files/thumbnail.jpg?v=${p.output.rendered_at}`} alt="" /> : <Clapperboard size={20} />}
-                </span>
-                <span className="project-text">
-                  <strong className="ellipsis">{p.title}</strong>
-                  <span className="muted small ellipsis">{p.idea}</span>
-                  {projectRunning(p.status) && <Progress value={p.progress} slim />}
-                </span>
-                <span className="project-meta">
-                  <ProjectBadge status={p.status} />
-                  <span className="muted small">{p.output ? `${Math.round(p.output.duration / 60)} min` : `Ziel ${p.target_minutes} min`} · {p.material?.mode === "stimme" ? "KI-Stimme" : "Aufnahme"}</span>
-                </span>
-              </a>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <Voices />
+  if (list === null) return <div className="skeleton hero-skeleton" />;
+  if (list.length === 0) return (
+    <div className="empty"><Clapperboard size={26} /><div>Noch keine Long-Form-Projekte.</div>
+      <button className="btn primary" onClick={() => go("/neu?art=long")}><Plus size={16} />Erstes Long-Form-Video</button></div>
+  );
+  return (
+    <div className="project-list">
+      {shown.length === 0 && <div className="empty-small">Nichts gefunden.</div>}
+      {shown.map((p) => (
+        <a key={p.id} className="project-row card" href={`#/projekt/${p.id}`}>
+          <span className="project-thumb">
+            {p.output ? <img src={`/api/projects/${p.id}/files/thumbnail.jpg?v=${p.output.rendered_at}`} alt="" /> : <Clapperboard size={20} />}
+          </span>
+          <span className="project-text">
+            <strong className="ellipsis">{p.title}</strong>
+            <span className="muted small ellipsis">{p.idea}</span>
+            {projectRunning(p.status) && <Progress value={p.progress} slim />}
+          </span>
+          <span className="project-meta">
+            <ProjectBadge status={p.status} />
+            <span className="muted small">{p.output ? `${Math.round(p.output.duration / 60)} min` : `Ziel ${p.target_minutes} min`} · {p.material?.mode === "stimme" ? "KI-Stimme" : "Aufnahme"}</span>
+          </span>
+        </a>
+      ))}
     </div>
   );
 }
@@ -148,7 +146,8 @@ function ProviderBadge({ provider }) {
   return provider === "elevenlabs" ? <Badge tone="info">ElevenLabs</Badge> : <Badge>Chatterbox · lokal</Badge>;
 }
 
-function Voices() {
+/** Eigene Stimmen (Klone) – unter „Einstellungen → Eigene Stimmen“. */
+export function Voices() {
   const [data, setData] = useState(null);
   const [adding, setAdding] = useState(false);
   const empty = { name: "Meine Stimme", source: "", start: 0, duration: 30, consent: false, provider: "chatterbox" };
@@ -182,7 +181,7 @@ function Voices() {
   return (
     <section className="section">
       <div className="section-head">
-        <h2>Stimmen</h2>
+        <h2>Eigene Stimmen</h2>
         {!adding && <button className="btn sm" onClick={() => setAdding(true)}><Plus size={14} />Stimme klonen</button>}
       </div>
       {data && !data.available && <div className="banner error">Die lokale Sprachausgabe ist nicht installiert (.venv-tts fehlt). Siehe README → KI-Stimme.</div>}
@@ -191,10 +190,10 @@ function Voices() {
         <div className="card form-section">
           <div className="segmented wide">
             <button className={form.provider === "chatterbox" ? "active" : ""} onClick={() => setForm({ ...form, provider: "chatterbox", duration: Math.min(form.duration, 30) })}><Cpu size={15} />Lokal (Chatterbox, kostenlos)</button>
-            <button className={form.provider === "elevenlabs" ? "active" : ""} disabled={!elReady} title={elReady ? "" : "Erst unter Konten mit ElevenLabs verbinden"}
+            <button className={form.provider === "elevenlabs" ? "active" : ""} disabled={!elReady} title={elReady ? "" : "Erst unter Einstellungen → KI-Stimme mit ElevenLabs verbinden"}
               onClick={() => setForm({ ...form, provider: "elevenlabs", duration: Math.max(form.duration, 60) })}><Cloud size={15} />ElevenLabs</button>
           </div>
-          {!elReady && <p className="muted small">ElevenLabs ist noch nicht verbunden – <a className="link inline" href="#/konten">unter Konten den API-Schlüssel eintragen</a>.</p>}
+          {!elReady && <p className="muted small">ElevenLabs ist noch nicht verbunden – <a className="link inline" href="#/einstellungen?bereich=ki-stimme">unter Einstellungen → KI-Stimme den API-Schlüssel eintragen</a>.</p>}
           {form.provider === "elevenlabs" && el.can_clone === false && <div className="hint warn-hint">Dein ElevenLabs-Abo ({el.tier}) enthält keinen Stimmklon. Mindestens das Starter-Abo ist nötig.</div>}
           <p className="muted small">
             Wähle eine Aufnahme, in der du <strong>allein und ohne Musik</strong> sprichst – ruhig und natürlich, so wie in deinen Videos.

@@ -10,11 +10,11 @@ Ablauf: **Ziel → Material → Rohschnitt → Gestaltung ⇄ Vorschau → Final
 1. **Ziel:** Piece-Datei aus `system/templates/piece.md` in `content/pieces/` anlegen. Format, Ziel,
    Hook-Idee, passende Referenzen und Playbook klären (ein, zwei Fragen – Rest aus dem Ordner).
 2. **Material:** Rohvideo in Cadence (Neues Video: PC, Upload oder YouTube-Link mit Rechte-Bestätigung).
-   Shorts: Layout, Stil, Retention-Optionen wählen. Long-Form: Projekt mit Skript/Aufnahme.
-3. **Rohschnitt:** Cadence-Vorschläge (Clips + Hooks) prüfen – stimmen Story, Hook, Ende? Pro Clip das **Storyboard** in Cadence öffnen (Einstellungen, Schnitte, Zooms, Hook) – erst bei „Passt“ rendern.
-   **Freigabe durch mich.**
-4. **Gestaltung ⇄ Vorschau:** Hook-Text, Schlüsselwörter, Bait-Hook im Clip-Editor anpassen, rendern,
-   ansehen. Feedback als „Stelle – Beobachtung – Wunsch“. Einzelfall → Piece; allgemein → Playbook.
+   Shorts: Schritt 1 sucht nur die besten Stellen (Anzahl Clips, KI). Long-Form: Projekt mit Skript/Aufnahme.
+3. **Rohschnitt:** Cadence-Vorschläge prüfen – stimmen Story, Hook, Ende? Pro Clip im **Clip-Studio** Schritt
+   „Zuschnitt“ (Ausschnitt, Einstieg) und „Caption & Titel“ mit der Live-Vorschau abstimmen. **Freigabe durch mich.**
+4. **Gestaltung ⇄ Live-Vorschau:** Layout (Maske), Untertitel (KI-Prüfung läuft automatisch), B-Roll, Feinschliff im
+   Clip-Studio – live ansehen, erst im letzten Schritt rendern. Feedback als „Stelle – Beobachtung – Wunsch“. Einzelfall → Piece; allgemein → Playbook.
    **Freigabe durch mich.**
 5. **Final & Veröffentlichung:** Clips freigeben, in der Planung einplanen. Echter Upload nur mit Okay.
    Links und Datum ins Piece.

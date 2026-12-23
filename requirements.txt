@@ -16,4 +16,5 @@ transformers>=4.45
 rapidfuzz>=3.0
 num2words>=0.5
 yt-dlp[default]>=2026.12
+pillow>=11               # Caption als Bild (Schrift, Kasten, Emojis)
 fonttools>=4.50          # Wortbreiten für Untertitel (Stil „bunt“)

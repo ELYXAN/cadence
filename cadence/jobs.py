@@ -21,7 +21,7 @@ from .transcribe import transcribe
 
 RUNNING = {"wartet", "transkribiert", "sucht clips", "rendert"}
 EDITABLE_CLIP_FIELDS = {"title", "description", "hashtags", "start", "end", "status", "hook", "hook_text",
-                        "emphasis", "teaser", "teaser_aus", "teaser_manuell", "hook_text_manuell", "motion", "broll"}
+                        "emphasis", "teaser", "teaser_aus", "teaser_manuell", "broll"}
 CLIP_STATES = {"vorgeschlagen", "gerendert", "freigegeben", "verworfen"}
 
 
@@ -36,7 +36,8 @@ class JobManager:
         self.lock = threading.RLock()
         self.tasks: queue.Queue = queue.Queue()
         self.current: str | None = None
-        self._recover_interrupted()
+        if not config.TEST_SERVER:
+            self._recover_interrupted()
         threading.Thread(target=self._worker, name="cadence-worker", daemon=True).start()
 
     # ------------------------------------------------------------------ Dateien
@@ -100,6 +101,7 @@ class JobManager:
                 clips = self._clips(d)
                 meta["clip_count"] = len(clips)
                 meta["approved_count"] = sum(c.get("status") == "freigegeben" for c in clips)
+                meta["open_count"] = sum(c.get("status") in ("vorgeschlagen", "gerendert") for c in clips)
                 jobs.append(meta)
         return sorted(jobs, key=lambda m: m.get("created", ""), reverse=True)
 
@@ -188,18 +190,6 @@ class JobManager:
         self._log(job_id, f"Stil geändert: {sid}")
         return self.get_job(job_id, log_lines=0)
 
-    def suggest_motion(self, job_id: str, clip_id: int) -> dict:
-        """KI schlägt Motion Graphics für einen bestehenden Clip vor (kleiner Claude-Aufruf)."""
-        from . import motion
-        from .transcribe import all_words
-        d = self.job_dir(job_id)
-        tr = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
-        clip = next((c for c in self._clips(d) if c["id"] == clip_id), None)
-        if clip is None:
-            raise JobError(f"Clip {clip_id} nicht gefunden")
-        m = motion.suggest(clip, all_words(tr))
-        return self.update_clip(job_id, clip_id, {"motion": m})
-
     def suggest_broll(self, job_id: str, clip_id: int) -> dict:
         """KI sucht Stellen für B-Roll-Einblendungen. Bestehende aktive Einblendungen bleiben, alte Vorschläge
         werden ersetzt."""
@@ -218,6 +208,28 @@ class JobManager:
         keep = [b for b in (clip.get("broll") or []) if b.get("status") == "aktiv"]
         self._log(job_id, f"B-Roll-Vorschläge für #{clip_id}: {len(new)}")
         return self.update_clip(job_id, clip_id, {"broll": keep + new})
+
+    def suggest_texts(self, job_id: str, clip_id: int) -> dict:
+        """KI-Ideen für Caption und Titel; bleiben am Clip gespeichert, bis neue geholt werden."""
+        from . import caption
+        from .transcribe import all_words
+        d = self.job_dir(job_id)
+        meta = self._read_meta(d)
+        clip = self._clip(d, clip_id)
+        tr = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
+        try:
+            ideas = caption.suggest(clip, all_words(tr), meta.get("backend") or "claude", meta.get("llm_model"),
+                                    styles.resolve(meta.get("style_id")))
+        except Exception as exc:
+            raise JobError(f"KI-Vorschlag fehlgeschlagen: {exc}")
+        with self.lock:
+            clips = self._clips(d)
+            for c in clips:
+                if c["id"] == clip_id:
+                    c["text_ideen"] = ideas
+            pipeline.save_clips(d, clips)
+        self._log(job_id, f"Caption-/Titel-Ideen für #{clip_id}: {len(ideas['captions'])}/{len(ideas['titel'])}")
+        return ideas
 
     # ------------------------------------------------------------------ Untertitel-Korrekturen
 
@@ -305,28 +317,105 @@ class JobManager:
         return [{"start": round(s["start"], 2), "end": round(s["end"], 2), "text": s["text"].strip()}
                 for s in segs if s["end"] > start and s["start"] < end and s["text"].strip()]
 
-    def storyboard(self, job_id: str, clip_id: int) -> dict:
-        """Schnittplan + Standbilder eines Clips (ohne Rendern, ohne KI). Siehe storyboard.py."""
-        from . import accounts, storyboard
-        from .transcribe import all_words
+    # ------------------------------------------------------------------ Clip-Studio: Look und Vorschau
 
+    def _ensure_mask(self, d: Path, meta: dict, log=print) -> dict:
+        """Jobs ohne Maske bekommen das Startformat (Facecam oben, Spiel unten; ohne Facecam ganzes Bild)."""
+        from . import look
+        kind = "auto" if meta.get("layout") in ("gaming", "mask", None) else ("center" if meta.get("layout") in ("face", "center") else "fit")
+        mask = look.preset_mask(kind, Path(meta["video"]), look.first_clip_time(d))
+        stored = look.store_mask(d, mask, "mask")
+        log(f"Startformat: {mask['name']}")
+        return self._set(d.name, mask=stored, layout="mask")
+
+    def preview(self, job_id: str, clip_id: int) -> dict:
+        from . import preview
+        from .transcribe import all_words
         d = self.job_dir(job_id)
         meta = self._read_meta(d)
-        clip = next((c for c in self._clips(d) if c["id"] == clip_id), None)
-        if clip is None:
-            raise JobError(f"Clip {clip_id} nicht gefunden")
+        if meta.get("status") in RUNNING and not (d / "clips.json").exists():
+            raise JobError("Die KI sucht noch die besten Stellen – bitte kurz warten.")
+        if not meta.get("mask"):
+            meta = self._ensure_mask(d, meta, log=lambda m: self._log(job_id, m))
+        clip = self._clip(d, clip_id)
         tr = d / "transcript.json"
         if not tr.exists():
-            raise JobError("Noch kein Transkript – bitte warten, bis die Vorschläge da sind.")
+            raise JobError("Noch kein Transkript.")
         words = pipeline.mark_loud_words(all_words(json.loads(tr.read_text(encoding="utf-8"))), d / "audio.json")
-        shorts = accounts.load_settings()["shorts"]
-        opts = meta.get("shorts_opts") or {k: shorts[k] for k in ("hook_text", "teaser", "jumpcuts", "progress_bar", "motion")}
-        try:
-            return storyboard.build(d, Path(meta["video"]), clip, words, meta["layout"], opts, self._cut_style(meta),
-                                    facecam=meta.get("facecam"), audio_track=meta.get("render_track"),
-                                    log=lambda m: self._log(job_id, m), mask=self._mask(d, meta))
-        except FileNotFoundError as exc:
-            raise JobError(f"Datei fehlt: {exc}")
+        return preview.build(d, meta, clip, words)
+
+    def set_look(self, job_id: str, patch: dict, clip_id: int | None = None) -> dict:
+        """Look fürs ganze Video (clip_id=None) oder nur für einen Clip ändern. Gerenderte Clips → „geändert“."""
+        from . import look
+        part = look.clean_patch(patch)
+        with self.lock:
+            d = self.job_dir(job_id)
+            meta = self._read_meta(d)
+            clips = self._clips(d)
+            if clip_id is None:
+                self._set(job_id, look=look.merge(meta.get("look"), part))
+                hit = clips
+            else:
+                c = next((c for c in clips if c["id"] == clip_id), None)
+                if c is None:
+                    raise JobError(f"Clip {clip_id} nicht gefunden")
+                keep_mask = (c.get("look") or {}).get("mask")
+                c["look"] = look.merge({k: v for k, v in (c.get("look") or {}).items() if k != "mask"}, part)
+                if keep_mask:
+                    c["look"]["mask"] = keep_mask
+                if not c["look"]:
+                    c.pop("look")
+                hit = [c]
+            for c in hit:
+                if c.get("datei"):
+                    c["veraendert"] = True
+            pipeline.save_clips(d, clips)
+        return {"ok": True}
+
+    def set_mask(self, job_id: str, mask_id: str | None = None, preset: str | None = None,
+                 clip_id: int | None = None, reset: bool = False) -> dict:
+        """Maske fürs Video oder nur für einen Clip wählen (Kopie samt Bildern in den Jobordner)."""
+        from . import look, masks
+        with self.lock:
+            d = self.job_dir(job_id)
+            meta = self._read_meta(d)
+            clips = self._clips(d)
+            folder = "mask" if clip_id is None else f"mask-c{clip_id}"
+            stored = None
+            if not reset:
+                shutil.rmtree(d / folder, ignore_errors=True)
+                try:
+                    if mask_id:
+                        stored = masks.snapshot(mask_id, d / folder)
+                    elif preset in look.PRESETS:
+                        stored = look.store_mask(d, look.preset_mask(preset, Path(meta["video"]), look.first_clip_time(d)), folder)
+                    else:
+                        raise JobError("Bitte eine Maske oder ein Startformat wählen.")
+                except masks.MaskError as exc:
+                    raise JobError(str(exc))
+            if clip_id is None:
+                self._set(job_id, mask=stored, layout="mask")
+                hit = [c for c in clips if not (c.get("look") or {}).get("mask")]
+            else:
+                c = next((c for c in clips if c["id"] == clip_id), None)
+                if c is None:
+                    raise JobError(f"Clip {clip_id} nicht gefunden")
+                lk = dict(c.get("look") or {})
+                if stored:
+                    lk["mask"] = stored
+                else:
+                    lk.pop("mask", None)
+                    shutil.rmtree(d / folder, ignore_errors=True)
+                if lk:
+                    c["look"] = lk
+                else:
+                    c.pop("look", None)
+                hit = [c]
+            for c in hit:
+                if c.get("datei"):
+                    c["veraendert"] = True
+            pipeline.save_clips(d, clips)
+        return {"ok": True}
 
     def restart(self, job_id: str) -> None:
         self._set(job_id, status="wartet", stage="In der Warteschlange", error=None)
@@ -365,20 +454,21 @@ class JobManager:
                     patch[key] = round(float(patch[key]), 2)
                     if patch[key] != clip.get(key):
                         clip["veraendert"] = True
+            if "hook_text" in patch:
+                from . import caption
+                patch["hook_text"] = caption.clean_text(patch["hook_text"])
+            if "title" in patch and not str(patch["title"] or "").strip():
+                raise JobError("Der Titel darf nicht leer sein.")
+            if isinstance(patch.get("emphasis"), str):
+                patch["emphasis"] = [e.strip() for e in patch["emphasis"].split(",") if e.strip()]
             for key in ("hook_text", "emphasis", "teaser", "teaser_aus"):
                 if key in patch and patch[key] != clip.get(key):
-                    clip["veraendert"] = True  # sichtbare Änderung → neu rendern
-            if "motion" in patch:
-                from . import motion
-                patch["motion"] = motion.clean(patch["motion"])
-                clip["veraendert"] = True
+                    clip["veraendert"] = True  # sichtbare Änderung → neu rendern (Titel, Status usw. nicht)
             if "broll" in patch:
                 from . import broll
                 patch["broll"] = broll.clean(patch["broll"])
                 if patch["broll"] != clip.get("broll"):
                     clip["veraendert"] = True
-            if isinstance(patch.get("emphasis"), str):
-                patch["emphasis"] = [e.strip() for e in patch["emphasis"].split(",") if e.strip()]
             if patch.get("start", clip["start"]) >= patch.get("end", clip["end"]):
                 raise JobError("Start muss vor dem Ende liegen")
             clip.update(patch)
@@ -478,27 +568,12 @@ class JobManager:
                 style=styles.resolve(meta.get("style_id")))
             pipeline.save_clips(d, clips)
 
-        # Untertitel im Satzzusammenhang prüfen (Hörfehler, Spielnamen) – bevor Storyboard/Render sie nutzen
-        if meta.get("backend") in ("claude", "openai"):
-            from . import korrektur
-            self._set(job_id, stage="KI prüft die Untertitel", progress=0.56)
-            try:
-                korrektur.check_clips(d, pipeline.load_clips(d), backend=meta["backend"], model=meta.get("llm_model"), log=log)
-                transcript = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
-            except Exception as exc:  # Korrektur ist ein Extra – der Job läuft auch ohne weiter
-                log(f"Untertitel-Prüfung übersprungen: {exc}")
-
-        if meta.get("auto_render", True):
-            self._set(job_id, status="rendert", stage=f"{len(clips)} Clips werden gerendert", progress=0.6)
-            with self.lock:
-                clips = pipeline.load_clips(d)
-            pipeline.render_clips(d, video, clips, transcript, layout=meta["layout"], facecam=meta.get("facecam"),
-                                  log=log, progress=self._progress(job_id, 0.6, 0.4),
-                                  audio_track=meta.get("render_track"), sub_style=self._sub_style(meta), cut_style=self._cut_style(meta),
-                                  opts=meta.get("shorts_opts"), mask=self._mask(d, meta))
-            self._set(job_id, status="fertig", stage="Fertig – Clips prüfen und freigeben", progress=1.0)
-        else:
-            self._set(job_id, status="fertig", stage="Vorschläge bereit – Storyboards prüfen, dann rendern", progress=1.0)
+        # Schritt 1 sucht nur die besten Stellen. Alles Weitere (Maske, Untertitel inkl. KI-Prüfung, Schnitt, Extras)
+        # passiert im Clip-Studio mit Live-Vorschau; gerendert wird erst dort (decisions/2026-12-19-clip-studio-live).
+        if not meta.get("mask"):
+            self._set(job_id, stage="Startformat wird erkannt (Facecam oben, Spiel unten)", progress=0.97)
+            self._ensure_mask(d, meta, log=log)
+        self._set(job_id, status="fertig", stage="Vorschläge bereit – im Clip-Studio bearbeiten", progress=1.0)
 
     @staticmethod
     def _mask(d: Path, meta: dict) -> dict | None:
@@ -526,16 +601,32 @@ class JobManager:
         return styles.cut_params(styles.resolve(meta.get("style_id")))
 
     def _run_render(self, job_id: str, clip_ids: list[int] | None) -> None:
+        from . import look
         d = self.job_dir(job_id)
         meta = self._read_meta(d)
-        transcript = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
+        if not meta.get("mask"):
+            meta = self._ensure_mask(d, meta, log=lambda m: self._log(job_id, m))
         with self.lock:
             clips = pipeline.load_clips(d)
-        n = len(clip_ids) if clip_ids else len(clips)
+        todo = [c for c in clips if (not clip_ids or c["id"] in clip_ids) and c.get("status") != "verworfen"]
+        n = len(todo)
+        # Untertitel spätestens jetzt von der KI prüfen lassen (nur Clips, die noch nicht geprüft sind)
+        if meta.get("backend") in ("claude", "openai") and todo:
+            from . import korrektur
+            data = korrektur.load(d)
+            if not all(korrektur._covered(data, c) for c in todo):
+                self._set(job_id, status="rendert", stage="KI prüft die Untertitel", progress=0.0)
+                try:
+                    korrektur.check_clips(d, todo, backend=meta["backend"], model=meta.get("llm_model"),
+                                          log=lambda m: self._log(job_id, m))
+                except Exception as exc:  # Extra – Rendern läuft auch ohne
+                    self._log(job_id, f"Untertitel-Prüfung übersprungen: {exc}")
+        transcript = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
         self._set(job_id, status="rendert", stage=f"{n} Clip(s) werden gerendert", progress=0.0)
         pipeline.render_clips(d, Path(meta["video"]), clips, transcript, layout=meta["layout"],
                               facecam=meta.get("facecam"), only_ids=set(clip_ids) if clip_ids else None,
                               log=lambda m: self._log(job_id, m), progress=self._progress(job_id, 0.0, 1.0),
                               audio_track=meta.get("render_track"), sub_style=self._sub_style(meta), cut_style=self._cut_style(meta),
-                              opts=meta.get("shorts_opts"), mask=self._mask(d, meta))
+                              opts=meta.get("shorts_opts"), mask=self._mask(d, meta),
+                              look_for=lambda c: look.effective(d, meta, c))
         self._set(job_id, status="fertig", stage="Fertig – Clips prüfen und freigeben", progress=1.0)

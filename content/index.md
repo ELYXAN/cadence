@@ -15,7 +15,7 @@ liegt in der App Cadence (`README.md`).
 **Ziel → Material → Rohschnitt → Gestaltung ⇄ Vorschau → Final → Veröffentlichung → Auswertung**
 
 - Freigaben durch mich: nach dem **Rohschnitt** (stimmt die Story?) und nach der **Vorschau** (passt die Gestaltung?).
-- Billig korrigieren, teuer rendern: erst Text/Storyboard und Standbilder abstimmen, dann rendern.
+- Billig korrigieren, teuer rendern: erst im Clip-Studio mit der Live-Vorschau abstimmen, dann rendern.
 - Feedback immer als **Stelle, Beobachtung, Wunsch** („0:17 – Karte verdeckt Kinn – über den Kopf setzen“).
 - Details: [[skills/piece-produzieren/SKILL|Skill piece-produzieren]].
 
