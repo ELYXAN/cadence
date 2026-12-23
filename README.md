@@ -37,6 +37,8 @@ Außerdem nötig:
 
 ## Weboberfläche (empfohlen)
 
+**Als Programm installieren** (ohne Entwicklungsumgebung): `docs/INSTALLATION.md`; Installer bauen: `docs/INSTALLER.md`.
+
 Doppelklick auf **`Cadence starten.cmd`**. Beim ersten Start wird die Oberfläche gebaut, dann
 öffnet sich der Browser auf http://localhost:8000. Alternativ:
 

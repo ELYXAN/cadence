@@ -399,7 +399,10 @@ def _hook_text(path: Path, log) -> str:
 
     global _whisper
     if "_whisper" not in globals() or _whisper is None:
-        _whisper = WhisperModel("large-v3-turbo", device="cuda", compute_type="float16")
+        try:
+            _whisper = WhisperModel("large-v3-turbo", device="cuda", compute_type="float16")
+        except Exception:  # keine NVIDIA-Karte
+            _whisper = WhisperModel("large-v3-turbo", device="cpu", compute_type="int8")
     raw = subprocess.run([config.ffmpeg_bin(), "-nostdin", "-loglevel", "error", "-t", "12", "-i", str(path),
                           "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], capture_output=True, timeout=60).stdout
     audio = np.frombuffer(raw, np.int16).astype(np.float32) / 32768
