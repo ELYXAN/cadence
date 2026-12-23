@@ -1,4 +1,4 @@
-import { CalendarClock, Clapperboard, LayoutDashboard, Library, Palette, PanelsTopLeft, Plus, Settings, SquareDashed } from "lucide-react";
+import { CalendarClock, ChartLine, Clapperboard, LayoutDashboard, Library, Palette, PanelsTopLeft, Plus, Settings, SquareDashed } from "lucide-react";
 import { go } from "../router.js";
 import Logo from "./Logo.jsx";
 import { isRunning } from "./Status.jsx";
@@ -13,6 +13,7 @@ const MAIN = [
   { view: "videos", href: "#/videos", label: "Videos", icon: Clapperboard, also: ["job", "project"] },
   { view: "studio", href: "#/studio", label: "Clip-Studio", icon: PanelsTopLeft, also: ["studio-entry"] },
   { view: "plan", href: "#/plan", label: "Planung", icon: CalendarClock },
+  { view: "lernen", href: "#/analyse", label: "Analyse", icon: ChartLine },
 ];
 const DESIGN = [
   { view: "styles", href: "#/stil", label: "Stile", icon: Palette },

@@ -3,7 +3,7 @@ import { CalendarPlus, ChevronLeft, ChevronRight, Clock, ExternalLink, GripVerti
 import { api, toLocalInput } from "../api.js";
 import { thumbUrl } from "./Sidebar.jsx";
 import { DatePicker, DateTimePicker, TimePicker } from "./Pickers.jsx";
-import { PlatformIcon, PostBadge } from "./Status.jsx";
+import { PLATFORM_IDS, PLATFORM_NAME, PlatformIcon, PostBadge } from "./Status.jsx";
 
 // ---------------------------------------------------------------- Datums-Helfer (lokale Zeit)
 const pad = (n) => String(n).padStart(2, "0");
@@ -21,7 +21,6 @@ const isRemoteYt = (p) => p.status === "bei youtube geplant" && p.platform === "
 // Kann Cadence den Termin verschieben oder zurücknehmen?
 export const editable = (p, accounts) => MOVABLE.includes(p.status) || (isRemoteYt(p) && !!accounts?.youtube?.can_manage);
 const isError = (p) => p.status === "fehler" || p.status === "verpasst";
-const PLATFORM_NAME = { youtube: "YouTube", tiktok: "TikTok" };
 
 function daysFor(mode, cursor) {
   if (mode === "woche") {
@@ -54,7 +53,7 @@ function rangeLabel(mode, days, cursor) {
 export default function ContentCalendar({ posts, unplanned, jobName, accounts, defaultTime, act }) {
   const [mode, setMode] = useState(() => localStorage.getItem("cadence.cal.mode") || "monat");
   const [cursor, setCursor] = useState(() => startOfDay(new Date()));
-  const [filter, setFilter] = useState({ youtube: true, tiktok: true });
+  const [filter, setFilter] = useState(() => Object.fromEntries(PLATFORM_IDS.map((p) => [p, true])));
   const [over, setOver] = useState(null);
   const [dragKind, setDragKind] = useState(null);
   const [overSide, setOverSide] = useState(false);
@@ -138,7 +137,7 @@ export default function ContentCalendar({ posts, unplanned, jobName, accounts, d
           </div>
           <div className="cal-tools">
             <div className="cal-legend">
-              {["youtube", "tiktok"].map((p) => (
+              {PLATFORM_IDS.map((p) => (
                 <button key={p} className={`legend-item ${filter[p] ? "" : "off"}`} onClick={() => setFilter({ ...filter, [p]: !filter[p] })} title={`${PLATFORM_NAME[p]} ein-/ausblenden`}>
                   <span className={`legend-dot ${p}`} />{PLATFORM_NAME[p]}
                 </button>
@@ -245,7 +244,7 @@ export default function ContentCalendar({ posts, unplanned, jobName, accounts, d
 }
 
 const defaultPlatforms = (accounts) => {
-  const connected = ["youtube", "tiktok"].filter((p) => accounts?.[p]?.connected);
+  const connected = PLATFORM_IDS.filter((p) => accounts?.[p]?.connected);
   return connected.length ? connected : ["youtube"];
 };
 
@@ -390,7 +389,7 @@ function PlanDialog({ draft, setDraft, accounts, act, jobName }) {
           <div className="field"><span>Uhrzeit</span><TimePicker value={draft.time} onChange={(time) => setDraft({ ...draft, time })} /></div>
         </div>
         <div className="platform-pick">
-          {["youtube", "tiktok"].map((p) => (
+          {PLATFORM_IDS.map((p) => (
             <label key={p} className={`platform-option ${draft.platforms.includes(p) ? "active" : ""}`}>
               <input type="checkbox" checked={draft.platforms.includes(p)} onChange={() => toggle(p)} />
               <PlatformIcon platform={p} />
@@ -402,7 +401,7 @@ function PlanDialog({ draft, setDraft, accounts, act, jobName }) {
           ))}
         </div>
         <div className="hint">
-          YouTube: Das Video wird sofort hochgeladen und von YouTube zum Termin veröffentlicht. TikTok: Cadence lädt zum Termin hoch.
+          YouTube: Das Video wird sofort hochgeladen und von YouTube zum Termin veröffentlicht. TikTok, Instagram und Facebook: Cadence lädt zum Termin hoch, PC und Cadence müssen dann laufen.
         </div>
         <div className="actions-end">
           <button className="btn ghost" onClick={() => setDraft(null)}>Abbrechen</button>

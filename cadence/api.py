@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import accounts, config, tiktok, youtube
+from . import accounts, config, lernen, meta, tiktok, youtube
 from . import llm as llm_mod
 from .jobs import JobError, JobManager
 from .posts import PostError, PostManager
@@ -63,6 +63,8 @@ def _startup() -> None:
     jobs()
     posts()
     projects()
+    if not config.TEST_SERVER:
+        lernen.start_background()
 
 
 def _err(exc: Exception, code: int = 400) -> HTTPException:
@@ -198,6 +200,7 @@ def suggest_texts(job_id: str, clip_id: int):
 class CorrectionIn(BaseModel):
     falsch: str
     richtig: str
+    stelle: float | None = None    # Startzeit: nur dieses Vorkommen (sonst alle im Clip)
 
 
 @app.get("/api/jobs/{job_id}/clips/{clip_id}/corrections")
@@ -219,7 +222,7 @@ def check_clip_corrections(job_id: str, clip_id: int):
 @app.post("/api/jobs/{job_id}/clips/{clip_id}/corrections")
 def add_clip_correction(job_id: str, clip_id: int, body: CorrectionIn):
     try:
-        return jobs().add_correction(job_id, clip_id, body.falsch, body.richtig)
+        return jobs().add_correction(job_id, clip_id, body.falsch, body.richtig, body.stelle)
     except JobError as exc:
         raise _err(exc)
 
@@ -372,6 +375,48 @@ def clip_mask(job_id: str, clip_id: int, body: JobMaskIn):
         raise _err(exc)
 
 
+class MaskEditIn(BaseModel):
+    mask: dict                      # background + layers aus dem Clip-Studio
+    scope: str = "video"            # "video" = alle Clips, "clip" = nur dieser
+
+
+class MaskTemplateIn(BaseModel):
+    name: str | None = None
+    update: bool = False            # True = bisherige Vorlage überschreiben
+    t: float = 0.0                  # Stelle im Quellvideo (Standbild im Masken-Editor)
+    sub_y: float | None = None
+
+
+@app.put("/api/jobs/{job_id}/clips/{clip_id}/mask")
+def edit_clip_mask(job_id: str, clip_id: int, body: MaskEditIn):
+    try:
+        return jobs().save_mask(job_id, clip_id, body.mask, body.scope)
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/mask/assets")
+async def upload_clip_mask_asset(job_id: str, clip_id: int, request: Request):
+    data = await request.body()
+    if not data:
+        raise HTTPException(400, "Leere Datei")
+    if len(data) > 25 * 1024 * 1024:
+        raise HTTPException(400, "Bild ist zu groß (max. 25 MB).")
+    try:
+        return {"file": jobs().save_mask_asset(job_id, clip_id, request.headers.get("x-filename", "bild.png"), data)}
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/mask/template")
+def clip_mask_template(job_id: str, clip_id: int, body: MaskTemplateIn):
+    """Layout aus dem Clip-Studio als Vorlage (Menü „Masken“) speichern."""
+    try:
+        return jobs().mask_to_template(job_id, clip_id, body.name, body.update, body.t, body.sub_y)
+    except JobError as exc:
+        raise _err(exc)
+
+
 @app.get("/api/jobs/{job_id}/maskfile/{folder}/{name}")
 def job_mask_file(job_id: str, folder: str, name: str):
     try:
@@ -403,6 +448,53 @@ def media_file(path: str):
     if f.suffix.lower() not in MEDIA_EXT or not f.is_file():
         raise HTTPException(404, "Video nicht gefunden")
     return FileResponse(f)
+
+
+# ---------------------------------------------------------------- Analyse (aus eigenen Shorts lernen)
+
+class VorschlagIn(BaseModel):
+    uebernehmen: bool
+    text: str | None = None
+
+
+class RegelIn(BaseModel):
+    aktiv: bool | None = None
+    text: str | None = None
+
+
+def _lernen(fn, *args, **kw) -> dict:
+    try:
+        fn(*args, **kw)
+        return lernen.overview()
+    except lernen.LernError as exc:
+        raise _err(exc)
+
+
+@app.get("/api/lernen")
+def lernen_get():
+    return lernen.overview()
+
+
+@app.post("/api/lernen/{what}")
+def lernen_run(what: str):
+    if what not in ("sync", "analyse"):
+        raise HTTPException(404, "Unbekannte Aktion")
+    return _lernen(lernen.run, what)
+
+
+@app.post("/api/lernen/vorschlaege/{sid}")
+def lernen_decide(sid: str, body: VorschlagIn):
+    return _lernen(lernen.decide, sid, body.uebernehmen, body.text)
+
+
+@app.patch("/api/lernen/regeln/{rid}")
+def lernen_rule(rid: str, body: RegelIn):
+    return _lernen(lernen.set_rule, rid, body.aktiv, body.text)
+
+
+@app.delete("/api/lernen/regeln/{rid}")
+def lernen_rule_delete(rid: str):
+    return _lernen(lernen.set_rule, rid, delete=True)
 
 
 # ---------------------------------------------------------------- Masken (eigene Hochformat-Layouts)
@@ -605,13 +697,17 @@ def _platform_err(exc: Exception) -> HTTPException:
 def get_accounts():
     from . import elevenlabs
 
-    return {"youtube": youtube.status(), "tiktok": tiktok.status(), "elevenlabs": elevenlabs.status(),
+    return {"youtube": youtube.status(), "tiktok": tiktok.status(), **meta.status(),
+            "elevenlabs": elevenlabs.status(),
             "settings": accounts.load_settings()}
 
 
 @app.put("/api/settings")
 def put_settings(patch: dict):
-    return accounts.save_settings(patch)
+    saved = accounts.save_settings(patch)
+    if "texte" in patch:
+        jobs().refresh_exports()
+    return saved
 
 
 @app.post("/api/accounts/youtube/client-secret")
@@ -684,6 +780,69 @@ def tiktok_disconnect():
     return tiktok.status()
 
 
+class MetaAppIn(BaseModel):
+    app_id: str
+    app_secret: str
+
+
+class MetaTokenIn(BaseModel):
+    token: str
+
+
+class MetaPageIn(BaseModel):
+    page_id: str
+
+
+@app.put("/api/accounts/meta/app")
+def meta_app(body: MetaAppIn):
+    try:
+        meta.save_app(body.app_id, body.app_secret)
+        return meta.status()
+    except meta.MetaError as exc:
+        raise _platform_err(exc)
+
+
+@app.get("/api/accounts/meta/login")
+def meta_login():
+    try:
+        return RedirectResponse(meta.login_url())
+    except meta.MetaError as exc:
+        raise _platform_err(exc)
+
+
+@app.get("/api/auth/meta/callback")
+def meta_callback(request: Request):
+    try:
+        meta.handle_callback(dict(request.query_params))
+        return RedirectResponse("/#/einstellungen?bereich=instagram&meta=ok")
+    except meta.MetaError as exc:
+        return RedirectResponse(f"/#/einstellungen?bereich=instagram&meta_error={quote(str(exc))}")
+
+
+@app.post("/api/accounts/meta/token")
+def meta_token(body: MetaTokenIn):
+    try:
+        meta.connect_token(body.token)
+        return meta.status()
+    except meta.MetaError as exc:
+        raise _platform_err(exc)
+
+
+@app.put("/api/accounts/meta/page")
+def meta_page(body: MetaPageIn):
+    try:
+        meta.select_page(body.page_id)
+        return meta.status()
+    except meta.MetaError as exc:
+        raise _platform_err(exc)
+
+
+@app.post("/api/accounts/meta/disconnect")
+def meta_disconnect():
+    meta.disconnect()
+    return meta.status()
+
+
 # ---------------------------------------------------------------- Veröffentlichungen
 
 class PostIn(BaseModel):
@@ -749,6 +908,8 @@ def auto_schedule(body: AutoIn):
         for ref in refs:
             todo = [pf for pf in missing if (ref[0], ref[1], pf) not in planned]
             created += posts().auto_schedule([ref], todo, body.times, body.start, body.per_day)
+        if not created:
+            raise PostError("Die übrigen Clips passen nicht auf die gewählten Plattformen (Facebook-Reels: höchstens 90 Sekunden).")
         return created
     except (PostError, ValueError) as exc:
         raise HTTPException(400, str(exc))

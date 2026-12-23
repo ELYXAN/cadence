@@ -3,7 +3,7 @@ import { ArrowRight, CalendarClock, CheckCircle2, Clapperboard, Film, Plus, Send
 import { api } from "../api.js";
 import { go } from "../router.js";
 import { thumbUrl } from "./Sidebar.jsx";
-import { JobBadge, PlatformIcon, PostBadge, Progress, isRunning } from "./Status.jsx";
+import { PLATFORM_IDS, PLATFORM_NAME, JobBadge, PlatformIcon, PostBadge, Progress, isRunning } from "./Status.jsx";
 
 // ---------------------------------------------------------------- Begrüßung
 // Je nach Tageszeit/Wochentag eine zufällige Begrüßung (pro Besuch fest), darunter wechselnde Zeilen:
@@ -75,7 +75,7 @@ export default function Overview({ jobs }) {
   const upcoming = posts.filter((p) => ["geplant", "bei youtube geplant", "lädt hoch"].includes(p.status));
   const published = posts.filter((p) => p.status === "veröffentlicht").length;
   const running = jobs.filter((j) => isRunning(j.status));
-  const notConnected = accounts && ["youtube", "tiktok"].filter((p) => !accounts[p].connected);
+  const notConnected = accounts && PLATFORM_IDS.filter((p) => !accounts[p]?.connected);
   const openClips = jobs.reduce((n, j) => n + (isRunning(j.status) ? 0 : j.open_count || 0), 0);
   const nextPost = [...upcoming].sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at))[0];
   const g = useGreeting({ open: openClips, running: running.length, next: nextPost });
@@ -118,7 +118,7 @@ export default function Overview({ jobs }) {
       {notConnected?.length > 0 && (
         <a className="callout" href={`#/einstellungen?bereich=${notConnected[0]}`}>
           <span>
-            <strong>{notConnected.map((p) => (p === "youtube" ? "YouTube" : "TikTok")).join(" und ")} noch nicht verbunden.</strong>{" "}
+            <strong>{new Intl.ListFormat("de").format(notConnected.map((p) => PLATFORM_NAME[p]))} noch nicht verbunden.</strong>{" "}
             Verbinde deine Konten, damit freigegebene Clips automatisch hochgeladen werden.
           </span>
           <ArrowRight size={16} />

@@ -13,7 +13,8 @@ Alle Koordinaten sind relativ (0..1): src zur Quelle, dst zum 1080×1920-Bild. S
 Auflösung derselben Szene. Gespeichert unter data/masks/<id>/mask.json, Bilder im selben Ordner.
 
 Beim Anlegen eines Jobs wird die Maske samt Bildern in den Job kopiert (`snapshot`): spätere Änderungen an der
-Maske ändern alte Jobs nicht still (siehe Learning zum Stil „Standard“).
+Maske ändern alte Jobs nicht still (siehe Learning zum Stil „Standard“). Die Kopie wird im Clip-Studio (Schritt
+„Layout“) bearbeitet; "angepasst" sagt, ob sie von der Vorlage abweicht. `from_job` macht daraus wieder eine Vorlage.
 """
 from __future__ import annotations
 
@@ -174,8 +175,12 @@ def delete(mask_id: str) -> None:
 
 
 def save_asset(mask_id: str, filename: str, data: bytes) -> str:
-    d = _dir(mask_id)
     _read(mask_id)
+    return store_asset(_dir(mask_id), filename, data)
+
+
+def store_asset(d: Path, filename: str, data: bytes) -> str:
+    """Hochgeladenes Bild unter eindeutigem Namen ablegen (Vorlage oder Masken-Kopie im Job)."""
     ext = Path(filename).suffix.lower()
     if ext not in IMAGE_EXT:
         raise MaskError("Bitte ein Bild wählen (PNG, JPG oder WebP).")
@@ -218,7 +223,27 @@ def snapshot(mask_id: str, target: Path) -> dict:
         if src.exists():
             shutil.copy2(src, target / name)
     (target / "mask.json").write_text(json.dumps(mask, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {**mask, "dir": target.name}
+    return {**mask, "angepasst": False, "dir": target.name}
+
+
+def copy_assets(mask: dict, src: Path, target: Path) -> None:
+    target.mkdir(parents=True, exist_ok=True)
+    for name in _used_assets(mask):
+        if (src / name).is_file() and not (target / name).exists():
+            shutil.copy2(src / name, target / name)
+
+
+def from_job(mask: dict, src: Path, name: str | None = None, mask_id: str | None = None) -> dict:
+    """Layout aus dem Clip-Studio als Vorlage speichern: neu (name) oder in eine vorhandene (mask_id)."""
+    data = {k: mask[k] for k in ("source", "background", "layers", "subtitles") if k in mask}
+    if mask_id:
+        old = _read(mask_id)
+        copy_assets(mask, src, _dir(mask_id))
+        return update(mask_id, {**data, "name": old["name"]})
+    new_id = uuid.uuid4().hex[:10]
+    tpl = {"id": new_id, **clean({**data, "name": name, "art": mask.get("art")}), "created": _now(), "updated": _now()}
+    copy_assets(mask, src, _dir(new_id))
+    return _write(tpl)
 
 
 # ---------------------------------------------------------------- Bilder fürs Bearbeiten

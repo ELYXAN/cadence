@@ -665,6 +665,9 @@ def playbook_block(kind: str) -> str:
 def prompt_block(style: dict | None, kind: str = "shorts") -> str:
     """Abschnitt für die Clip-Auswahl bzw. das Long-Form-Skript: Playbook + Stilprofil + Stil-Baukasten."""
     parts = [playbook_block(kind)]
+    if kind == "shorts":
+        from . import lernen
+        parts.append(lernen.prompt_block())
     if not style or not usable(style):
         return "".join(parts)
     p = style.get("profile") or {}

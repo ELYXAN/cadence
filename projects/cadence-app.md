@@ -2,7 +2,7 @@
 
 ## Current Truth
 - **Ziel:** Lokale App, die aus Langvideos fertige Shorts macht (Clip-Auswahl per Claude, Schnitt,
-  Untertitel, Retention), Long-Form-Videos produziert und nach Freigabe auf YouTube/TikTok postet.
+  Untertitel, Retention), Long-Form-Videos produziert und nach Freigabe auf YouTube/TikTok/Instagram/Facebook postet.
 - **Stand (2026-12-23):** Läuft lokal (`Cadence starten.cmd`, http://localhost:8000). Fertig:
   **Neue Struktur nach Arbeitsablauf** (Neu erstellen · Übersicht · Videos · Clip-Studio · Planung · Gestaltung ·
   Einstellungen, [[decisions/2026-12-19-app-struktur-studio]]). **Import sucht nur die besten Stellen**, alles Weitere im
@@ -20,8 +20,9 @@
   Szene statt Presets; vom User angesehen, „gefällt richtig gut“), **B-Roll-Einblendungen** im Clip-Studio
   (manuell + „KI: Stellen finden“ + **YouTube-Suche mit Abschnitts-Download**; noch nicht vom User getestet), Untertitel-Vorlagen **„Bunt“/„Clean“**, Hooks standardmäßig aus (pro Clip selbst wählen), Motion Graphics und Storyboard **entfernt** (gefielen nicht), Clip-Suche bei
   langen Videos abschnittsweise + Zeitleiste der Clip-Lage. YouTube verbunden mit Testkanal „Vince“
-  (erweiterte Berechtigung); TikTok noch nicht verbunden.
+  (erweiterte Berechtigung); TikTok noch nicht verbunden; Instagram/Facebook eingebaut, noch nicht mit echtem Konto getestet.
 - **Nächste Schritte:**
+  - Analyse: echten Kanal verbinden (vorher „YouTube Analytics API“ aktivieren), Zahlen gegen YouTube Studio prüfen; danach Instagram/TikTok.
   - Clip-Studio mit Live-Vorschau vom User testen lassen (Feedback zu Schritten, Vorschau-Treue, fehlenden Werkzeugen);
     Ideen: Abweichungen Vorschau/Render bei Socials-Icons und Kippen der Bunt-Wörter, Überblendung Einstieg live.
   - Danach Studio-Prinzip für Long-Form (eigene Werkzeuge beim Editing),
@@ -42,6 +43,7 @@
   - Schnitt/Tempo-Werte nach Feedback als Startwerte für den Shorts-Stil setzen.
   - Erster echter Job mit Kilodawe-Material (z. B. „Trophy Hour“) über den Storyboard-Ablauf → Shorts mit
     Twitch-CTA, Ergebnis gegen [[content/playbooks/shorts]] prüfen. (Pokémon-Jobs = nur Technik-Tests.)
+  - Instagram/Facebook verbinden (Meta-App anlegen, `docs/EINRICHTUNG.md`), ersten echten Post gemeinsam prüfen.
   - TikTok verbinden; Socials eintragen und in echtem Job prüfen.
   - Trophy-Job (87 min) mit der neuen abschnittsweisen Suche neu vorschlagen lassen (User: „später“; vorher
     Freigaben zurücknehmen) und echten KI-Lauf prüfen.
@@ -71,3 +73,12 @@
 
 - 2026-12-23 | Schritt „Caption & Titel“ im Clip-Studio: Caption ab dem ersten Bild (Looks „Farbige Wörter“ und „Weißer Kasten“, Farben/Größe/Position/Dauer, pro Video oder Clip), Titel dort änderbar, KI-Ideen für beides; ersetzt den Hook-Text. Referenz „Shorts – Captions“ angelegt. An einer Kopie des Trophy-Jobs gerendert und mit der Vorschau verglichen. Fehler behoben: Titel- oder Statusänderungen markierten gerenderte Clips fälschlich als „geändert“.
 - 2026-12-23 | Kontext sparen: Learnings nach Themen geteilt, Timeline archiviert, Lese-Regel im Skill.
+- 2026-12-23 | Nach User-Test der Captions: Dauer per Griff am Caption-Balken in der Zeitleiste einstellbar (ganz rechts = ganzer Clip).
+- 2026-12-23 | Untertitel von Hand korrigieren: in der Live-Vorschau auf die eingeblendete Zeile klicken und dort ändern/löschen (Wortliste in der Seitenleiste war dem User zu fummelig).
+- 2026-12-23 | Elemente direkt in der Vorschau ziehen: Masken-Ebenen (Schritt „Layout“), Untertitel und Caption (Höhe + Größe an den Ecken); Regler für Größe/Position entfernt.
+- 2026-12-23 | Instagram und Facebook als Upload-Plattformen (gemeinsamer Meta-Login, Einplanen, Kalender, automatisch verteilen); gegen nachgebauten Meta-Server getestet, kein echter Post.
+- 2026-12-23 | Dauer der Socials am Ende in der Zeitleiste ziehen (grüner Balken; über die letzten Sekunden oder als Abspann).
+- 2026-12-23 | Facebook bei den Socials am Ende ergänzt (Icon, Feld in den Shorts-Standards).
+- 2026-12-23 | Schritt „Layout“ ist jetzt der Masken-Editor: Quelle und Short nebeneinander, sofort sichtbar, speichert selbst, Layout als Vorlage sichern; geänderte Vorlagen werden im Studio übernommen (vorher musste man die Maske ab- und wieder anwählen).
+- 2026-12-23 | Eine Beschreibung für alle Videos (Links zu Socials usw.), einzelne Clips können abweichen.
+- 2026-12-23 | Menü „Analyse“: lernt aus den eigenen YouTube-Shorts (Zahlen täglich, Vergleich, KI-Vorschläge, Regeln mit Erfolgskontrolle), mit simuliertem Kanal getestet ([[decisions/2026-12-23-analyse-selbstlernend]]).

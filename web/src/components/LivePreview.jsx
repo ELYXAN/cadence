@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play, SkipBack, Volume2, VolumeX } from "lucide-react";
+import { Check, Pause, Play, SkipBack, Volume2, VolumeX, X } from "lucide-react";
+import { Box, cropColor, snapper } from "./Masks.jsx";
 
 // Live-Vorschau im Clip-Studio: setzt den fertigen Short im Browser zusammen – ohne Rendern.
 // Daten kommen von /api/jobs/<id>/clips/<n>/preview (cadence/preview.py, gleiche Schnittlogik wie der Renderer):
@@ -11,6 +12,7 @@ const W = 540;
 const H = 960;
 const K = W / 1080; // Canvas ↔ 1080×1920
 const SIZES = { klein: 66, mittel: 84, gross: 104 };
+const baseSize = (sub) => (SIZES[sub.size] || 84) * (sub.scale || 1);
 const FONT_SCALE = { Anton: 1.22, Impact: 1.15 };
 const OWN_FONTS = ["Montserrat Black", "Montserrat ExtraBold", "Anton", "Inter Black"];
 const CLEAN_FONTS = ["Montserrat Black", "Inter Black", "Montserrat ExtraBold", "Segoe UI Black", "Bahnschrift"];
@@ -59,7 +61,7 @@ function mergeFragments(words) {
   for (const w of words) {
     if (out.length && CONT.test(w.word.trim())) {
       const p = out[out.length - 1];
-      out[out.length - 1] = { ...p, word: p.word + w.word, end: Math.max(p.end, w.end) };
+      out[out.length - 1] = { ...p, word: p.word + w.word, raw: `${p.raw || p.word} ${w.word}`, end: Math.max(p.end, w.end) };
     } else out.push({ ...w });
   }
   return out;
@@ -85,7 +87,7 @@ function buildSubs(words, sub, measure) {
   const anim = sub.animation || "bunt";
   if (anim === "bunt") {
     const font = sub.font || "Montserrat Black";
-    const size = (SIZES[sub.size] || 84) * 1.35 * (FONT_SCALE[font] || 1) * K;
+    const size = baseSize(sub) * 1.35 * (FONT_SCALE[font] || 1) * K;
     const ws = words.map((w) => ({ ...w, t: clipText(w.word) })).filter((w) => w.t);
     const space = measure(" ", font, size) * 1.6;
     const maxW = W - 140 * K;
@@ -123,7 +125,7 @@ function buildSubs(words, sub, measure) {
   }
   if (anim === "clean") {
     const font = CLEAN_FONTS.includes(sub.font) ? sub.font : CLEAN_FONTS[0];
-    const size = (SIZES[sub.size] || 84) * 1.3 * K;
+    const size = baseSize(sub) * 1.3 * K;
     const max = Math.max(1, Math.min(2, sub.words || 2));
     const chunks = [];
     for (const ch of chunkWords(words, max)) {
@@ -139,12 +141,12 @@ function buildSubs(words, sub, measure) {
         const start = ch[0].start, end = ch[ch.length - 1].end;
         const nxt = i + 1 < chunks.length ? chunks[i + 1][0].start : end + 0.3;
         return { start, stop: Math.max(Math.min(nxt, Math.max(end + 0.12, start + 0.25)), start + 0.08),
-          text: ch.map((w) => clipText(w.word)).join(" ").trim(), key: ch.length === 1 && ch[0].em };
+          words: ch, text: ch.map((w) => clipText(w.word)).join(" ").trim(), key: ch.length === 1 && ch[0].em };
       }).filter((c) => c.text),
     };
   }
   const font = sub.font || "Montserrat Black";
-  const size = (SIZES[sub.size] || 84) * K;
+  const size = baseSize(sub) * K;
   return {
     anim, font, size,
     chunks: chunkWords(words, Math.max(1, Math.min(6, sub.words || 3))).map((ch) => ({
@@ -274,7 +276,7 @@ function drawSubs(ctx, S, t, sub, y, colors) {
 
 // ---------------------------------------------------------------- Komponente
 
-export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialTime = 0, onTime, children }) {
+export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialTime = 0, onTime, onCaptionDuration, onSocialsDuration, onEditLine, edit, md, source, onTextFrame, children }) {
   const canvas = useRef(null);
   const vA = useRef(null);
   const vB = useRef(null);
@@ -284,12 +286,22 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [ready, setReady] = useState(false);
+  const [capDrag, setCapDrag] = useState(null); // Caption-Ende, während am Griff der Zeitleiste gezogen wird
+  const [socDrag, setSocDrag] = useState(null); // Socials-Dauer in Sekunden, während gezogen wird
+  useEffect(() => { setCapDrag(null); setSocDrag(null); }, [data]);
   const fontsV = useFonts(data?.fonts);
   const pieces = data?.pieces || [];
   const total = data?.total || 0;
-  const dur = total + (data?.outro || 0);
-  const look = data?.look || {};
-  const mask = look.mask;
+  const soc = data?.socials && socDrag !== null
+    ? { ...data.socials, ...(data.outro ? { s1: total + socDrag } : { s0: total - socDrag }) } : data?.socials;
+  const outro = data?.outro && socDrag !== null ? socDrag : data?.outro || 0;
+  const dur = total + outro;
+  // Während des Ziehens gelten die Werte aus `ov`, bis die neuen Daten vom Server da sind
+  const [ov, setOv] = useState({});
+  useEffect(() => setOv({}), [data]);
+  const look = useMemo(() => ({ ...(data?.look || {}), subtitles: { ...(data?.look?.subtitles || {}), ...ov.sub } }), [data, ov.sub]);
+  const mask = md?.mask || data?.look?.mask; // Arbeitsstand aus dem Schritt „Layout“ (MaskStudio.useMaskDraft)
+  const stage = useRef(null);
   const maskUrl = (name) => (name && look.mask_dir ? `/api/jobs/${encodeURIComponent(jobId)}/maskfile/${look.mask_dir}/${encodeURIComponent(name)}` : null);
   const imageUrls = useMemo(() => [
     mask?.background?.type === "image" ? maskUrl(mask.background.image) : null,
@@ -321,7 +333,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
     const c = document.createElement("canvas").getContext("2d");
     const measure = (text, font, size) => { c.font = fontStr(font, size); return c.measureText(text).width; };
     return buildSubs(data.words, look.subtitles || {}, measure);
-  }, [data, fontsV]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, look, fontsV]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const seek = useCallback((time) => {
     const s = st.current;
@@ -421,6 +433,16 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
     const vw = v?.videoWidth, vh = v?.videoHeight;
     const s = st.current;
     const piece = pieces[s.idx];
+    const src = source?.current; // Quellbild im Schritt „Layout“ (SourceStage) läuft mit
+    if (src && vw) {
+      Object.assign(src, { t: v.currentTime, w: vw, h: vh });
+      const sc = src.canvas;
+      if (sc) {
+        const h = Math.round((sc.width * vh) / vw);
+        if (sc.height !== h) sc.height = h;
+        sc.getContext("2d").drawImage(v, 0, 0, sc.width, sc.height);
+      }
+    }
     if (vw && mask) {
       const zoomed = piece?.zooms?.some(([a, b]) => time >= a && time < b);
       if (zoomed) {
@@ -482,7 +504,6 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
       ctx.restore();
     }
     // Abspann: abdunkeln
-    const soc = data.socials;
     if (soc?.mode === "outro" && time >= soc.s0) {
       ctx.fillStyle = `rgba(0,0,0,${0.62 * Math.min(1, (time - soc.s0) / 0.25)})`;
       ctx.fillRect(0, 0, W, H);
@@ -498,10 +519,31 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
     }
     // Caption: fertiges Bild vom Backend (cadence/caption.py), dasselbe wie im Render
     const cap = data.caption;
-    if (cap && imgs[cap.src] && time < cap.until) ctx.drawImage(imgs[cap.src], cap.x * K, cap.y * K, cap.w * K, cap.h * K);
+    if (cap && imgs[cap.src] && time < (capDrag ?? cap.until)) {
+      const c = capRect(cap, ov.cap);
+      ctx.drawImage(imgs[cap.src], c.x * K, c.y * K, c.w * K, c.h * K);
+    }
   };
 
   const toggle = () => (playing ? pause() : play());
+
+  // Untertitel direkt im Bild bearbeiten: Klick auf die eingeblendete Zeile hält an und macht sie zum Textfeld
+  const [line, setLine] = useState(null);
+  const lineAt = (e) => {
+    const r = canvas.current.getBoundingClientRect();
+    const y = ((e.clientY - r.top) / r.height) * H;
+    const now = st.current.t;
+    if (!onEditLine || !subs || now >= total || Math.abs(y - (look.subtitles?.y ?? 0.7) * H) > subs.size * 0.9) return null;
+    return lineWords(now);
+  };
+  const lineWords = (now) => subs?.chunks.find((c) => now >= c.start && now < (c.stop ?? c.end))?.words || null;
+  const click = (e) => {
+    if (line) return setLine(null);
+    const words = lineAt(e);
+    if (!words) return toggle();
+    pause();
+    setLine(words);
+  };
   useEffect(() => {
     const onKey = (e) => {
       if (e.code !== "Space" || ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(document.activeElement?.tagName)) return;
@@ -514,10 +556,34 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
 
   return (
     <div className="lp">
-      <div className="lp-stage">
-        <canvas ref={canvas} width={W} height={H} className="lp-canvas" onClick={toggle} />
+      <div className="lp-stage" ref={stage}>
+        <canvas ref={canvas} width={W} height={H} className="lp-canvas" onClick={click}
+          onMouseMove={(e) => { const on = !!lineAt(e); e.currentTarget.style.cursor = on ? "text" : ""; e.currentTarget.title = on ? "Klicken, um den Untertitel zu ändern" : ""; }} />
+        {!playing && !line && edit === "mask" && mask && [...mask.layers].sort((a, b) => b.dst[2] * b.dst[3] - a.dst[2] * a.dst[3]).map((l) => (
+          <Box key={l.id} box={l.dst} container={stage} color={l.type === "image" ? "#fafafa" : cropColor(mask, l)} dashed={l.type === "image"}
+            label={l.name || (l.type === "image" ? "Bild" : "Ausschnitt")} selected={md.sel === l.id} onSelect={() => { md.setSel(l.id); md.grab(); }}
+            aspect={W / H} snap={snapper(snapLines(mask.layers, l.id))} onChange={(b) => md.drag(md.setLayer(l.id, { dst: b }))} />
+        ))}
+        {!playing && !line && edit === "text" && t < total && (
+          <>
+            {data.caption && t < (capDrag ?? data.caption.until) && (() => {
+              const c = capRect(data.caption, ov.cap);
+              return <TextFrame label="Caption" container={stage} rect={{ cy: (c.y + c.h / 2) / 1920, w: c.w / 1080, h: c.h / 1920 }}
+                onChange={(dy, k) => setOv((o) => ({ ...o, cap: { dy, k } }))}
+                onEnd={(dy, k) => {
+                  const n = capRect(data.caption, { dy, k });
+                  onTextFrame?.("caption", { y: clamp01(look.caption.y + (n.y - data.caption.y) / 1920, 0, 0.95), ...(k !== 1 ? { scale: data.caption.scale * k } : {}) });
+                }} />;
+            })()}
+            {subs && <TextFrame label="Untertitel" container={stage} rect={subRect(subs, t, look.subtitles.y ?? 0.7)}
+              onClick={() => { const w = lineWords(t); if (w && onEditLine) setLine(w); }}
+              onChange={(dy, k) => { const s = data.look.subtitles; setOv((o) => ({ ...o, sub: { y: clamp01((s.y ?? 0.7) + dy, 0.05, 0.95), scale: clamp01((s.scale || 1) * k, 0.3, 3) } })); }}
+              onEnd={(dy, k) => { const s = data.look.subtitles; onTextFrame?.("subtitles", k !== 1 ? { scale: clamp01((s.scale || 1) * k, 0.3, 3) } : { y: clamp01((s.y ?? 0.7) + dy, 0.05, 0.95) }); }} />}
+          </>
+        )}
+        {line && <LineEditor words={line} all={data.words} y={look.subtitles?.y ?? 0.7} onClose={() => setLine(null)} onSave={onEditLine} />}
         {!ready && <div className="lp-wait">Video lädt …</div>}
-        {!playing && ready && <button className="lp-bigplay" onClick={toggle} aria-label="Abspielen"><Play size={26} fill="currentColor" /></button>}
+        {!playing && ready && !line && edit !== "mask" && <span className="lp-bigplay"><Play size={26} fill="currentColor" /></span>}
         <video ref={vA} src={sourceUrl} preload="auto" playsInline hidden onLoadedData={() => { setReady(true); seek(st.current.t); }} />
         <video ref={vB} src={sourceUrl} preload="auto" playsInline hidden muted />
         {(data?.broll || []).map((b) => (
@@ -532,8 +598,114 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
         <span className="push" />
         <button className="icon-btn" onClick={() => setMuted(!muted)} title={muted ? "Ton an" : "Stumm"}>{muted ? <VolumeX size={15} /> : <Volume2 size={15} />}</button>
       </div>
-      <Timeline data={data} t={t} dur={dur} onSeek={(x) => { seek(x); }} />
+      <Timeline data={data} t={t} dur={dur} onSeek={(x) => { seek(x); }} capEnd={capDrag ?? data?.caption?.until}
+        onCapDrag={setCapDrag} onCapDone={onCaptionDuration}
+        soc={soc} outro={outro} onSocDrag={setSocDrag} onSocDone={onSocialsDuration} />
       {children}
+    </div>
+  );
+}
+
+const clamp01 = (v, a, b) => Math.min(b, Math.max(a, v));
+
+/** Caption-Bild mit laufendem Ziehen (dy relativ zur Höhe, k = Größenfaktor um die Mitte), in 1080×1920. */
+function capRect(cap, drag) {
+  const { dy = 0, k = 1 } = drag || {};
+  const w = cap.w * k, h = cap.h * k;
+  return { w, h, x: 540 - w / 2, y: cap.y + cap.h / 2 - h / 2 + dy * 1920 };
+}
+
+/** Rahmen um die gerade eingeblendete Untertitelzeile (ohne Zeile: Platzhalter in typischer Breite). */
+function subRect(S, t, y) {
+  const c = S.chunks.find((x) => t >= x.start && t < (x.stop ?? x.end));
+  let w = 0.6;
+  if (c) {
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.font = fontStr(S.font, S.size);
+    w = Math.min(0.98, (ctx.measureText(c.text || c.words.map((x) => x.t).join("  ")).width * 1.08) / W);
+  }
+  return { cy: y, w: Math.max(w, 0.12), h: (S.size * 0.95) / H };
+}
+
+const snapLines = (layers, id) => {
+  const o = layers.filter((l) => l.id !== id).map((l) => l.dst);
+  return { x: [0, 0.5, 1, ...o.flatMap((d) => [d[0], d[0] + d[2]])], y: [0, 0.5, 1, ...o.flatMap((d) => [d[1], d[1] + d[3]])] };
+};
+
+/** Rahmen um Untertitel/Caption: ziehen = Höhe, Ecken = Größe (bleibt waagerecht mittig), Klick ohne Ziehen = onClick. */
+function TextFrame({ label, rect, container, onChange, onEnd, onClick }) {
+  const start = (mode) => (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const r = container.current.getBoundingClientRect();
+    const sx = e.clientX, sy = e.clientY;
+    const cx = r.left + r.width / 2, cy = r.top + rect.cy * r.height;
+    const d0 = Math.max(8, Math.hypot(sx - cx, sy - cy));
+    let moved = false, dy = 0, k = 1;
+    const move = (ev) => {
+      if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
+      moved = true;
+      if (mode === "move") dy = (ev.clientY - sy) / r.height;
+      else k = Math.min(4, Math.max(0.2, Math.hypot(ev.clientX - cx, ev.clientY - cy) / d0));
+      onChange(dy, k);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      if (moved) onEnd(dy, k); else if (mode === "move") onClick?.();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  return (
+    <div className="lp-frame" title="Ziehen: verschieben · Ecke ziehen: Größe" onPointerDown={start("move")}
+      style={{ left: `${(0.5 - rect.w / 2) * 100}%`, top: `${(rect.cy - rect.h / 2) * 100}%`, width: `${rect.w * 100}%`, height: `${rect.h * 100}%` }}>
+      <span className="lp-frame-label">{label}</span>
+      {["nw", "ne", "se", "sw"].map((m) => <span key={m} className={`mhandle ${m}`} onPointerDown={start(m)} />)}
+    </div>
+  );
+}
+
+const bare = (w) => w.trim().replace(/^[„“"'(]+|[,.;:!?“”"')]+$/g, "");
+
+/** Alte Wörter ↔ neuer Text → möglichst kleine Korrekturen, damit die Zeiten der übrigen Wörter bleiben. */
+function lineChanges(words, text) {
+  const neu = text.trim().split(/\s+/).filter(Boolean);
+  const eq = (w, n) => bare(w.word) === bare(n);
+  const one = (ws, ns) => ({ falsch: ws.map((w) => bare(w.raw || w.word)).join(" "), richtig: ns.join(" "), stelle: ws[0].src });
+  if (neu.length === words.length) return words.flatMap((w, i) => (eq(w, neu[i]) ? [] : [one([w], [neu[i]])]));
+  let a = 0, b = 0;
+  while (a < words.length && a < neu.length && eq(words[a], neu[a])) a += 1;
+  while (b < words.length - a && b < neu.length - a && eq(words[words.length - 1 - b], neu[neu.length - 1 - b])) b += 1;
+  if (a + b === words.length) { if (a > 0) a -= 1; else b -= 1; } // nur etwas ergänzt: an ein Nachbarwort hängen
+  return [one(words.slice(a, words.length - b), neu.slice(a, neu.length - b))];
+}
+
+/** Textfeld über der eingeblendeten Untertitelzeile. */
+function LineEditor({ words, all, y, onClose, onSave }) {
+  const before = words.map((w) => w.word.trim()).join(" ");
+  const [text, setText] = useState(before);
+  const [everywhere, setEverywhere] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const changes = lineChanges(words, text);
+  const single = changes.length === 1 && changes[0].richtig && !changes[0].falsch.includes(" ") ? changes[0] : null;
+  const others = single ? new Set(all.filter((w) => bare(w.word).toLowerCase() === single.falsch.toLowerCase()).map((w) => w.src)).size - 1 : 0;
+  const save = async () => {
+    if (!changes.length) return onClose();
+    setBusy(true);
+    const ok = await onSave(single && everywhere ? [{ ...single, stelle: null }] : changes);
+    if (ok) onClose(); else setBusy(false);
+  };
+  return (
+    <div className="lp-edit" style={y > 0.75 ? { bottom: `${(1 - y) * 100 - 4}%` } : { top: `${y * 100 - 4}%` }}>
+      <div className="lp-edit-row">
+        <input autoFocus aria-label="Untertitel ändern" value={text} disabled={busy} onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") save(); if (e.key === "Escape") onClose(); }} />
+        <button className="icon-btn sm" disabled={busy} onClick={save} title="Speichern (Enter)"><Check size={14} /></button>
+        <button className="icon-btn sm" disabled={busy} onClick={onClose} title="Abbrechen (Esc)"><X size={14} /></button>
+      </div>
+      {others > 0 && <label className="lp-edit-all"><input type="checkbox" checked={everywhere} onChange={(e) => setEverywhere(e.target.checked)} />„{single.falsch}“ auch an {others === 1 ? "der anderen Stelle" : `den ${others} anderen Stellen`} ändern</label>}
     </div>
   );
 }
@@ -628,7 +800,7 @@ function drawIcon(ctx, meta, x, y, px, alpha, outline, shadow) {
 }
 
 /** Zeitleiste des fertigen Shorts: Stücke (Jump-Cuts), Zooms, Einstieg, Caption, B-Roll, Abspann, Playhead. */
-function Timeline({ data, t, dur, onSeek }) {
+function Timeline({ data, t, dur, onSeek, capEnd, onCapDrag, onCapDone, soc, outro, onSocDrag, onSocDone }) {
   const ref = useRef(null);
   if (!data || !dur) return null;
   const pct = (x) => `${(x / dur) * 100}%`;
@@ -644,19 +816,67 @@ function Timeline({ data, t, dur, onSeek }) {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
+  // Caption-Dauer: rechten Rand ziehen; ganz ans Ende = ganzer Clip (0)
+  const capDown = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    let end = null;
+    const move = (ev) => {
+      end = Math.round(Math.max(0.5, Math.min(data.total, at(ev))) * 10) / 10;
+      if (end > data.total - Math.max(0.3, dur * 0.015)) end = data.total;
+      onCapDrag(end);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      if (end !== null && end !== data.caption.until) onCapDone(end >= data.total ? 0 : end);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  // Socials-Dauer: linken Rand ziehen. Beim Abspann wächst die Zeitleiste mit, der Rand bleibt dabei unter der Maus.
+  const socDown = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    let sec = null;
+    const move = (ev) => {
+      const r = ref.current.getBoundingClientRect();
+      const f = Math.max(0.01, Math.min(1, (ev.clientX - r.left) / r.width));
+      sec = data.outro ? data.total * (1 / f - 1) : data.total * (1 - f);
+      sec = Math.round(Math.max(1, Math.min(data.outro ? 15 : data.total, sec)) * 10) / 10;
+      onSocDrag(sec);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      if (sec !== null) onSocDone(sec);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  const socEnd = soc && Math.min(soc.s1, dur);
   return (
     <div className="lp-tl" ref={ref} onPointerDown={down}>
       <div className="lp-lane">
-        {data.caption && <div className="lp-mark hook" style={{ left: 0, width: pct(data.caption.until) }}>Caption</div>}
+        {data.caption && <div className="lp-mark hook" style={{ left: 0, width: pct(capEnd) }}>
+          {capEnd >= data.total ? "Caption" : `${capEnd > dur * 0.25 ? "Caption " : ""}${capEnd.toFixed(1).replace(".", ",")}${capEnd > dur * 0.1 ? " s" : ""}`}
+          {onCapDone && <span className="lp-grip" onPointerDown={capDown} title="Ziehen: wie lange die Caption zu sehen ist" />}
+        </div>}
         {(data.broll || []).map((b) => <div key={b.id} className="lp-mark broll" style={{ left: pct(b.t0), width: pct(b.t1 - b.t0) }}>B-Roll</div>)}
       </div>
+      {soc && <div className="lp-lane">
+        <div className="lp-mark soc" style={{ left: pct(soc.s0), width: pct(socEnd - soc.s0) }} title={`Socials: ${(socEnd - soc.s0).toFixed(1).replace(".", ",")} s`}>
+          {onSocDone && <span className="lp-grip" onPointerDown={socDown} title="Ziehen: wie lange die Socials zu sehen sind" />}
+        </div>
+        <span className="lp-soc-label" style={{ right: `calc(${((dur - soc.s0) / dur) * 100}% + 6px)` }}>Socials {(socEnd - soc.s0).toFixed(1).replace(".", ",")} s</span>
+      </div>}
       <div className="lp-track">
         {data.pieces.map((p, i) => (
           <div key={i} className={`lp-piece ${p.src}`} style={{ left: pct(p.o0), width: pct(p.o1 - p.o0) }} title={p.src === "teaser" ? "Einstieg" : `Stück ${i + 1}`}>
             {p.zooms.map(([a, b], j) => <div key={j} className="lp-zoom" style={{ left: `${((a - p.o0) / (p.o1 - p.o0)) * 100}%`, width: `${((b - a) / (p.o1 - p.o0)) * 100}%` }} />)}
           </div>
         ))}
-        {data.outro > 0 && <div className="lp-piece outro" style={{ left: pct(data.total), width: pct(data.outro) }} title="Abspann" />}
+        {outro > 0 && <div className="lp-piece outro" style={{ left: pct(data.total), width: pct(outro) }} title="Abspann" />}
       </div>
       <div className="lp-head" style={{ left: pct(t) }} />
       <div className="lp-scale"><span>0:00</span><span>{data.pieces.length - 1 - (data.pieces[0]?.src === "teaser" ? 1 : 0)} Jump-Cuts</span><span>{fmt(dur)}</span></div>

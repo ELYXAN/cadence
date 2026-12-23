@@ -23,6 +23,13 @@ async function request(method, url, body) {
   return res.json();
 }
 
+async function uploadImage(url, file) {
+  // Header erlauben nur Latin-1: Umlaute/Emojis im Dateinamen ersetzen (der Server vergibt ohnehin einen eigenen Namen)
+  const res = await fetch(url, { method: "POST", headers: { "X-Filename": file.name.replace(/[^\x20-\x7e]/g, "_") }, body: file });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Upload fehlgeschlagen");
+  return res.json();
+}
+
 export const api = {
   config: () => request("GET", "/api/config"),
   jobs: () => request("GET", "/api/jobs"),
@@ -37,7 +44,7 @@ export const api = {
   suggestTexts: (id, clipId) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/texte/suggest`),
   corrections: (id, clipId) => request("GET", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/corrections`),
   checkCorrections: (id, clipId) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/corrections/check`),
-  addCorrection: (id, clipId, falsch, richtig) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/corrections`, { falsch, richtig }),
+  addCorrection: (id, clipId, falsch, richtig, stelle = null) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/corrections`, { falsch, richtig, stelle }),
   removeCorrection: (id, clipId, itemId) => request("DELETE", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/corrections/${itemId}`),
   clipWords: (id, clipId) => request("GET", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/words`),
   sentences: (id, start, end) => request("GET", `/api/jobs/${encodeURIComponent(id)}/sentences?start=${start}&end=${end}`),
@@ -45,6 +52,9 @@ export const api = {
   setJobLook: (id, patch) => request("PATCH", `/api/jobs/${encodeURIComponent(id)}/look`, patch),
   setClipLook: (id, clipId, patch) => request("PATCH", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/look`, patch),
   setJobMask: (id, body) => request("POST", `/api/jobs/${encodeURIComponent(id)}/mask`, body),
+  editClipMask: (id, clipId, body) => request("PUT", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/mask`, body),
+  saveClipMaskTemplate: (id, clipId, body) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/mask/template`, body),
+  uploadClipMaskAsset: (id, clipId, file) => uploadImage(`/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/mask/assets`, file),
   setClipMask: (id, clipId, body) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/mask`, body),
   updateClip: (id, clipId, patch) => request("PATCH", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}`, patch),
   ytInfo: (url) => request("POST", "/api/download/info", { url }),
@@ -55,6 +65,11 @@ export const api = {
   probe: (path) => request("GET", `/api/probe?path=${encodeURIComponent(path)}`),
   browse: (path, audio = false) => request("GET", `/api/browse?${path ? `path=${encodeURIComponent(path)}&` : ""}${audio ? "audio=true" : ""}`),
 
+  lernen: () => request("GET", "/api/lernen"),
+  lernenStart: (what) => request("POST", `/api/lernen/${what}`),
+  lernenVorschlag: (id, uebernehmen, text) => request("POST", `/api/lernen/vorschlaege/${id}`, { uebernehmen, text }),
+  lernenRegel: (id, body) => request("PATCH", `/api/lernen/regeln/${id}`, body),
+  lernenRegelWeg: (id) => request("DELETE", `/api/lernen/regeln/${id}`),
   accounts: () => request("GET", "/api/accounts"),
   saveSettings: (patch) => request("PUT", "/api/settings", patch),
   youtubeConnect: () => request("POST", "/api/accounts/youtube/connect"),
@@ -66,6 +81,10 @@ export const api = {
   },
   tiktokApp: (client_key, client_secret) => request("PUT", "/api/accounts/tiktok/app", { client_key, client_secret }),
   tiktokCreator: () => request("GET", "/api/accounts/tiktok/creator"),
+  metaApp: (app_id, app_secret) => request("PUT", "/api/accounts/meta/app", { app_id, app_secret }),
+  metaToken: (token) => request("POST", "/api/accounts/meta/token", { token }),
+  metaPage: (page_id) => request("PUT", "/api/accounts/meta/page", { page_id }),
+  metaDisconnect: () => request("POST", "/api/accounts/meta/disconnect"),
   tiktokDisconnect: () => request("POST", "/api/accounts/tiktok/disconnect"),
 
   masks: () => request("GET", "/api/masks"),
@@ -75,11 +94,7 @@ export const api = {
   deleteMask: (id) => request("DELETE", `/api/masks/${id}`),
   maskSourceInfo: (path) => request("GET", `/api/masks/source-info?path=${encodeURIComponent(path)}`),
   maskFacecam: (path, t) => request("GET", `/api/masks/facecam?path=${encodeURIComponent(path)}&t=${t}`),
-  uploadMaskAsset: async (id, file) => {
-    const res = await fetch(`/api/masks/${id}/assets`, { method: "POST", headers: { "X-Filename": file.name }, body: file });
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Upload fehlgeschlagen");
-    return res.json();
-  },
+  uploadMaskAsset: (id, file) => uploadImage(`/api/masks/${id}/assets`, file),
   maskPreview: async (id, mask, path, t) => {
     const res = await fetch(`/api/masks/${id}/preview`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mask, path, t }) });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Vorschau fehlgeschlagen");

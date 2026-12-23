@@ -82,6 +82,11 @@ POSITION_Y = {"face": 1340, "center": 1340, "fit": 1500, "gaming": 690}
 SIZES = {"klein": 66, "mittel": 84, "gross": 104}
 
 
+def _base_size(style: dict) -> float:
+    """Grundgröße × freie Skalierung (im Clip-Studio per Ziehen gesetzt)."""
+    return SIZES.get(style.get("size", "mittel"), FONT_SIZE) * float(style.get("scale") or 1)
+
+
 def _ts(t: float) -> str:
     t = max(0.0, t)
     h, rem = divmod(t, 3600)
@@ -167,7 +172,7 @@ def write_ass(words: list[dict], clip_start: float, clip_end: float, out: Path, 
     x = width // 2
     hl = hex_to_ass(style.get("highlight", ""))
     em = hex_to_ass(style.get("emphasis_color", "#FF3B5C"), "&H005C3BFF&")
-    size = int(SIZES.get(style.get("size", "mittel"), FONT_SIZE) * min(width, height) / OUT_W)
+    size = int(_base_size(style) * min(width, height) / OUT_W)
     font = style.get("font") if style.get("font") in FONTS else FONT
     upper = bool(style.get("uppercase"))
     anim = style.get("animation") if style.get("animation") in ANIMATIONS else "jump"
@@ -258,7 +263,7 @@ def _clean_chunks(words: list[dict], emph: set[str], max_words: int) -> list[lis
 
 def _write_clean(words, out: Path, header: str, style: dict, x: int, y: int, width: int, height: int,
                  emph: set[str], extra_events) -> Path:
-    size = int(SIZES.get(style.get("size", "mittel"), FONT_SIZE) * 1.3 * min(width, height) / OUT_W)  # groß wie in den Referenzen
+    size = int(_base_size(style) * 1.3 * min(width, height) / OUT_W)  # groß wie in den Referenzen
     font = style.get("font") if style.get("font") in CLEAN_FONTS else CLEAN_FONTS[0]
     box = hex_to_ass(style.get("highlight") or "#FFD21F", "&H001FD2FF&").rstrip("&")
     max_words = max(1, min(2, int(style.get("words") or 2)))
@@ -312,7 +317,7 @@ def _bunt_chunks(words: list[dict], max_words: int, font: str, size: int, max_w:
 def _write_bunt(words, out: Path, header: str, style: dict, x: int, y: int, width: int, height: int,
                 emph: set[str], extra_events) -> Path:
     font = style.get("font") if style.get("font") in FONT_FILES else FONT
-    size = int(SIZES.get(style.get("size", "mittel"), FONT_SIZE) * 1.35 * FONT_SCALE.get(font, 1.0) * min(width, height) / OUT_W)
+    size = int(_base_size(style) * 1.35 * FONT_SCALE.get(font, 1.0) * min(width, height) / OUT_W)
     bold = 0 if font in OWN_FONTS else -1
     outline = max(5, size // 11)
     styles = (f"Style: Bunt,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,{bold},0,0,0,100,100,0,0,1,"
@@ -425,11 +430,24 @@ SOCIALS = {
         ("c", _RR),
         ("W", "m 50 26 b 64 26 74 36 74 50 b 74 64 64 74 50 74 b 36 74 26 64 26 50 b 26 36 36 26 50 26 m 50 36 b 42 36 36 42 36 50 b 36 58 42 64 50 64 b 58 64 64 58 64 50 b 64 42 58 36 50 36"),
         ("W", "m 76 18 b 80 18 82 20 82 24 b 82 28 80 30 76 30 b 72 30 70 28 70 24 b 70 20 72 18 76 18")]),
+    "facebook": ("Facebook", "#1877F2", [
+        ("c", _RR),
+        ("W", "m 52 100 l 52 62 l 38 62 l 38 47 l 52 47 l 52 36 b 52 22 60 14 74 14 l 84 14 l 84 28 l 76 28 b 70 28 67 31 67 37 l 67 47 l 83 47 l 81 62 l 67 62 l 67 100")]),
     "x": ("X", "#FFFFFF", [
         ("c", "m 4 0 l 32 0 l 96 100 l 68 100"), ("c", "m 86 0 l 98 0 l 18 100 l 4 100")]),
     "kick": ("Kick", "#53FC18", [
         ("c", _RR), ("#000000", "m 24 20 l 42 20 l 42 42 l 58 20 l 78 20 l 56 50 l 78 80 l 58 80 l 42 58 l 42 80 l 24 80")]),
 }
+
+
+def socials_times(cfg: dict, total: float) -> tuple[float, float, float]:
+    """(Abspann-Länge, Beginn, Ende) der Socials – gemeinsam für Vorschau und Renderer.
+    cfg["seconds"] = selbst gezogene Dauer, 0 = automatisch (letzte 3 s bzw. 2,5 s Abspann)."""
+    sec = float(cfg.get("seconds") or 0)
+    if cfg.get("mode") == "outro":
+        outro = min(sec, 15.0) or 2.5
+        return outro, total, total + outro
+    return 0.0, (max(0.0, total - sec) if sec else max(total * 0.75, total - 3.0)), total + 0.1
 
 
 def socials_events(socials: dict, start: float, end: float, width: int = OUT_W, height: int = OUT_H,

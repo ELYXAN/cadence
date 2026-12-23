@@ -237,6 +237,8 @@ def find_highlights(transcript: dict, backend: str = "claude", count: int = conf
     else:
         ordered = _search_long(transcript, audio, count, duration, ask, backend, model, style_rules, log)
 
+    from . import lernen
+    rules = [r["id"] for r in lernen.active_rules() if r["bereich"] not in lernen.MANUELL and not r.get("test")]
     clips: list[dict] = []
     for raw in ordered:
         if len(clips) >= count:
@@ -251,6 +253,8 @@ def find_highlights(transcript: dict, backend: str = "claude", count: int = conf
             continue
         c["hashtags"] = [h if h.startswith("#") else f"#{h}" for h in c.get("hashtags", [])]
         c["status"] = "vorgeschlagen"
+        if rules:
+            c["regeln"] = rules  # für die Erfolgskontrolle (lernen.rule_result)
         c["hook_text"] = caption.clean_text(c.get("hook_text"))
         ts, te = float(c.get("teaser_start", -1) or -1), float(c.get("teaser_end", -1) or -1)
         if ts >= 0 and te > ts:

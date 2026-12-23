@@ -60,7 +60,7 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
             pmap.append((p["start"], p["start"] + dur, t))
         for w in words:
             if w["start"] >= p["start"] - 0.02 and w["end"] <= p["start"] + dur + 0.05:
-                out_words.append({"word": w["word"], "start": round(w["start"] - p["start"] + t, 3),
+                out_words.append({"word": w["word"], "src": round(w["start"], 3), "start": round(w["start"] - p["start"] + t, 3),
                                   "end": round(w["end"] - p["start"] + t, 3), "teaser": p["src"] == "teaser",
                                   "loud": bool(w.get("loud"))})
         t += dur
@@ -74,11 +74,10 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
     cfg = opts.get("socials_cfg")
     if cfg:
         mask = eff["mask"]
+        outro, s0, s1 = subtitles.socials_times(cfg, total)
         if cfg.get("mode") == "outro":
-            outro = 2.5
-            s0, s1, y_rel = total, total + outro, 0.36
+            y_rel = 0.36
         else:
-            s0, s1 = max(total * 0.75, total - 3.0), total + 0.1
             y_rel = 0.47 if eff["layout"] == "gaming" else 0.27
             if eff["layout"] == "mask":
                 sy = float(((mask or {}).get("subtitles") or {}).get("y", 0.7))

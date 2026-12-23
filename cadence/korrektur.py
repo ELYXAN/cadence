@@ -3,7 +3,8 @@ Spielnamen) per KI im Satzzusammenhang finden und ausbessern – bevor Untertite
 
 Ablage im Job-Ordner:
   transcript.orig.json – unverändertes Whisper-Ergebnis (wird beim ersten Mal angelegt)
-  korrekturen.json     – {"geprueft": [[start, end], …], "items": [{id, falsch, richtig, kontext, grund, quelle, at}]}
+  korrekturen.json     – {"geprueft": [[start, end], …], "items": [{id, falsch, richtig, kontext, grund, quelle, at, stelle?}]}
+                         stelle = Startzeit: gilt nur für genau dieses Vorkommen; richtig "" = Wort entfernen
   transcript.json      – Original + alle Korrekturen (wird bei jeder Änderung neu erzeugt)
 
 So bleibt jede Korrektur einzeln rückgängig zu machen; Wortzeiten bleiben erhalten (Ersatz im selben Zeitfenster).
@@ -90,17 +91,20 @@ def _apply_one(words: list[dict], item: dict) -> float | None:
         return None
     a, b = rng
     n, first_t, i = len(target), None, 0
+    stelle = item.get("stelle")
     while i <= len(words) - n:
         w0 = words[i]
-        if a - 0.5 <= w0["start"] <= b + 0.5 and [_norm(words[i + k]["word"]) for k in range(n)] == target:
+        here = abs(w0["start"] - stelle) < 0.02 if stelle is not None else a - 0.5 <= w0["start"] <= b + 0.5
+        if here and [_norm(words[i + k]["word"]) for k in range(n)] == target:
             last = words[i + n - 1]
             tail = last["word"][len(last["word"].rstrip(",.;:!?")):]  # Satzzeichen am Ende behalten
-            new = item["richtig"].split() or [item["richtig"]]
+            new = item["richtig"].split()  # leer = Wort entfernen
             t0, t1 = w0["start"], last["end"]
-            step = (t1 - t0) / len(new)
+            step = (t1 - t0) / max(len(new), 1)
             repl = [{"start": round(t0 + k * step, 3), "end": round(t0 + (k + 1) * step, 3), "word": wd,
                      "korrigiert": True} for k, wd in enumerate(new)]
-            repl[-1]["word"] += tail
+            if repl and repl[-1]["word"][-1] not in ",.;:!?":  # eigenes Satzzeichen ersetzt das alte
+                repl[-1]["word"] += tail
             words[i:i + n] = repl
             first_t = t0 if first_t is None else first_t
             i += len(repl)
@@ -123,6 +127,7 @@ def rebuild(job_dir: Path) -> dict:
             item["ok"] = False
     # Wörter zurück in ihre Segmente (Ersatzwörter erben das Segment über die Startzeit)
     segs = tr["segments"]
+    counts = [len(s["words"]) for s in segs]
     for s in segs:
         s["words"] = []
     si = 0
@@ -135,8 +140,8 @@ def rebuild(job_dir: Path) -> dict:
                 si += 1
             seg = si
         segs[seg]["words"].append(w)
-    for s in segs:
-        if any(w.get("korrigiert") for w in s["words"]):
+    for s, before in zip(segs, counts):
+        if len(s["words"]) != before or any(w.get("korrigiert") for w in s["words"]):
             s["text"] = " ".join(w["word"] for w in s["words"])
     _paths(job_dir)[0].write_text(json.dumps(tr, ensure_ascii=False, indent=1), encoding="utf-8")
     _save(job_dir, data)
@@ -159,6 +164,7 @@ def check_clips(job_dir: Path, clips: list[dict], backend: str = "claude", model
         f"[Clip {c['id']}] " + " ".join(w["word"] for w in words if c["start"] - 0.05 <= w["start"] <= c["end"] + 0.05)
         for c in todo)
     res = llm.ask(backend, PROMPT.format(texte=texte), SCHEMA, model=model)
+    data = load(job_dir)  # neu lesen: der User kann während der KI-Prüfung von Hand korrigiert haben
     known = {(_norm(i["falsch"]), _norm(i.get("kontext", ""))) for i in data["items"]}
     new = []
     for k in res.get("korrekturen") or []:
@@ -188,14 +194,17 @@ def check_clips(job_dir: Path, clips: list[dict], backend: str = "claude", model
     return new
 
 
-def add(job_dir: Path, falsch: str, richtig: str, bereich: tuple[float, float], kontext: str = "") -> dict:
-    """Eigene Korrektur (z. B. aus dem Storyboard), gilt für alle Vorkommen im Bereich (dem Clip)."""
+def add(job_dir: Path, falsch: str, richtig: str, bereich: tuple[float, float], kontext: str = "",
+        stelle: float | None = None) -> dict:
+    """Eigene Korrektur: alle Vorkommen im Bereich (dem Clip) oder mit `stelle` (Startzeit) nur dieses eine."""
     falsch, richtig = falsch.strip(), richtig.strip()
-    if not falsch or not richtig:
+    if not falsch or (not richtig and stelle is None):
         raise ValueError("Bitte falsches und richtiges Wort angeben.")
     data = load(job_dir)
     item = {"id": uuid.uuid4().hex[:8], "falsch": falsch, "richtig": richtig, "kontext": kontext.strip(),
             "grund": "von Hand", "quelle": "hand", "bereich": [round(bereich[0], 2), round(bereich[1], 2)]}
+    if stelle is not None:
+        item["stelle"] = round(float(stelle), 3)
     data["items"].append(item)
     _save(job_dir, data)
     data = rebuild(job_dir)

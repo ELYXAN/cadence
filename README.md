@@ -11,7 +11,7 @@ Langform-Videos rein, fertige Shorts raus. Läuft lokal auf dem eigenen PC (GPU 
 **Stand (18.12.2026):** Pipeline, Weboberfläche, Upload zu YouTube und TikTok mit Planung (noch nicht mit
 echten Konten getestet), Tonauswertung mit Lacherkennung, OBS-Mehrspur, Stil-Lernen, Long-Form mit
 Stimmklon (Chatterbox oder ElevenLabs), Retention-Optimierung der Shorts und YouTube-Download.
-YouTube und TikTok verbinden: siehe [docs/EINRICHTUNG.md](docs/EINRICHTUNG.md).
+YouTube, TikTok, Instagram und Facebook verbinden: siehe [docs/EINRICHTUNG.md](docs/EINRICHTUNG.md).
 
 **Pipeline:** Transkript → KI wählt die besten Stellen → Hochformat 9:16 mit
 Untertiteln → MP4 plus Texte für YouTube und TikTok.
@@ -51,7 +51,7 @@ aber **kein Planer** (keine Uploads) und keine „Wiederherstellung“ laufender
 **Neu erstellen** (ein Einstieg: Shorts aus langem Video oder Long-Form aus einer Idee) · **Übersicht**
 (wechselnde Begrüßung nach Tageszeit, was ansteht) · **Videos** (Shorts-Jobs und Long-Form-Projekte als Tabs,
 Suche, Filter „Zu prüfen / In Arbeit / Mit freigegebenen Clips“) · **Planung** (Kalender) · **Gestaltung**: Stile,
-Masken, Referenzen · **Einstellungen** (eigene Seitenleiste mit Tabs: YouTube, TikTok, Shorts-Standards, KI-Stimme, Eigene Stimmen;
+Masken, Referenzen · **Einstellungen** (eigene Seitenleiste mit Tabs: YouTube, TikTok, Instagram, Facebook, Shorts-Standards, KI-Stimme, Eigene Stimmen;
 `#/einstellungen?bereich=<tab>`, alte Adresse `#/konten` leitet um). **Clip-Studio** hat einen eigenen Eintrag (`#/studio`:
 zuletzt geöffneter Clip, sonst der nächste offene).
 
@@ -64,10 +64,28 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   Maske, Untertitel-Animation, Caption, B-Roll, Zooms, Socials, Balken – mit Play/Pause, Leertaste, Zeitleiste mit
   Playhead, Jump-Cuts und Zooms; Jump-Cuts werden live übersprungen), rechts **geführte Schritte**:
   1 **Zuschnitt** (Ausschnitt auf der Quell-Zeitachse ziehen, Start/Ende, Einstieg) · 2 **Layout**
-  (Startformate oder eigene Masken) · 3 **Untertitel** (KI-Prüfung startet automatisch, Korrekturen,
+  (Maske bauen, siehe unten) · 3 **Untertitel** (KI-Prüfung startet automatisch, Korrekturen,
   Schlüsselwörter, Vorlage/Schrift/Größe/Wörter/Farbe/Position) · 4 **Caption & Titel** · 5 **B-Roll** · 6 **Feinschliff** (Jump-Cuts,
   Punch-in-Zooms, Fortschrittsbalken, Socials) · 7 **Posten & Rendern** (Texte, Zusammenfassung, Rendern, danach
   „Gerendert“ ansehen, „Freigeben & nächster Clip“, Veröffentlichen). Rendern gibt es nur im letzten Schritt.
+- **Layout = Maske bauen und Ergebnis auf einem Bildschirm** (`MaskStudio.jsx`): Quellvideo mit Rahmen (was gezeigt wird) neben
+  der Live-Vorschau (wo es liegt), rechts Vorlagen, Ebenen, Hintergrund. Speichert sich selbst in die Kopie im Job bzw. Clip
+  (`PUT /api/jobs/<id>/clips/<n>/mask`, Bilder `…/mask/assets`), Strg+Z macht rückgängig. „Als neue Vorlage speichern“ /
+  „… aktualisieren“ legt das Layout unter „Masken“ ab (`…/mask/template`). Wird eine Vorlage unter „Masken“ geändert, übernimmt
+  das Studio sie beim Öffnen von selbst, solange die Kopie nicht angepasst (`angepasst`) und kein betroffener Clip gerendert ist;
+  sonst erscheint ein Hinweis mit „Übernehmen“.
+- **Direkt in der Vorschau anfassen** (pausiert): in „Untertitel“ und „Caption & Titel“ die Rahmen von Untertiteln
+  und Caption ziehen: Höhe, an den Ecken die Größe (`scale` im Look). Beide bleiben waagerecht mittig.
+- **Analyse** (`#/analyse`, `cadence/lernen.py`, `web/src/components/Lernen.jsx`): lernt aus den eigenen YouTube-Shorts, auch aus ohne Cadence
+  hochgeladenen. Einmal am Tag (oder „Aktualisieren“) kommen Aufrufe der ersten 7 Tage und Zuschauerkurve (YouTube Data + Analytics
+  API); beim Upload merkt sich der Post auf jeder Plattform den Bauplan des Clips (`bau`: Caption, Schnitt, Text mit Zeiten). „Was läuft“ vergleicht Merkmale mit
+  gerechneter Sicherheit, „Vorschläge“ kommen von der KI (ab 5 Shorts, die 10 Tage alt sind), „Gelernt“ zeigt übernommene Regeln und ihre Wirkung.
+  Regeln gehen über `styles.prompt_block` in Clip-Auswahl, Captions und Titel. Daten: `data/lernen/<kanal>.json`, API: `/api/lernen/…`.
+  Hintergründe: `decisions/2026-12-23-analyse-selbstlernend.md`.
+- **Beschreibung für alle Videos** (Schritt „Posten & Rendern“ oder Einstellungen → Shorts-Standards, `texte.description`): ein Text für
+  alle Shorts, auch künftige; „Nur dieser Clip“ (`description_own`) weicht ab. Aufgelöst erst beim Hochladen
+  (`accounts.with_description`), die Clip-Texte der KI bleiben erhalten. TikTok hat nur Titel + Hashtags.
+- **Dauer in der Zeitleiste ziehen:** Caption (rechter Rand) und Socials (linker Rand, `opts.socials_seconds`, 0 = automatisch).
 - **Look pro Video, Clip kann abweichen:** Maske, Untertitel-Look, Schnitt/Tempo und Extras gelten für alle Clips
   („Für alle Clips“), „Nur dieser Clip“ speichert eine Abweichung, „Wie das Video“ entfernt sie. Reihenfolge:
   Einstellungen → Shorts-Standards ← Stil des Jobs ← `job.look` ← `clip.look` (`cadence/look.py`, genutzt von
@@ -85,7 +103,7 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   entfernt) und ist danach ausgewählt. Die Eingaben auf dieser Seite (Quelle, Einstellungen, laufender Download)
   bleiben beim Wechsel auf andere Seiten erhalten, bis der Job angelegt ist. Nur für eigene Videos oder mit Erlaubnis
   des Rechteinhabers. Dann Anzahl der Clips festlegen und „Beste Stellen finden“.
-- **Masken** (eigene Hochformat-Layouts, Menü „Masken“): pro Szene/Overlay eine Maske bauen. Links das
+- **Masken** (Vorlagen für Hochformat-Layouts, Menü „Masken“; schneller geht es im Clip-Studio, Schritt „Layout“): pro Szene/Overlay eine Maske bauen. Links das
   Standbild der Quelle (aus einem Job oder einer Datei, Zeitpunkt per Regler), darauf Rahmen ziehen = was aus
   dem Video genommen wird; rechts das 9:16-Bild, dort jeden Ausschnitt frei platzieren und skalieren (rastet an
   Rändern, Mitte, Dritteln und anderen Ebenen ein; Alt = frei, Umschalt = Seitenverhältnis, Pfeiltasten,
@@ -94,7 +112,7 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   eigene Bilder/Logos (PNG mit Transparenz) liegen immer über den Ausschnitten; Untertitel-Linie ziehen =
   Position der Untertitel. „Echte Vorschau“ rendert ein Standbild mit genau dem ffmpeg-Filter des Renderers.
   Bei „Neues Video“ stehen die Masken neben den Presets. Der Job bekommt eine **Kopie** der Maske
-  (`data/jobs/<job>/mask/`) – spätere Änderungen an der Maske ändern alte Jobs nicht. Gespeichert unter
+  (`data/jobs/<job>/mask/`) – spätere Änderungen an der Maske ändern gerenderte oder angepasste Jobs nicht still (siehe Clip-Studio). Gespeichert unter
   `data/masks/<id>/` (JSON + Bilder). Bilder werden erst in der Endmontage eingeblendet, damit sie bei
   Punch-in-Zooms ruhig stehen.
 - **B-Roll / Einblendungen** (im Clip-Studio, Schritt „B-Roll“): kurze Szenen, z. B. Gameplay zu dem, worüber gerade
@@ -129,7 +147,8 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   gelöscht: Cadence nimmt den Termin zurück, das Video bleibt privat in YouTube Studio. Verschieben/Zurücknehmen
   solcher Videos braucht die Berechtigung `youtube.force-ssl` (einmal unter „Einstellungen → YouTube“ neu verbinden).
   Alternativ Listenansicht; „Automatisch verteilen“ legt Clips auf feste Uhrzeiten. Code: `web/src/components/Calendar.jsx`.
-- **Einstellungen → YouTube / TikTok:** YouTube und TikTok verbinden, Sichtbarkeit und Kategorie festlegen.
+- **Einstellungen → YouTube / TikTok / Instagram / Facebook:** Konten verbinden, Sichtbarkeit und Kategorie festlegen. Instagram und
+  Facebook teilen sich Meta-App und Login (`meta.py`); neue Plattformen in `PLATFORMS` (`posts.py`, `Status.jsx`) eintragen.
 - Jobs laufen nacheinander in einer Warteschlange, weil sie sich die GPU teilen.
 
 Die Oberfläche ist nur auf diesem PC erreichbar (127.0.0.1). Frontend-Entwicklung: `cd web`,
@@ -200,7 +219,7 @@ der Oberfläche lässt sich die Wahl beim Anlegen überschreiben, auf der Komman
 - **Caption** (Schritt „Caption & Titel“): Aufhänger-Text ab dem ersten Bild, zusätzlich zu den Untertiteln, standardmäßig an.
   Startwert ist der KI-Vorschlag aus der Clip-Suche (`clip.hook_text`); `*Wort*` = farbig (in der Oberfläche per Klick).
   Looks „Farbige Wörter“ (Rubik) und „Weißer Kasten“ (Inter), Größe, Position, Farben, Dauer – pro Video oder Clip
-  (`look.caption`). Lange Texte schrumpfen automatisch. „KI-Ideen“ liefert je mehrere Captions und Titel
+  (`look.caption`). Die Dauer lässt sich auch am rechten Rand des Caption-Balkens in der Zeitleiste ziehen. Lange Texte schrumpfen automatisch. „KI-Ideen“ liefert je mehrere Captions und Titel
   (`POST /api/jobs/<id>/clips/<n>/texte/suggest`, gespeichert als `text_ideen`). `cadence/caption.py` zeichnet ein PNG
   (Pillow, Emojis aus Segoe UI Emoji), das Vorschau und Renderer gemeinsam nutzen. Leerer Text = keine Caption.
 - **Einstieg (Bait-Hook)** ist standardmäßig aus (kein automatischer Teaser). Im Clip-Studio (Schritt „Zuschnitt“) pro Clip:
@@ -219,7 +238,8 @@ der Oberfläche lässt sich die Wahl beim Anlegen überschreiben, auf der Komman
   nacheinander herein; bei Masken automatisch ober- oder unterhalb der Untertitel.
 - **Untertitel-Korrektur:** Im Clip-Studio (Schritt „Untertitel“, automatisch) bzw. spätestens vor dem Rendern prüft die KI die Texte der Clips im Satzzusammenhang
   (Hörfehler, Spielnamen) und bessert sie aus – Wortzeiten bleiben. Ablage: `transcript.orig.json` (Whisper),
-  `korrekturen.json` (Liste), `transcript.json` (Original + Korrekturen). Im Clip-Studio (Schritt „Untertitel“): Korrekturen ansehen,
+  `korrekturen.json` (Liste), `transcript.json` (Original + Korrekturen). Im Clip-Studio (Schritt „Untertitel“): Korrekturen ansehen; von Hand in jedem Schritt:
+  in der Vorschau auf den eingeblendeten Untertitel klicken und die Zeile ändern (Wort löschen, ersetzen, zusammenziehen),
   einzeln zurücknehmen, eigene ergänzen („falsch → richtig“ gilt für alle Vorkommen im Clip), „Erneut prüfen“.
   Code: `cadence/korrektur.py`.
 - **Schnitt/Tempo im Renderer (Shorts):** pro Stil im Baukasten (oder von „Stil analysieren“ vorgeschlagen,
@@ -322,6 +342,7 @@ Alles landet in `data\jobs\<videoname>\`:
 | `textnorm.py` / `elevenlabs.py` | Aussprache (Zahlen, Abkürzungen, Wörterbuch) und ElevenLabs-Anbindung |
 | `highlights.py` | Prompt (inkl. Bait-Hook-/Retention-Regeln), JSON-Schema, Ausrichtung an Wortgrenzen |
 | `reframe.py` | 9:16-Layouts, Gesichtsverfolgung, Facecam-Erkennung, Masken → ffmpeg-Filter |
+| `lernen.py` | Analyse: YouTube-Zahlen, Vergleich, KI-Vorschläge, gelernte Regeln |
 | `masks.py` | Eigene Masken: Schema, Speichern, Bilder, Standbild/Vorschau, Kopie in den Job |
 | `broll.py` | B-Roll-Einblendungen: Schema, Quellzeit → Short-Zeit, ffmpeg-Overlay, Ton-Mischung, KI-Vorschläge |
 | `subtitles.py` | Untertitel (Animationen jump/pop/bounce/typewriter/karaoke/minimal), Schlüsselwörter, Socials-Badges |
@@ -330,7 +351,7 @@ Alles landet in `data\jobs\<videoname>\`:
 | `jobs.py` | Job-Verwaltung und Warteschlange für die Weboberfläche |
 | `api.py` | REST-API (FastAPI) und Auslieferung der Oberfläche |
 | `posts.py` | Veröffentlichungen und Planer (Hintergrund-Thread) |
-| `youtube.py` / `tiktok.py` | Login und Upload je Plattform |
+| `youtube.py` / `tiktok.py` / `meta.py` | Login und Upload je Plattform (`meta.py` = Instagram und Facebook) |
 | `downloader.py` | YouTube-Download per yt-dlp in den Upload-Ordner; B-Roll: YouTube-Suche + Download nur eines Abschnitts nach `data/broll/` |
 | `accounts.py` | Zugangsdaten (`data\secrets`) und Einstellungen |
 | `web/` | React-Oberfläche (Vite) |

@@ -13,6 +13,7 @@ Keine Zugangsdaten in dieser Datei – die liegen in `data/secrets/` (nicht vers
 | OpenAI API | Fallback für die KI | Schlüssel in `data/secrets` |
 | YouTube Data API | Upload, Stil-Lernen (Metadaten) | Google-Cloud-Projekt im Test-Modus – siehe `docs/EINRICHTUNG.md` |
 | TikTok Content Posting API | Upload | noch nicht verbunden |
+| Meta Graph API | Upload Instagram + Facebook | noch nicht verbunden, siehe `docs/EINRICHTUNG.md` |
 | ElevenLabs | KI-Stimme (optional, kostenpflichtig) | Schlüssel in `data/secrets` |
 | Composio CLI | zentrale Tool-Schicht (Kalender, Mail …) aus dem PersonalOS-Workshop | **nicht eingerichtet** |
 | Git + GitHub (privat) | Backup & Versionierung | Repo `ELYXAN/cadence` (**privat**), Branch `main`; `data/` und Zugangsdaten sind per `.gitignore` ausgeschlossen |

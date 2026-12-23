@@ -19,10 +19,13 @@ from . import accounts
 
 # Erweiterte Berechtigung: Termine bereits hochgeladener (privater) Videos ändern oder zurücknehmen.
 MANAGE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
+# Statistiken des eigenen Kanals lesen (Menü „Analyse“, lernen.py)
+ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly"
 SCOPES = [
     "https://www.googleapis.com/auth/youtube.upload",
     "https://www.googleapis.com/auth/youtube.readonly",  # nur um den Kanalnamen anzuzeigen
     MANAGE_SCOPE,
+    ANALYTICS_SCOPE,
 ]
 CLIENT_FILE = "youtube_client_secret.json"
 TOKEN_FILE = "youtube_token.json"
@@ -66,6 +69,7 @@ def status() -> dict:
         "configured": client,
         "connected": bool(token and token.get("refresh_token")),
         "can_manage": can_manage(token),
+        "can_analyze": can_analyze(token),
         "channel": info.get("title"),
         "channel_url": info.get("url"),
         "connected_at": info.get("connected_at"),
@@ -79,6 +83,13 @@ def can_manage(token: dict | None = None) -> bool:
     if token is None:
         token = accounts.read_json(accounts.secret_path(TOKEN_FILE))
     return bool(token) and MANAGE_SCOPE in (token.get("scopes") or [])
+
+
+def can_analyze(token: dict | None = None) -> bool:
+    """Darf Cadence die Statistiken lesen?"""
+    if token is None:
+        token = accounts.read_json(accounts.secret_path(TOKEN_FILE))
+    return bool(token and token.get("refresh_token")) and ANALYTICS_SCOPE in (token.get("scopes") or [])
 
 
 def connect_async() -> None:
@@ -113,6 +124,8 @@ def _connect() -> None:
                 "Login nicht abgeschlossen. Zeigte Google „Zugriff blockiert … Fehler 403: access_denied“? "
                 "Dann in der Google Cloud Console unter Google Auth Platform → Zielgruppe deine Google-Adresse "
                 "als Testnutzer eintragen (oder die App „In Produktion“ setzen) und erneut verbinden.")
+        elif "Scope has changed" in msg:
+            _connect_state["error"] = "Bitte beim Google-Login alle Häkchen setzen (Hochladen, Verwalten, Statistiken) und erneut verbinden."
         else:
             _connect_state["error"] = f"Login fehlgeschlagen: {msg}"
     finally:
@@ -125,6 +138,7 @@ def _store_channel_info(creds) -> None:
         yt = _client(creds)
         items = yt.channels().list(part="snippet", mine=True).execute().get("items", [])
         if items:
+            info["id"] = items[0]["id"]
             info["title"] = items[0]["snippet"]["title"]
             info["url"] = f"https://www.youtube.com/channel/{items[0]['id']}"
     except Exception:

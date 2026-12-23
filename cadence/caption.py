@@ -21,8 +21,8 @@ from .config import OUT_H, OUT_W
 FONT_DIR = Path(__file__).resolve().parent / "fonts" / "caption"  # eigener Ordner: libass soll sie nicht sehen
 EMOJI_FONT = Path("C:/Windows/Fonts/seguiemj.ttf")
 STYLES = ("farbig", "kasten")
-DEFAULTS = {"on": True, "style": "farbig", "size": "mittel", "y": 0.05, "seconds": 0,
-            "color1": "#F0A060", "color2": "#FFE100"}  # seconds 0 = ganzer Clip
+DEFAULTS = {"on": True, "style": "farbig", "size": "mittel", "y": 0.05, "seconds": 0, "scale": 0,
+            "color1": "#F0A060", "color2": "#FFE100"}  # seconds 0 = ganzer Clip; scale 0 = automatisch
 SIZES = {"farbig": {"klein": 62, "mittel": 78, "gross": 96}, "kasten": {"klein": 42, "mittel": 50, "gross": 60}}
 MAX_CHARS = 160
 SS = 2  # doppelt so groß zeichnen, dann verkleinern (glatte Kanten)
@@ -118,7 +118,7 @@ def _wrap(widths: list[float], space: float, max_w: float) -> list[tuple[int, in
 
 
 def draw(text: str, cfg: dict):
-    """→ (RGBA-Bild, x, y) in Pixeln des 1080×1920-Bilds oder None ohne Text."""
+    """→ (RGBA-Bild, x, y, Skalierung) in Pixeln des 1080×1920-Bilds oder None ohne Text."""
     from PIL import Image, ImageDraw, ImageFilter
 
     cfg = {**DEFAULTS, **(cfg or {})}
@@ -131,6 +131,8 @@ def draw(text: str, cfg: dict):
     full = SIZES[style].get(cfg["size"], SIZES[style]["mittel"]) * SS
     # lange Texte schrumpfen, statt das Bild zuzudecken: erst 2 Zeilen versuchen (bis 72 %), dann 3, notfalls 4
     tries = [(n, full * f / 100) for n in (2, 3) for f in range(100, 71, -4)] + [(4, full * f / 100) for f in range(72, 30, -4)]
+    if cfg["scale"]:  # selbst gezogene Größe gilt genau, Zeilenzahl ergibt sich; nur zu breite Wörter schrumpfen
+        tries = [(99, full * cfg["scale"] * f / 100) for f in range(100, 10, -4)]
     for max_lines, px in tries:
         size = int(px)
         font = _font(style, size)
@@ -200,7 +202,7 @@ def draw(text: str, cfg: dict):
         paint(img)
     img = img.resize((round(img.width / SS), round(img.height / SS)), Image.LANCZOS)
     y = round(min(max(float(cfg["y"]), 0.0), 1.0) * OUT_H) - pad // SS
-    return img, (OUT_W - img.width) // 2, max(0, min(OUT_H - img.height, y))
+    return img, (OUT_W - img.width) // 2, max(0, min(OUT_H - img.height, y)), round(size / full, 3)
 
 
 def build(clip: dict, cfg: dict | None, total: float) -> dict | None:
@@ -209,8 +211,8 @@ def build(clip: dict, cfg: dict | None, total: float) -> dict | None:
     res = draw(clip.get("hook_text") or "", cfg) if cfg["on"] else None
     if not res:
         return None
-    img, x, y = res
-    return {"img": img, "x": x, "y": y, "until": round(min(float(cfg["seconds"]) or total, total), 3)}
+    img, x, y, scale = res
+    return {"img": img, "scale": scale, "x": x, "y": y, "until": round(min(float(cfg["seconds"]) or total, total), 3)}
 
 
 def for_preview(clip: dict, cfg: dict | None, total: float, sub_y: float | None) -> dict | None:
@@ -221,7 +223,7 @@ def for_preview(clip: dict, cfg: dict | None, total: float, sub_y: float | None)
     img.save(buf, "PNG")
     overlap = sub_y is not None and c["y"] - 70 < sub_y * OUT_H < c["y"] + img.height + 70
     return {"src": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode(), "x": c["x"], "y": c["y"],
-            "w": img.width, "h": img.height, "until": c["until"], "ueber_untertiteln": bool(overlap)}
+            "w": img.width, "h": img.height, "until": c["until"], "scale": c["scale"], "ueber_untertiteln": bool(overlap)}
 
 
 # ---------------------------------------------------------------- KI-Vorschläge
