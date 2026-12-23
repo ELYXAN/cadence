@@ -24,6 +24,7 @@
 |---|---|
 | `README.md` | Technische Doku der App: Einrichtung, Bedienung, Module |
 | `docs/EINRICHTUNG.md` | YouTube/TikTok verbinden |
+| `docs/INSTALLATION.md`, `docs/INSTALLER.md` | Cadence als Programm installieren / Installer bauen |
 | `cadence/` | Python-Backend (Paket `cadence`) |
 | `web/` | React-Oberfläche (Vite) |
 | `data/` | Laufzeitdaten: Jobs (inkl. Masken-Kopien), Uploads, B-Roll-Abschnitte, Stile, Masken, Stimmen, `secrets/` – nicht versioniert |

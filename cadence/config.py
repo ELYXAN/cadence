@@ -18,6 +18,8 @@ TEST_SERVER = os.environ.get("CADENCE_TESTSERVER") == "1"
 
 DATA_DIR = Path(os.environ.get("CF_DATA_DIR", PROJECT_ROOT / "data"))
 JOBS_DIR = Path(os.environ.get("CF_JOBS_DIR", DATA_DIR / "jobs"))
+# Referenzen (in der App bearbeitbar). Installierte Version: außerhalb des Programmordners, sonst gingen sie beim Update verloren.
+REF_DIR = Path(os.environ.get("CF_CONTENT_DIR", PROJECT_ROOT / "content")) / "references"
 
 # Zielformat für Shorts
 OUT_W, OUT_H = 1080, 1920
@@ -73,13 +75,13 @@ def claude_bin() -> str:
 
 @lru_cache
 def video_encoder() -> list[str]:
-    """NVENC auf der GPU, sonst libx264."""
+    """NVENC auf der GPU, sonst libx264. Probe-Kodierung, denn ffmpeg listet NVENC auch auf PCs ohne NVIDIA-Karte auf."""
     try:
-        out = subprocess.run([ffmpeg_bin(), "-hide_banner", "-encoders"],
-                             capture_output=True, text=True, timeout=30).stdout
+        ok = subprocess.run([ffmpeg_bin(), "-hide_banner", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "color=s=256x256:d=0.2",
+                             "-c:v", "h264_nvenc", "-f", "null", "-"], capture_output=True, stdin=subprocess.DEVNULL, timeout=30).returncode == 0
     except Exception:
-        out = ""
-    if "h264_nvenc" in out:
+        ok = False
+    if ok:
         return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "21", "-b:v", "0"]
     return ["-c:v", "libx264", "-preset", "medium", "-crf", "20"]
 

@@ -43,7 +43,7 @@ import requests
 
 from . import config, llm
 
-REF_DIR = config.PROJECT_ROOT / "content" / "references"
+REF_DIR = config.REF_DIR
 IMG_DIR = REF_DIR / "bilder"
 IMG_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 

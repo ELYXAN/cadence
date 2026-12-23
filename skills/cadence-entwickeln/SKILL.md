@@ -34,6 +34,8 @@ description: Ablauf für jede Arbeit am Code der App Cadence – Feature bauen, 
    keine neuen Schubladen/Karten anhängen – siehe [[decisions/2026-12-19-app-struktur-studio]].
    Planung/Upload-UI nie mit echten Posts testen (YouTube lädt beim Einplanen sofort hoch): `fetch`
    für `/api/posts` im Browser abfangen und Beispieldaten einspielen.
+   Neuer Code schreibt nie in `PROJECT_ROOT` (installierte Version!), sondern in `config.DATA_DIR` bzw. `config.REF_DIR`.
+   Installer bauen und veröffentlichen: `docs/INSTALLER.md`.
 6. **Nachziehen:** `projects/cadence-app.md` (Stand + Timeline), `README.md` bei neuen Funktionen,
    Learnings bei Stolpersteinen, Playbook falls eine Content-Regel betroffen ist.
 7. **Nach außen** (echter Upload, Push, Nachricht) nur mit ausdrücklichem Okay.

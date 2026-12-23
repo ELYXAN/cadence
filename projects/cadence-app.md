@@ -22,6 +22,7 @@
   langen Videos abschnittsweise + Zeitleiste der Clip-Lage. YouTube verbunden mit Testkanal „Vince“
   (erweiterte Berechtigung); TikTok noch nicht verbunden; Instagram/Facebook eingebaut, noch nicht mit echtem Konto getestet.
 - **Nächste Schritte:**
+  - Installer: Rückmeldung von Kilodawe einholen; offen sind Signatur und automatische Updates (`docs/INSTALLER.md`).
   - Analyse: echten Kanal verbinden (vorher „YouTube Analytics API“ aktivieren), Zahlen gegen YouTube Studio prüfen; danach Instagram/TikTok.
   - Clip-Studio mit Live-Vorschau vom User testen lassen (Feedback zu Schritten, Vorschau-Treue, fehlenden Werkzeugen);
     Ideen: Abweichungen Vorschau/Render bei Socials-Icons und Kippen der Bunt-Wörter, Überblendung Einstieg live.
@@ -82,3 +83,4 @@
 - 2026-12-23 | Schritt „Layout“ ist jetzt der Masken-Editor: Quelle und Short nebeneinander, sofort sichtbar, speichert selbst, Layout als Vorlage sichern; geänderte Vorlagen werden im Studio übernommen (vorher musste man die Maske ab- und wieder anwählen).
 - 2026-12-23 | Eine Beschreibung für alle Videos (Links zu Socials usw.), einzelne Clips können abweichen.
 - 2026-12-23 | Menü „Analyse“: lernt aus den eigenen YouTube-Shorts (Zahlen täglich, Vergleich, KI-Vorschläge, Regeln mit Erfolgskontrolle), mit simuliertem Kanal getestet ([[decisions/2026-12-23-analyse-selbstlernend]]).
+- 2026-12-23 | Windows-Installer (.msi) für Kilodawe, Version 0.1.0 als GitHub-Release ([[decisions/2026-12-23-windows-installer]]).

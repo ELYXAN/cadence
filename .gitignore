@@ -20,3 +20,6 @@ client_secret*.json
 .claude/settings.local.json
 .obsidian/workspace*.json
 Thumbs.db
+
+# Installer-Bau
+build/
