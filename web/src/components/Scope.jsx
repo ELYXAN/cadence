@@ -12,3 +12,13 @@ export default function Scope({ scope, setScope, own, onReset }) {
     </div>
   );
 }
+
+/** Größe und Position stellt man direkt in der Vorschau ein. */
+export function FrameHint({ onReset }) {
+  return (
+    <div className="row-between">
+      <span className="muted small">Größe und Position: in der Vorschau am Rahmen ziehen, Ecken ändern die Größe.</span>
+      <button className="btn sm ghost" onClick={onReset} title="Größe und Position wie am Anfang"><Undo2 size={13} />Zurücksetzen</button>
+    </div>
+  );
+}

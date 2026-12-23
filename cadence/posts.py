@@ -5,8 +5,8 @@ data/posts.json. Ein Hintergrund-Thread arbeitet fällige Posts nacheinander ab:
 
 - YouTube: wird sofort nach dem Einplanen hochgeladen, privat mit publishAt. YouTube veröffentlicht
   selbst zum Termin, der PC muss dann nicht laufen.
-- TikTok: Die API kennt keine Planung. Der Post wird zum Termin hochgeladen, der PC und die
-  Cadence müssen dann laufen. Verpasste Termine werden bis zu `late_limit_hours` nachgeholt,
+- TikTok, Instagram, Facebook: Der Post wird zum Termin hochgeladen (TikTok und Instagram kennen keine Planung
+  über die API), der PC und Cadence müssen dann laufen. Verpasste Termine werden bis zu `late_limit_hours` nachgeholt,
   danach als „verpasst“ markiert.
 """
 from __future__ import annotations
@@ -19,10 +19,12 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import accounts, config, tiktok, youtube
+from . import accounts, config, meta, tiktok, youtube
 
 POSTS_FILE = config.DATA_DIR / "posts.json"
-PLATFORMS = ("youtube", "tiktok")
+PLATFORMS = ("youtube", "tiktok", "instagram", "facebook")
+META = ("instagram", "facebook")
+NAMES = {"youtube": "YouTube", "tiktok": "TikTok", "instagram": "Instagram", "facebook": "Facebook"}
 
 # Status-Werte
 PLANNED = "geplant"            # wartet auf Upload
@@ -103,6 +105,7 @@ class PostManager:
         posts = self._load()
         if job_id:
             posts = [p for p in posts if p["job_id"] == job_id]
+        posts = [{k: v for k, v in p.items() if k != "bau"} for p in posts]  # Bauplan nur für lernen.py
         return sorted(posts, key=lambda p: p["scheduled_at"])
 
     def _clip(self, job_id: str, clip_id: int) -> tuple[dict, Path]:
@@ -126,6 +129,10 @@ class PostManager:
         platforms = [p for p in platforms if p in PLATFORMS]
         if not platforms:
             raise PostError("Bitte mindestens eine Plattform wählen.")
+        for platform in platforms:
+            reason = meta.problem(platform, str(job / clip["datei"])) if platform in META else None
+            if reason:
+                raise PostError(reason)
         when = parse_when(scheduled_at)
         created = []
         with self.lock:
@@ -133,7 +140,7 @@ class PostManager:
             for platform in platforms:
                 same = [p for p in posts if p["job_id"] == job_id and p["clip_id"] == clip_id and p["platform"] == platform]
                 if any(p["status"] not in (CANCELLED, FAILED, MISSED) for p in same):
-                    raise PostError(f"Dieser Clip ist für {platform} schon eingeplant.")
+                    raise PostError(f"Dieser Clip ist für {NAMES[platform]} schon eingeplant.")
                 for old in same:  # fehlgeschlagene/verpasste Versuche werden durch den neuen ersetzt
                     if old["status"] in (FAILED, MISSED):
                         old.update(status=CANCELLED, error="Durch neuen Termin ersetzt", updated=iso(now_utc()))
@@ -207,7 +214,8 @@ class PostManager:
 
     def auto_schedule(self, clip_refs: list[tuple[str, int]], platforms: list[str], times: list[str],
                       start: str | None = None, per_day: int | None = None) -> list[dict]:
-        """Verteilt Clips auf freie Termine: ab `start` (Datum), täglich zu den Uhrzeiten `times`."""
+        """Verteilt Clips auf freie Termine: ab `start` (Datum), täglich zu den Uhrzeiten `times`.
+        Plattformen, für die ein Clip zu lang ist, werden bei diesem Clip ausgelassen."""
         if not times:
             raise PostError("Bitte mindestens eine Uhrzeit angeben.")
         slots_per_day = sorted(times)[: per_day or len(times)]
@@ -215,7 +223,12 @@ class PostManager:
         taken = {(p["platform"], p["scheduled_at"]) for p in self._load() if p["status"] not in (CANCELLED,)}
         created, i = [], 0
         limit_now = now_utc() + timedelta(minutes=5)
+        wanted = platforms
         for job_id, clip_id in clip_refs:
+            clip, job = self._clip(job_id, clip_id)
+            platforms = [p for p in wanted if p not in META or not meta.problem(p, str(job / (clip.get("datei") or "")))]
+            if not platforms:
+                continue
             while True:
                 t = slots_per_day[i % len(slots_per_day)]
                 d = day + timedelta(days=i // len(slots_per_day))
@@ -284,9 +297,13 @@ class PostManager:
             self._update(pid, status=UPLOADING, progress=0.0, error=None, title=clip.get("title"))
             progress = lambda f: self._update(pid, progress=round(float(f), 2))  # noqa: E731
             settings = accounts.load_settings()
+            clip = accounts.with_description(clip, settings)
             if post["platform"] == "youtube":
                 res = youtube.upload(str(video), clip, settings["youtube"], parse_when(post["scheduled_at"]), progress)
                 status = SCHEDULED_REMOTE if res["scheduled_on_platform"] else PUBLISHED
+            elif post["platform"] in META:
+                res = meta.publish(post["platform"], str(video), clip, settings[post["platform"]], progress)
+                status = PROCESSING if res.get("pending") else PUBLISHED
             else:
                 res = tiktok.publish(str(video), clip, settings["tiktok"], progress)
                 if res.get("pending"):
@@ -297,9 +314,12 @@ class PostManager:
                     status = PUBLISHED
             self._update(pid, status=status, progress=1.0, remote_id=res.get("remote_id"), url=res.get("url"),
                          uploaded_at=iso(now_utc()), details={k: v for k, v in res.items() if k not in ("remote_id", "url")})
-        except (youtube.NeedsLogin, tiktok.NeedsLogin) as exc:
+            from . import lernen
+            # Bauplan für die Analyse; erst nach dem Status. Ausgewertet wird bisher nur YouTube, gemerkt für alle.
+            self._update(pid, bau=lernen.remember(job, clip))
+        except (youtube.NeedsLogin, tiktok.NeedsLogin, meta.NeedsLogin) as exc:
             self._update(pid, status=FAILED, error=str(exc), needs_login=True)
-        except (PostError, youtube.YouTubeError, tiktok.TikTokError) as exc:
+        except (PostError, youtube.YouTubeError, tiktok.TikTokError, meta.MetaError) as exc:
             self._update(pid, status=FAILED, error=str(exc))
         except Exception as exc:
             traceback.print_exc()
@@ -308,7 +328,7 @@ class PostManager:
             self.current = None
 
     def refresh_remote_status(self) -> None:
-        """YouTube-Termine in der Vergangenheit als veröffentlicht markieren; TikTok-Verarbeitung nachfragen."""
+        """YouTube-Termine in der Vergangenheit als veröffentlicht markieren; laufende Verarbeitung nachfragen."""
         with self.lock:
             posts = self._load()
             changed = False
@@ -319,6 +339,19 @@ class PostManager:
             if changed:
                 self._save(posts)
         for p in [p for p in self._load() if p["status"] == PROCESSING and p.get("remote_id")]:
+            if p["platform"] in META:
+                check = meta.check_facebook if p["platform"] == "facebook" else meta.check_instagram
+                try:
+                    if check(p["remote_id"]) == "published":
+                        self._update(p["id"], status=PUBLISHED)
+                    elif now_utc() - parse_when(p["uploaded_at"]) > timedelta(hours=24):
+                        self._update(p["id"], status=FAILED, error=f"{NAMES[p['platform']]} hat die Veröffentlichung nicht bestätigt. "
+                                     "Bitte dort nachsehen, bevor du es erneut versuchst.")
+                except meta.Rejected as exc:
+                    self._update(p["id"], status=FAILED, error=str(exc))
+                except meta.MetaError:
+                    pass  # später erneut fragen
+                continue
             try:
                 st = tiktok.check_status(p["remote_id"]).get("status")
                 if st == "PUBLISH_COMPLETE":

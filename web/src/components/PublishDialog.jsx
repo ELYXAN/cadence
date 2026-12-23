@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { CalendarClock, Send, X, Zap } from "lucide-react";
 import { api, toLocalInput } from "../api.js";
-import { PlatformIcon } from "./Status.jsx";
+import { postDescription } from "./DescriptionField.jsx";
+import { PLATFORM_IDS, PLATFORMS, PlatformIcon } from "./Status.jsx";
 import { DateTimePicker } from "./Pickers.jsx";
 
 function nextSlot() {
@@ -13,7 +14,7 @@ function nextSlot() {
 
 export default function PublishDialog({ job, clip, existing, onClose, onDone }) {
   const [accounts, setAccounts] = useState(null);
-  const [platforms, setPlatforms] = useState({ youtube: true, tiktok: true });
+  const [platforms, setPlatforms] = useState({});
   const [mode, setMode] = useState("later");
   const [when, setWhen] = useState(toLocalInput(nextSlot()));
   const [error, setError] = useState(null);
@@ -22,7 +23,7 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
   useEffect(() => {
     api.accounts().then((a) => {
       setAccounts(a);
-      setPlatforms({ youtube: a.youtube.connected, tiktok: a.tiktok.connected });
+      setPlatforms(Object.fromEntries(PLATFORM_IDS.map((p) => [p, !!a[p]?.connected])));
     }).catch((e) => setError(e.message));
     const onKey = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -30,7 +31,7 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
   }, [onClose]);
 
   const taken = new Set(existing.filter((p) => !["abgebrochen", "fehler", "verpasst"].includes(p.status)).map((p) => p.platform));
-  const chosen = Object.entries(platforms).filter(([p, on]) => on && !taken.has(p)).map(([p]) => p);
+  const chosen = PLATFORM_IDS.filter((p) => platforms[p] && !taken.has(p));
 
   const submit = async () => {
     setBusy(true);
@@ -45,12 +46,14 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
     }
   };
 
-  const yt = accounts?.youtube;
-  const tt = accounts?.tiktok;
   const ytTitle = (() => {
     const t = clip.title || "";
     return t.toLowerCase().includes("#shorts") || t.length + 8 > 100 ? t.slice(0, 100) : `${t} #shorts`;
   })();
+  const description = postDescription(clip, accounts?.settings);
+  const ytText = [description, (clip.hashtags || []).join(" ")].map((t) => (t || "").trim()).filter(Boolean).join("\n\n");
+  // wie meta.build_text (Titel, Beschreibung, Hashtags)
+  const metaText = [clip.title, description, (clip.hashtags || []).slice(0, 30).join(" ")].map((t) => (t || "").trim()).filter(Boolean).join("\n\n");
   const ttCaption = `${clip.title} ${(clip.hashtags || []).join(" ")}`.trim();
 
   return (
@@ -67,14 +70,14 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
         {!accounts ? <div className="muted">Lade …</div> : (
           <>
             <div className="platform-pick">
-              {[["youtube", "YouTube Shorts", yt], ["tiktok", "TikTok", tt]].map(([id, label, acc]) => (
+              {PLATFORMS.map(({ id, long: label, konto }) => [id, label, accounts[id] || {}, konto]).map(([id, label, acc, konto]) => (
                 <label key={id} className={`platform-option ${platforms[id] && !taken.has(id) ? "active" : ""} ${!acc.connected || taken.has(id) ? "disabled" : ""}`}>
                   <input type="checkbox" disabled={!acc.connected || taken.has(id)} checked={platforms[id] && !taken.has(id)} onChange={(e) => setPlatforms({ ...platforms, [id]: e.target.checked })} />
                   <PlatformIcon platform={id} />
                   <span>
                     <strong>{label}</strong>
                     <span className="muted small block">
-                      {taken.has(id) ? "Schon eingeplant" : acc.connected ? (id === "youtube" ? acc.channel || "Verbunden" : `@${acc.username || "verbunden"}`) : <>Nicht verbunden – <a href={`#/einstellungen?bereich=${id}`} onClick={onClose}>Einstellungen</a></>}
+                      {taken.has(id) ? "Schon eingeplant" : acc.connected ? konto(acc) || "Verbunden" : <>Nicht verbunden – <a href={`#/einstellungen?bereich=${id}`} onClick={onClose}>Einstellungen</a></>}
                     </span>
                   </span>
                 </label>
@@ -97,6 +100,7 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
                 <div>
                   <div className="muted small">YouTube-Titel · {accounts.settings.youtube.privacy === "public" ? "öffentlich" : accounts.settings.youtube.privacy}</div>
                   <div className="preview-text">{ytTitle}</div>
+                  {ytText && <><div className="muted small">YouTube-Beschreibung</div><div className="preview-text">{ytText}</div></>}
                 </div>
               )}
               {chosen.includes("tiktok") && (
@@ -105,8 +109,14 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
                   <div className="preview-text">{ttCaption}</div>
                 </div>
               )}
+              {chosen.some((p) => p === "instagram" || p === "facebook") && (
+                <div>
+                  <div className="muted small">{PLATFORMS.filter((p) => ["instagram", "facebook"].includes(p.id) && chosen.includes(p.id)).map((p) => p.name).join(" und ")} · öffentlich</div>
+                  <div className="preview-text">{metaText}</div>
+                </div>
+              )}
             </div>
-            <div className="muted small">Texte änderst du im Clip-Studio unter „Posten“. Maßgeblich ist der Stand beim Hochladen. Standard-Sichtbarkeit unter „Einstellungen“ (YouTube/TikTok).</div>
+            <div className="muted small">Texte änderst du im Clip-Studio unter „Posten“. Maßgeblich ist der Stand beim Hochladen. Standard-Sichtbarkeit unter „Einstellungen“.{mode === "later" && chosen.some((p) => p !== "youtube") && " TikTok, Instagram und Facebook lädt Cadence zum Termin hoch – PC und Cadence müssen dann laufen."}</div>
 
             {error && <div className="banner error">{error}</div>}
             <div className="actions-end">

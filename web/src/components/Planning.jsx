@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarDays, CalendarPlus, Clock, ExternalLink, List, Send, Sparkles, X } from "lucide-react";
 import { api, toLocalInput } from "../api.js";
 import { toast } from "../toast.js";
-import { PostBadge, PlatformIcon } from "./Status.jsx";
+import { PLATFORM_IDS, PLATFORM_NAME, PostBadge, PlatformIcon } from "./Status.jsx";
 import ContentCalendar from "./Calendar.jsx";
 import { DatePicker, DateTimePicker } from "./Pickers.jsx";
 
@@ -14,7 +14,7 @@ export default function Planning({ jobs }) {
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [showDone, setShowDone] = useState(false);
-  const [auto, setAuto] = useState({ youtube: true, tiktok: false, times: "18:00", start: toLocalInput(new Date()).slice(0, 10), job: "" });
+  const [auto, setAuto] = useState({ youtube: true, tiktok: false, instagram: false, facebook: false, times: "18:00", start: toLocalInput(new Date()).slice(0, 10), job: "" });
   const [editing, setEditing] = useState(null);
   const [editWhen, setEditWhen] = useState("");
   const [view, setView] = useState(() => localStorage.getItem("cadence.plan.view") || "kalender");
@@ -89,8 +89,8 @@ export default function Planning({ jobs }) {
   const upcomingCount = posts.filter((p) => ["geplant", "bei youtube geplant", "lädt hoch", "wird verarbeitet"].includes(p.status)).length;
   const defaultTime = (auto.times.split(/[,\s]+/).find((t) => /^\d{1,2}:\d{2}$/.test(t)) || "18:00").padStart(5, "0");
 
-  const platforms = ["youtube", "tiktok"].filter((p) => auto[p]);
-  const notConnected = platforms.filter((p) => accounts && !accounts[p].connected);
+  const platforms = PLATFORM_IDS.filter((p) => auto[p]);
+  const notConnected = platforms.filter((p) => accounts && !accounts[p]?.connected);
 
   const runAuto = () =>
     act(
@@ -125,8 +125,9 @@ export default function Planning({ jobs }) {
       {showAuto && <section className="card auto-card">
         <div className="form-section-head"><span className="step-num"><CalendarPlus size={14} /></span><h2>Freigegebene Clips automatisch verteilen</h2></div>
         <div className="auto-row">
-          <label className="check-inline"><input type="checkbox" checked={auto.youtube} onChange={(e) => setAuto({ ...auto, youtube: e.target.checked })} /> <PlatformIcon platform="youtube" /> YouTube</label>
-          <label className="check-inline"><input type="checkbox" checked={auto.tiktok} onChange={(e) => setAuto({ ...auto, tiktok: e.target.checked })} /> <PlatformIcon platform="tiktok" /> TikTok</label>
+          {PLATFORM_IDS.map((p) => (
+            <label key={p} className="check-inline"><input type="checkbox" checked={!!auto[p]} onChange={(e) => setAuto({ ...auto, [p]: e.target.checked })} /> <PlatformIcon platform={p} /> {PLATFORM_NAME[p]}</label>
+          ))}
           <div className="field">
             <span>Ab</span>
             <DatePicker value={auto.start} min={new Date().toLocaleDateString("sv-SE")} onChange={(start) => setAuto({ ...auto, start })} />
@@ -146,7 +147,8 @@ export default function Planning({ jobs }) {
         </div>
         <div className="muted small">
           Jeder freigegebene, noch nicht geplante Clip bekommt den nächsten freien Termin. {approvedTotal} Clip(s) sind insgesamt freigegeben.
-          {notConnected.length > 0 && <span className="warn-text"> Noch nicht verbunden: {notConnected.map((p) => (p === "youtube" ? "YouTube" : "TikTok")).join(", ")}. Die Termine werden angelegt, schlagen aber fehl, bis du sie unter „Einstellungen“ verbindest.</span>}
+          {auto.facebook && " Clips über 90 Sekunden werden bei Facebook ausgelassen."}
+          {notConnected.length > 0 && <span className="warn-text"> Noch nicht verbunden: {notConnected.map((p) => PLATFORM_NAME[p]).join(", ")}. Die Termine werden angelegt, schlagen aber fehl, bis du sie unter „Einstellungen“ verbindest.</span>}
         </div>
       </section>}
 
@@ -199,7 +201,7 @@ export default function Planning({ jobs }) {
         </section>
       ))}
       </>}
-      <div className="muted small footnote">Zeiten in deiner lokalen Zeitzone. YouTube-Termine werden sofort hochgeladen und von YouTube selbst veröffentlicht. TikTok-Termine lädt Cadence zum Termin hoch.</div>
+      <div className="muted small footnote">Zeiten in deiner lokalen Zeitzone. YouTube-Termine werden sofort hochgeladen und von YouTube selbst veröffentlicht. TikTok, Instagram und Facebook lädt Cadence zum Termin hoch.</div>
     </div>
   );
 }

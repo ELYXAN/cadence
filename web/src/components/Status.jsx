@@ -1,3 +1,13 @@
+// Alle Plattformen, auf die Cadence hochladen kann (Reihenfolge = Anzeige). `konto` = Anzeigename des verbundenen Kontos
+export const PLATFORMS = [
+  { id: "youtube", name: "YouTube", long: "YouTube Shorts", konto: (a) => a.channel },
+  { id: "tiktok", name: "TikTok", long: "TikTok", konto: (a) => a.username && `@${a.username}` },
+  { id: "instagram", name: "Instagram", long: "Instagram Reels", konto: (a) => a.username && `@${a.username}` },
+  { id: "facebook", name: "Facebook", long: "Facebook Reels", konto: (a) => a.page },
+];
+export const PLATFORM_IDS = PLATFORMS.map((p) => p.id);
+export const PLATFORM_NAME = Object.fromEntries(PLATFORMS.map((p) => [p.id, p.name]));
+
 const JOB_STATUS = {
   wartet: { label: "Wartet", tone: "muted" },
   transkribiert: { label: "Transkribiert", tone: "busy" },
@@ -20,7 +30,7 @@ const POST_STATUS = {
   geplant: { label: "Geplant", tone: "muted" },
   "lädt hoch": { label: "Lädt hoch", tone: "busy" },
   "bei youtube geplant": { label: "Bei YouTube geplant", tone: "info" },
-  "wird verarbeitet": { label: "TikTok verarbeitet", tone: "busy" },
+  "wird verarbeitet": { label: "Wird verarbeitet", tone: "busy" },
   "im tiktok-postfach": { label: "Im TikTok-Postfach", tone: "info" },
   veröffentlicht: { label: "Veröffentlicht", tone: "ok" },
   fehler: { label: "Fehler", tone: "bad" },
@@ -67,6 +77,22 @@ export function PlatformIcon({ platform, size = 22 }) {
     return (
       <span className="platform-logo yt" style={{ width: size, height: size }} title="YouTube">
         <svg viewBox="0 0 24 24" width={size * 0.62} height={size * 0.62}><path fill="currentColor" d="M8 5.5v13l10.5-6.5z" /></svg>
+      </span>
+    );
+  }
+  if (platform === "instagram") {
+    return (
+      <span className="platform-logo ig" style={{ width: size, height: size }} title="Instagram">
+        <svg viewBox="0 0 24 24" width={size * 0.68} height={size * 0.68} fill="none" stroke="currentColor" strokeWidth="2.2">
+          <rect x="3" y="3" width="18" height="18" rx="5.5" /><circle cx="12" cy="12" r="4.2" /><circle cx="17.2" cy="6.8" r="1.3" fill="currentColor" stroke="none" />
+        </svg>
+      </span>
+    );
+  }
+  if (platform === "facebook") {
+    return (
+      <span className="platform-logo fb" style={{ width: size, height: size }} title="Facebook">
+        <svg viewBox="0 0 24 24" width={size * 0.72} height={size * 0.72}><path fill="currentColor" d="M13.6 22v-8.4h2.9l.5-3.5h-3.4V7.9c0-1 .4-1.7 1.8-1.7h1.7V3.1C16.8 3 15.9 3 14.9 3c-2.7 0-4.5 1.6-4.5 4.5v2.6H7.5v3.5h2.9V22z" /></svg>
       </span>
     );
   }

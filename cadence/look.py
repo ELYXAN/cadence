@@ -16,8 +16,8 @@ from pathlib import Path
 
 from . import accounts, caption, styles
 
-SUB_KEYS = ("animation", "font", "size", "words", "highlight", "emphasis_color", "uppercase", "y")
-OPT_KEYS = ("teaser", "jumpcuts", "progress_bar", "socials", "socials_mode")
+SUB_KEYS = ("animation", "font", "size", "words", "highlight", "emphasis_color", "uppercase", "y", "scale")
+OPT_KEYS = ("teaser", "jumpcuts", "progress_bar", "socials", "socials_mode", "socials_seconds")
 SIZES = ("klein", "mittel", "gross")
 PRESETS = {
     "auto": "Facecam oben, Spiel unten (automatisch erkannt)",
@@ -56,6 +56,8 @@ def clean_patch(patch: dict | None) -> dict:
                 s[k] = bool(v)
             elif k == "y":
                 s[k] = round(min(max(float(v), 0.05), 0.95), 4)
+            elif k == "scale":
+                s[k] = round(min(max(float(v), 0.3), 3.0), 3)
         out["subtitles"] = s
     cut = (patch or {}).get("cut")
     if isinstance(cut, dict):
@@ -73,6 +75,8 @@ def clean_patch(patch: dict | None) -> dict:
                 o[k] = None
             elif k == "socials_mode":
                 o[k] = v if v in ("overlay", "outro") else "overlay"
+            elif k == "socials_seconds":  # 0 = automatisch
+                o[k] = round(max(1.0, min(600.0, float(v))), 1) if float(v) else 0
             else:
                 o[k] = bool(v)
         out["opts"] = o
@@ -92,8 +96,10 @@ def clean_patch(patch: dict | None) -> dict:
                 c[k] = v
             elif k == "y":
                 c[k] = round(min(max(float(v), 0.0), 0.95), 4)
+            elif k == "scale":
+                c[k] = round(min(max(float(v), 0.3), 3.0), 3)
             elif k == "seconds":
-                c[k] = max(0, min(60, int(v)))
+                c[k] = round(max(0.0, min(600.0, float(v))), 1)  # 0 = ganzer Clip
             elif k in ("color1", "color2") and _HEX.fullmatch(str(v)):
                 c[k] = str(v)
         out["caption"] = c
@@ -154,7 +160,7 @@ def effective(job_dir: Path, meta: dict, clip: dict | None = None) -> dict:
     socials_cfg = None
     if opts.get("socials") and any((v or "").strip() for v in shorts["socials"].values()):
         socials_cfg = {"handles": shorts["socials"], "mode": opts.get("socials_mode") or "overlay",
-                       "text": shorts["socials_text"]}
+                       "text": shorts["socials_text"], "seconds": opts.get("socials_seconds") or 0}
     return {
         "layout": "mask" if mask else meta.get("layout", "face"),
         "mask": mask,
@@ -223,7 +229,7 @@ def store_mask(job_dir: Path, mask: dict, folder: str) -> dict:
     d = job_dir / folder
     d.mkdir(parents=True, exist_ok=True)
     (d / "mask.json").write_text(json.dumps(mask, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {**mask, "dir": folder}
+    return {**mask, "angepasst": False, "dir": folder}
 
 
 def first_clip_time(job_dir: Path) -> float:

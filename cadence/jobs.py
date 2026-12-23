@@ -20,7 +20,7 @@ from .render import slug
 from .transcribe import transcribe
 
 RUNNING = {"wartet", "transkribiert", "sucht clips", "rendert"}
-EDITABLE_CLIP_FIELDS = {"title", "description", "hashtags", "start", "end", "status", "hook", "hook_text",
+EDITABLE_CLIP_FIELDS = {"title", "description", "description_own", "hashtags", "start", "end", "status", "hook", "hook_text",
                         "emphasis", "teaser", "teaser_aus", "teaser_manuell", "broll"}
 CLIP_STATES = {"vorgeschlagen", "gerendert", "freigegeben", "verworfen"}
 
@@ -273,15 +273,16 @@ class JobManager:
             self._touch_clip(job_id, clip)
         return korrektur.for_clip(d, clip)
 
-    def add_correction(self, job_id: str, clip_id: int, falsch: str, richtig: str) -> dict:
+    def add_correction(self, job_id: str, clip_id: int, falsch: str, richtig: str,
+                       stelle: float | None = None) -> dict:
         from . import korrektur
         d = self.job_dir(job_id)
         clip = self._clip(d, clip_id)
         try:
-            korrektur.add(d, falsch, richtig, bereich=(clip["start"], clip["end"]))
+            korrektur.add(d, falsch, richtig, bereich=(clip["start"], clip["end"]), stelle=stelle)
         except ValueError as exc:
             raise JobError(str(exc))
-        self._log(job_id, f"Korrektur von Hand: {falsch} → {richtig}")
+        self._log(job_id, f"Korrektur von Hand: {falsch} → {richtig or '(entfernt)'}")
         self._touch_clip(job_id, clip)
         return korrektur.for_clip(d, clip)
 
@@ -303,7 +304,8 @@ class JobManager:
         tr = d / "transcript.json"
         if not tr.exists():
             raise JobError("Noch kein Transkript.")
-        return [{"word": w["word"].strip(), "start": round(w["start"], 2), "end": round(w["end"], 2)}
+        return [{"word": w["word"].strip(), "start": round(w["start"], 2), "end": round(w["end"], 2),
+                 "korrigiert": bool(w.get("korrigiert"))}
                 for w in all_words(json.loads(tr.read_text(encoding="utf-8")))
                 if clip["start"] - 0.05 <= w["start"] <= clip["end"] + 0.05]
 
@@ -417,6 +419,91 @@ class JobManager:
             pipeline.save_clips(d, clips)
         return {"ok": True}
 
+    def _clip_and_mask(self, meta: dict, clips: list[dict], clip_id: int) -> tuple[dict, dict | None, dict]:
+        """(Clip, seine eigene Maske oder None, die Maske, die für ihn gilt)"""
+        clip = next((c for c in clips if c["id"] == clip_id), None)
+        if clip is None:
+            raise JobError(f"Clip {clip_id} nicht gefunden")
+        own = (clip.get("look") or {}).get("mask")
+        if not (own or meta.get("mask")):
+            raise JobError("Dieses Video hat noch keine Maske.")
+        return clip, own, own or meta["mask"]
+
+    def save_mask(self, job_id: str, clip_id: int, data: dict, scope: str = "video") -> dict:
+        """Layout aus dem Clip-Studio speichern (die Kopie im Job; die Vorlage bleibt, wie sie ist).
+        scope „clip“: nur dieser Clip (bekommt dafür eine eigene Kopie), „video“: alle Clips ohne eigene Maske –
+        dieser Clip verliert dann seine Abweichung."""
+        from . import masks
+        with self.lock:
+            d = self.job_dir(job_id)
+            meta = self._read_meta(d)
+            clips = self._clips(d)
+            clip, _, cur = self._clip_and_mask(meta, clips, clip_id)
+            try:
+                mask = masks.clean({k: data[k] for k in ("background", "layers") if k in data}, cur)
+            except (masks.MaskError, TypeError, ValueError, AttributeError) as exc:
+                raise JobError(str(exc))
+            folder = f"mask-c{clip_id}" if scope == "clip" else "mask"
+            masks.copy_assets(mask, d / (cur.get("dir") or "mask"), d / folder)
+            mask = {**mask, "angepasst": True, "dir": folder}
+            (d / folder / "mask.json").write_text(
+                json.dumps({k: v for k, v in mask.items() if k != "dir"}, ensure_ascii=False, indent=2), encoding="utf-8")
+            if scope == "clip":
+                clip["look"] = {**(clip.get("look") or {}), "mask": mask}
+                hit = [clip]
+            else:
+                self._set(job_id, mask=mask)
+                lk = {k: v for k, v in (clip.get("look") or {}).items() if k != "mask"}
+                if lk:
+                    clip["look"] = lk
+                else:
+                    clip.pop("look", None)
+                hit = [c for c in clips if not (c.get("look") or {}).get("mask")]
+            for c in hit:
+                if c.get("datei"):
+                    c["veraendert"] = True
+            pipeline.save_clips(d, clips)
+        return {"ok": True}
+
+    def save_mask_asset(self, job_id: str, clip_id: int, filename: str, data: bytes) -> str:
+        """Bild/Logo fürs Layout hochladen – landet bei der Kopie, die gerade für den Clip gilt."""
+        from . import masks
+        with self.lock:
+            d = self.job_dir(job_id)
+            _, _, cur = self._clip_and_mask(self._read_meta(d), self._clips(d), clip_id)
+            target = d / (cur.get("dir") or "mask")
+            target.mkdir(exist_ok=True)
+            try:
+                return masks.store_asset(target, filename, data)
+            except masks.MaskError as exc:
+                raise JobError(str(exc))
+
+    def mask_to_template(self, job_id: str, clip_id: int, name: str | None, update: bool,
+                         t: float = 0.0, sub_y: float | None = None) -> dict:
+        """Layout dieses Clips als Vorlage unter „Masken“ speichern (neu oder die bisherige überschreiben)."""
+        from . import masks
+        with self.lock:
+            d = self.job_dir(job_id)
+            meta = self._read_meta(d)
+            clips = self._clips(d)
+            clip, own, cur = self._clip_and_mask(meta, clips, clip_id)
+            src = {**(cur.get("source") or {}), "path": meta["video"], "t": t}
+            full = {**cur, "source": src, "subtitles": {"y": sub_y} if sub_y is not None else cur.get("subtitles")}
+            try:
+                tpl = masks.from_job(full, d / (cur.get("dir") or "mask"), name, cur.get("id") if update else None)
+            except masks.MaskError as exc:
+                raise JobError(str(exc))
+            linked = {**cur, **{k: tpl[k] for k in ("id", "name", "art", "notiz", "created", "updated")}, "angepasst": False}
+            if own:
+                clip["look"] = {**clip["look"], "mask": linked}
+                pipeline.save_clips(d, clips)
+                # „Nur dieser Clip“: die anderen Clips übernehmen die neue Vorlage nicht von selbst, sondern fragen nach
+                if (meta.get("mask") or {}).get("id") == tpl["id"]:
+                    self._set(job_id, mask={**meta["mask"], "angepasst": True})
+            else:
+                self._set(job_id, mask=linked)
+        return tpl
+
     def restart(self, job_id: str) -> None:
         self._set(job_id, status="wartet", stage="In der Warteschlange", error=None)
         self.tasks.put((job_id, "process", None))
@@ -476,6 +563,17 @@ class JobManager:
             if clip.get("datei") and (d / clip["datei"]).exists():
                 pipeline.export_metadata(clip, d / clip["datei"])  # Texte für den Export aktuell halten
             return clip
+
+    def refresh_exports(self) -> None:
+        """Export-Texte neben den gerenderten Clips erneuern (nach Änderung der Standard-Beschreibung)."""
+        with self.lock:
+            for f in self.root.glob("*/clips.json"):
+                try:
+                    for clip in self._clips(f.parent):
+                        if clip.get("datei") and (f.parent / clip["datei"]).exists():
+                            pipeline.export_metadata(clip, f.parent / clip["datei"])
+                except (OSError, ValueError, KeyError, JobError) as exc:
+                    print(f"Export-Texte in {f.parent.name} nicht erneuert: {exc}")
 
     def delete(self, job_id: str) -> None:
         if self.current == job_id:

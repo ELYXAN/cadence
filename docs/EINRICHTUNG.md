@@ -1,4 +1,4 @@
-# Einrichtung: YouTube und TikTok verbinden
+# Einrichtung: YouTube, TikTok, Instagram und Facebook verbinden
 
 Einmalig nötig, damit Cadence freigegebene Clips hochladen kann. Alles Weitere passiert
 in der Weboberfläche unter **Konten**. Zugangsdaten bleiben lokal in `data\secrets\`. Diesen Ordner
@@ -8,7 +8,8 @@ nicht weitergeben.
 
 1. In der [Google Cloud Console](https://console.cloud.google.com/) ein neues Projekt anlegen,
    z. B. „Cadence“.
-2. **APIs & Dienste → Bibliothek →** „YouTube Data API v3“ suchen und **aktivieren**.
+2. **APIs & Dienste → Bibliothek →** „YouTube Data API v3“ suchen und **aktivieren**. Genauso
+   „**YouTube Analytics API**“ (für das Menü „Analyse“).
 3. **OAuth-Zustimmungsbildschirm** einrichten:
    - Nutzertyp **Extern**, App-Name beliebig, deine E-Mail als Support- und Entwicklerkontakt.
    - Bereiche kannst du leer lassen, Cadence fragt sie beim Login selbst an.
@@ -75,6 +76,32 @@ Testnutzer-Liste. Lösung (eine von beiden):
 aus der aktuellen Dokumentation, weil diese Seiten bei der Entwicklung nicht abrufbar waren. Normale
 Shorts liegen deutlich unter 64 MB. Klappt der erste Login nicht, steht die Fehlermeldung unter
 „Konten“ oben im roten Kasten.
+
+## Instagram und Facebook (einmal für beide)
+
+Beide laufen über eine gemeinsame App bei Meta. **Voraussetzungen:** eine Facebook-**Seite**, die du verwaltest (ein privates
+Profil geht nicht), und für Instagram ein **Profikonto** (Creator oder Business), das mit dieser Seite verknüpft ist.
+
+1. Auf [developers.facebook.com/apps](https://developers.facebook.com/apps/) eine App vom Typ **Business** anlegen und
+   **Facebook Login for Business** hinzufügen.
+2. Diese Berechtigungen aufnehmen: `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `instagram_basic`,
+   `instagram_content_publish`. Für eigene Konten reicht „Standard Access“, eine App-Prüfung ist laut Meta nicht nötig.
+3. **App-ID** und **App-Geheimcode** (App-Einstellungen → Allgemeines) in Cadence unter **Einstellungen → Instagram** eintragen.
+4. **Verbinden** klicken, solange die App im **Entwicklungsmodus** ist, und Seite sowie Instagram-Konto auswählen.
+   Weiterleitungs-Adresse, falls Meta danach fragt: `http://localhost:8000/api/auth/meta/callback`
+   Klappt der Login nicht: im [Graph API Explorer](https://developers.facebook.com/tools/explorer/) einen Zugangsschlüssel für
+   deine App erzeugen und in Cadence unter „Login klappt nicht?“ einfügen.
+5. Danach die App auf **Live** stellen (Meta verlangt dafür einen Link zu einer Datenschutzerklärung). Im Entwicklungsmodus
+   sehen laut Meta nur Personen mit einer Rolle in der App die Posts.
+
+**Gut zu wissen:**
+- Cadence lädt zum Termin hoch, PC und Cadence müssen dann laufen (verpasste Termine wie bei TikTok). Reels sind sofort öffentlich.
+- **Facebook-Reels:** 3 bis 90 Sekunden, höchstens 30 pro 24 h. **Instagram-Reels:** 3 Sekunden bis 15 Minuten, höchstens 300 MB.
+- Text = Titel, Beschreibung, Hashtags (höchstens 30).
+- Der Login läuft nicht nach Zeit ab, wird aber z. B. durch eine Passwortänderung ungültig. Dann „Neu verbinden“.
+
+**Ungeprüft:** Gebaut nach der Meta-Dokumentation (v27.0) und gegen einen nachgebauten Server getestet, noch nicht mit einem echten
+Konto. Dass der Login über `http://localhost` im Entwicklungsmodus ohne weiteren Eintrag geht, ist ein Erfahrungswert.
 
 ## Ablauf im Alltag
 

@@ -72,8 +72,8 @@ export default function Masks({ maskId }) {
       <header className="page-head">
         <h1>Masken</h1>
         <p className="muted">
-          Bau dir eigene Hochformat-Layouts: Ausschnitte aus dem Querformat (Facecam, Spiel, Chat …) frei aufs 9:16-Bild
-          setzen, Hintergrund und eigene Bilder dazu. Pro Szene eine Maske – beim neuen Video wählst du sie statt eines Presets.
+          Deine gespeicherten Layout-Vorlagen, eine pro Szene. Am schnellsten baust du sie direkt im Clip-Studio im
+          Schritt „Layout“: Dort siehst du sofort den fertigen Short und speicherst das Ergebnis als Vorlage.
         </p>
       </header>
       <div className="mask-list">
@@ -222,7 +222,6 @@ function MaskEditor({ maskId, onSaved, onCopy, onDeleted }) {
   const srcRef = useRef(null);
   const dstRef = useRef(null);
   const fileRef = useRef(null);
-  const bgFileRef = useRef(null);
 
   useEffect(() => {
     api.mask(maskId).then((m) => {
@@ -273,7 +272,7 @@ function MaskEditor({ maskId, onSaved, onCopy, onDeleted }) {
 
   const crops = mask?.layers.filter((l) => l.type === "crop") || [];
   const images = mask?.layers.filter((l) => l.type === "image") || [];
-  const color = (l) => COLORS[Math.max(0, crops.indexOf(l)) % COLORS.length];
+  const color = (l) => cropColor(mask, l);
   const selected = mask?.layers.find((l) => l.id === sel);
 
   // Einrasten im Hochformat: Ränder, Mitte, Drittel und Kanten der anderen Ebenen
@@ -346,7 +345,7 @@ function MaskEditor({ maskId, onSaved, onCopy, onDeleted }) {
     try {
       const r = await api.maskFacecam(path, t);
       if (!r.box) return toast("Keine Facecam gefunden – bitte von Hand ziehen.", "bad");
-      const target = crops.find((l) => /cam/i.test(l.name)) || (selected?.type === "crop" ? selected : crops[0]);
+      const target = facecamTarget(mask, sel);
       setLayer(target.id, { src: r.box }, true);
       setSel(target.id);
       toast(`Facecam gefunden → „${target.name}“`);
@@ -357,67 +356,25 @@ function MaskEditor({ maskId, onSaved, onCopy, onDeleted }) {
     }
   };
 
-  const addCrop = () => {
-    const id = `l${Date.now().toString(36)}`;
-    update((m) => {
-      const imgsIdx = m.layers.findIndex((l) => l.type === "image");
-      const layer = { id, type: "crop", name: `Ausschnitt ${crops.length + 1}`, src: [0.3, 0.3, 0.4, 0.4], dst: [0.1, 0.35, 0.8, 0.3], fit: "cover" };
-      const layers = [...m.layers];
-      layers.splice(imgsIdx < 0 ? layers.length : imgsIdx, 0, layer);
-      return { ...m, layers };
-    });
-    setSel(id);
+  const newCrop = () => {
+    const l = addCrop(mask);
+    update(l.apply);
+    setSel(l.id);
   };
 
-  const uploadImage = async (file, asBackground = false) => {
+  const uploadImage = async (file) => {
     if (!file) return;
     setBusy("upload");
     try {
       const { file: name } = await api.uploadMaskAsset(maskId, file);
-      if (asBackground) {
-        update((m) => ({ ...m, background: { ...m.background, type: "image", image: name } }));
-      } else {
-        const img = new Image();
-        img.src = assetUrl(maskId, name);
-        await img.decode().catch(() => {});
-        const ar = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 1;
-        const w = 0.6, h = Math.min(0.9, (w * CW) / ar / CH);
-        const id = `i${Date.now().toString(36)}`;
-        update((m) => ({ ...m, layers: [...m.layers, { id, type: "image", name: file.name.replace(/\.[^.]+$/, "").slice(0, 40), file: name, dst: [0.2, 0.05, w, h] }] }));
-        setSel(id);
-      }
+      const layer = await addImage(file, name);
+      update((m) => ({ ...m, layers: [...m.layers, layer] }));
+      setSel(layer.id);
     } catch (e) {
       toast(e.message, "bad");
     } finally {
       setBusy("");
     }
-  };
-
-  const moveLayer = (id, dir) => update((m) => {
-    const layers = [...m.layers];
-    const i = layers.findIndex((l) => l.id === id);
-    const j = i + dir;
-    if (j < 0 || j >= layers.length || layers[j].type !== layers[i].type) return m;
-    [layers[i], layers[j]] = [layers[j], layers[i]];
-    return { ...m, layers };
-  });
-
-  const removeLayer = (id) => {
-    if (mask.layers.find((l) => l.id === id)?.type === "crop" && crops.length <= 1) return toast("Mindestens ein Ausschnitt muss bleiben.", "bad");
-    update((m) => ({ ...m, layers: m.layers.filter((l) => l.id !== id) }));
-    setSel(null);
-  };
-
-  // Quellausschnitt auf das Seitenverhältnis des Zielfelds bringen (nichts wird beim Füllen abgeschnitten)
-  const matchAspect = (l) => {
-    const target = (l.dst[2] * CW) / (l.dst[3] * CH);
-    let [x, y, w, h] = l.src;
-    const cx = x + w / 2, cy = y + h / 2;
-    const cur = (w * srcInfo.w) / (h * srcInfo.h);
-    if (cur > target) w = (h * srcInfo.h * target) / srcInfo.w;
-    else h = (w * srcInfo.w) / target / srcInfo.h;
-    w = Math.min(w, 1); h = Math.min(h, 1);
-    setLayer(l.id, { src: [clamp(cx - w / 2, 0, 1 - w), clamp(cy - h / 2, 0, 1 - h), w, h] }, true);
   };
 
   const del = async () => {
@@ -542,59 +499,14 @@ function MaskEditor({ maskId, onSaved, onCopy, onDeleted }) {
               <img src={preview} alt="Echte Vorschau" />
             </div>
           )}
-          <div className="card">
-            <div className="mask-panel-head"><strong>Ebenen</strong><span className="muted small">oben = vorne</span></div>
-            <div className="mask-layers">
-              {[...images].reverse().map((l) => (
-                <LayerRow key={l.id} l={l} icon={<ImagePlus size={14} />} sel={sel === l.id} onSel={() => setSel(l.id)}
-                  onName={(name) => setLayer(l.id, { name })} onUp={() => moveLayer(l.id, 1)} onDown={() => moveLayer(l.id, -1)} onDel={() => removeLayer(l.id)} />
-              ))}
-              {[...crops].reverse().map((l) => (
-                <LayerRow key={l.id} l={l} color={color(l)} icon={<Crop size={14} />} sel={sel === l.id} onSel={() => setSel(l.id)}
-                  onName={(name) => setLayer(l.id, { name })} onUp={() => moveLayer(l.id, 1)} onDown={() => moveLayer(l.id, -1)} onDel={() => removeLayer(l.id)} />
-              ))}
-              <button className={`mask-layer ${sel === "subs" ? "sel" : ""}`} onClick={() => setSel("subs")}>
-                <Type size={14} /><span className="ellipsis">Untertitel</span><span className="muted small push">{Math.round(mask.subtitles.y * 100)} %</span>
-              </button>
-            </div>
+          <LayerPanel mask={mask} sel={sel} setSel={setSel} change={update} srcSize={srcInfo} subs
+            uploadBackground={async (f) => (await api.uploadMaskAsset(maskId, f)).file}>
             <div className="mask-add">
-              <button className="btn sm" onClick={addCrop}><Crop size={14} />Ausschnitt</button>
+              <button className="btn sm" onClick={newCrop}><Crop size={14} />Ausschnitt</button>
               <button className="btn sm" onClick={() => fileRef.current?.click()} disabled={busy === "upload"}><ImagePlus size={14} />Bild / Logo</button>
               <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { uploadImage(e.target.files[0]); e.target.value = ""; }} />
             </div>
-            <p className="muted small">Bilder liegen immer über den Ausschnitten. PNG mit Transparenz eignet sich für Rahmen und Logos.</p>
-          </div>
-
-          {selected?.type === "crop" && (
-            <div className="card">
-              <div className="mask-panel-head"><strong>{selected.name}</strong></div>
-              <div className="field"><span>Ins Feld bringen</span>
-                <div className="segmented wide">
-                  <button className={selected.fit !== "contain" ? "active" : ""} onClick={() => setLayer(selected.id, { fit: "cover" }, true)}>Füllen</button>
-                  <button className={selected.fit === "contain" ? "active" : ""} onClick={() => setLayer(selected.id, { fit: "contain" }, true)}>Einpassen</button>
-                </div>
-              </div>
-              <button className="btn sm block" onClick={() => matchAspect(selected)}><Scaling size={14} />Quelle ans Feld anpassen</button>
-              <p className="muted small">Füllen schneidet überstehende Ränder ab, Einpassen zeigt alles (Rest = Hintergrund). „Anpassen“ bringt den Quellrahmen aufs Seitenverhältnis des Felds – dann wird nichts abgeschnitten.</p>
-            </div>
-          )}
-
-          <div className="card">
-            <div className="mask-panel-head"><strong>Hintergrund</strong></div>
-            <div className="segmented wide">
-              <button className={bg.type === "blur" ? "active" : ""} onClick={() => update({ ...mask, background: { ...bg, type: "blur" } })}>Unscharf</button>
-              <button className={bg.type === "color" ? "active" : ""} onClick={() => update({ ...mask, background: { ...bg, type: "color" } })}>Farbe</button>
-              <button className={bg.type === "image" ? "active" : ""} onClick={() => (bg.image ? update({ ...mask, background: { ...bg, type: "image" } }) : bgFileRef.current?.click())}>Bild</button>
-            </div>
-            {bg.type === "color" && (
-              <div className="mask-color">
-                <input type="color" value={bg.color} onChange={(e) => update({ ...mask, background: { ...bg, color: e.target.value } }, false)} />
-                <input value={bg.color} onChange={(e) => /^#[0-9a-fA-F]{0,6}$/.test(e.target.value) && update({ ...mask, background: { ...bg, color: e.target.value } }, false)} />
-              </div>
-            )}
-            {bg.type === "image" && <button className="btn sm block" onClick={() => bgFileRef.current?.click()}><ImagePlus size={14} />Anderes Bild</button>}
-            <input ref={bgFileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { uploadImage(e.target.files[0], true); e.target.value = ""; }} />
-          </div>
+          </LayerPanel>
 
           <div className="card">
             <label className="field"><span>Notiz <em>(wofür ist die Maske?)</em></span>
@@ -604,6 +516,145 @@ function MaskEditor({ maskId, onSaved, onCopy, onDeleted }) {
         </div>
       </div>
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ Gemeinsam mit dem Clip-Studio (MaskStudio.jsx)
+
+export const cropColor = (mask, layer) =>
+  COLORS[Math.max(0, mask.layers.filter((l) => l.type === "crop").findIndex((l) => l.id === layer.id)) % COLORS.length];
+
+/** Welcher Ausschnitt die gefundene Facecam bekommt: einer mit „cam“ im Namen, sonst der gewählte, sonst der erste. */
+export const facecamTarget = (mask, sel) => {
+  const crops = mask.layers.filter((l) => l.type === "crop");
+  return crops.find((l) => /cam/i.test(l.name)) || crops.find((l) => l.id === sel) || crops[0];
+};
+
+/** Neuer Ausschnitt, unter den Bildern: {id, apply(mask)} */
+export function addCrop(mask) {
+  const id = `l${Date.now().toString(36)}`;
+  const n = mask.layers.filter((l) => l.type === "crop").length + 1;
+  const layer = { id, type: "crop", name: `Ausschnitt ${n}`, src: [0.3, 0.3, 0.4, 0.4], dst: [0.1, 0.35, 0.8, 0.3], fit: "cover" };
+  return {
+    id,
+    apply: (m) => {
+      const at = m.layers.findIndex((l) => l.type === "image");
+      const layers = [...m.layers];
+      layers.splice(at < 0 ? layers.length : at, 0, layer);
+      return { ...m, layers };
+    },
+  };
+}
+
+/** Bild-Ebene zu einer hochgeladenen Datei, im Seitenverhältnis des Bildes. */
+export async function addImage(file, name) {
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.src = url;
+  await img.decode().catch(() => {});
+  URL.revokeObjectURL(url);
+  const ar = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 1;
+  const w = 0.6, h = Math.min(0.9, (w * CW) / ar / CH);
+  return { id: `i${Date.now().toString(36)}`, type: "image", name: file.name.replace(/\.[^.]+$/, "").slice(0, 40), file: name, dst: [0.2, 0.05, w, h] };
+}
+
+/** Ebenen, gewählter Ausschnitt und Hintergrund. change(fn, merken?) ändert die Maske. */
+export function LayerPanel({ mask, sel, setSel, change, srcSize, uploadBackground, subs = false, children }) {
+  const bgFile = useRef(null);
+  const crops = mask.layers.filter((l) => l.type === "crop");
+  const images = mask.layers.filter((l) => l.type === "image");
+  const selected = crops.find((l) => l.id === sel);
+  const bg = mask.background || {};
+  const setLayer = (id, patch, record = true) => change((m) => ({ ...m, layers: m.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)) }), record);
+  const setBg = (patch, record = true) => change((m) => ({ ...m, background: { ...m.background, ...patch } }), record);
+
+  const move = (id, dir) => change((m) => {
+    const layers = [...m.layers];
+    const i = layers.findIndex((l) => l.id === id);
+    const j = i + dir;
+    if (j < 0 || j >= layers.length || layers[j].type !== layers[i].type) return m;
+    [layers[i], layers[j]] = [layers[j], layers[i]];
+    return { ...m, layers };
+  });
+  const remove = (l) => {
+    if (l.type === "crop" && crops.length <= 1) return toast("Mindestens ein Ausschnitt muss bleiben.", "bad");
+    change((m) => ({ ...m, layers: m.layers.filter((x) => x.id !== l.id) }));
+    setSel(null);
+  };
+  // Quellausschnitt auf das Seitenverhältnis des Zielfelds bringen (nichts wird beim Füllen abgeschnitten)
+  const matchAspect = (l) => {
+    const W = srcSize?.w || 1920, H = srcSize?.h || 1080;
+    const target = (l.dst[2] * CW) / (l.dst[3] * CH);
+    let [x, y, w, h] = l.src;
+    const cx = x + w / 2, cy = y + h / 2;
+    if ((w * W) / (h * H) > target) w = (h * H * target) / W;
+    else h = (w * W) / target / H;
+    w = Math.min(w, 1); h = Math.min(h, 1);
+    setLayer(l.id, { src: [clamp(cx - w / 2, 0, 1 - w), clamp(cy - h / 2, 0, 1 - h), w, h] });
+  };
+  const pickBg = async (file) => {
+    if (!file) return;
+    try {
+      const image = await uploadBackground(file);
+      setBg({ type: "image", image });
+    } catch (e) {
+      toast(e.message, "bad");
+    }
+  };
+  const row = (l) => (
+    <LayerRow key={l.id} l={l} color={l.type === "crop" ? cropColor(mask, l) : null} icon={l.type === "crop" ? <Crop size={14} /> : <ImagePlus size={14} />}
+      sel={sel === l.id} onSel={() => setSel(l.id)} onName={(name) => setLayer(l.id, { name }, false)}
+      onUp={() => move(l.id, 1)} onDown={() => move(l.id, -1)} onDel={() => remove(l)} />
+  );
+
+  return (
+    <>
+      <div className="card">
+        <div className="mask-panel-head"><strong>Ebenen</strong><span className="muted small">oben = vorne</span></div>
+        <div className="mask-layers">
+          {[...images].reverse().map(row)}
+          {[...crops].reverse().map(row)}
+          {subs && (
+            <button className={`mask-layer ${sel === "subs" ? "sel" : ""}`} onClick={() => setSel("subs")}>
+              <Type size={14} /><span className="ellipsis">Untertitel</span><span className="muted small push">{Math.round(mask.subtitles.y * 100)} %</span>
+            </button>
+          )}
+        </div>
+        {children}
+        <p className="muted small">Bilder liegen immer über den Ausschnitten. PNG mit Transparenz eignet sich für Rahmen und Logos.</p>
+      </div>
+
+      {selected && (
+        <div className="card">
+          <div className="mask-panel-head"><strong>{selected.name}</strong></div>
+          <div className="field"><span>Ins Feld bringen</span>
+            <div className="segmented wide">
+              <button className={selected.fit !== "contain" ? "active" : ""} onClick={() => setLayer(selected.id, { fit: "cover" })}>Füllen</button>
+              <button className={selected.fit === "contain" ? "active" : ""} onClick={() => setLayer(selected.id, { fit: "contain" })}>Einpassen</button>
+            </div>
+          </div>
+          <button className="btn sm block" onClick={() => matchAspect(selected)}><Scaling size={14} />Quelle ans Feld anpassen</button>
+          <p className="muted small">Füllen schneidet überstehende Ränder ab, Einpassen zeigt alles (Rest = Hintergrund). „Anpassen“ bringt den Quellrahmen aufs Seitenverhältnis des Felds – dann wird nichts abgeschnitten.</p>
+        </div>
+      )}
+
+      <div className="card">
+        <div className="mask-panel-head"><strong>Hintergrund</strong></div>
+        <div className="segmented wide">
+          <button className={bg.type === "blur" ? "active" : ""} onClick={() => setBg({ type: "blur" })}>Unscharf</button>
+          <button className={bg.type === "color" ? "active" : ""} onClick={() => setBg({ type: "color" })}>Farbe</button>
+          <button className={bg.type === "image" ? "active" : ""} onClick={() => (bg.image ? setBg({ type: "image" }) : bgFile.current?.click())}>Bild</button>
+        </div>
+        {bg.type === "color" && (
+          <div className="mask-color">
+            <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(bg.color) ? bg.color : "#000000"} onChange={(e) => setBg({ color: e.target.value }, false)} />
+            <input value={bg.color} onChange={(e) => /^#[0-9a-fA-F]{0,6}$/.test(e.target.value) && setBg({ color: e.target.value }, false)} />
+          </div>
+        )}
+        {bg.type === "image" && <button className="btn sm block" onClick={() => bgFile.current?.click()}><ImagePlus size={14} />Anderes Bild</button>}
+        <input ref={bgFile} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { pickBg(e.target.files[0]); e.target.value = ""; }} />
+      </div>
+    </>
   );
 }
 

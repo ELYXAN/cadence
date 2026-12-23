@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2, Sparkles } from "lucide-react";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
-import Scope from "./Scope.jsx";
+import Scope, { FrameHint } from "./Scope.jsx";
 
 // Schritt „Caption & Titel“: Aufhänger-Text im Bild (ab dem ersten Frame) und Titel des Posts, beides frei änderbar,
 // dazu KI-Ideen. Text gehört zum Clip (clip.hook_text), der Look zum Video oder Clip (look.caption, cadence/caption.py).
@@ -48,15 +48,12 @@ function parseWords(text) {
   }).filter((w) => w.t);
 }
 
-export default function CaptionStep({ job, clip, pv, save, saveLook, reload }) {
+export default function CaptionStep({ job, clip, pv, save, saveLook, reload, scope, setScope }) {
   const cfg = pv.look.caption;
   const own = pv.scopes?.caption || [];
-  const [scope, setScope] = useState(own.length ? "clip" : "video");
   const set = (patch) => saveLook(scope, "caption", patch);
   const [text, editText, flushText] = useAutosave(clip.hook_text || "", (v) => save({ hook_text: v }));
   const [title, editTitle, flushTitle] = useAutosave(clip.title || "", (v) => (v.trim() ? save({ title: v.trim() }) : undefined));
-  const [y, setY] = useState(cfg.y);
-  useEffect(() => setY(cfg.y), [cfg.y]);
   const [busy, setBusy] = useState(false);
   const ideas = clip.text_ideen;
   const words = parseWords(text);
@@ -119,21 +116,13 @@ export default function CaptionStep({ job, clip, pv, save, saveLook, reload }) {
             <span className="cap-demo box"><i>Weißer Kasten 😭</i></span><span className="muted small">TikTok-Look</span>
           </button>
         </div>
+        <FrameHint onReset={() => set({ y: null, scale: null, size: null })} />
         <div className="look-grid">
-          <div className="field"><span>Größe</span>
-            <div className="segmented wide">
-              {[["klein", "Klein"], ["mittel", "Mittel"], ["gross", "Groß"]].map(([v, l]) => (
-                <button key={v} className={cfg.size === v ? "active" : ""} onClick={() => set({ size: v })}>{l}</button>
-              ))}
-            </div></div>
-          <label className="field"><span>Position <em>{Math.round(y * 100)} % von oben</em></span>
-            <input type="range" min="0" max="90" value={Math.round(y * 100)} onChange={(e) => setY(+e.target.value / 100)}
-              onPointerUp={() => y !== cfg.y && set({ y })} onKeyUp={() => y !== cfg.y && set({ y })} /></label>
           {cfg.style === "farbig" && [["color1", "Farbe 1"], ["color2", "Farbe 2"]].map(([k, l]) => (
             <ColorField key={k} label={l} value={cfg[k]} onSave={(v) => set({ [k]: v })} />
           ))}
         </div>
-        <div className="field"><span>Dauer</span>
+        <div className="field"><span>Dauer <em>{cfg.seconds ? `${String(cfg.seconds).replace(".", ",")} s` : "ganzer Clip"} – oder unten in der Zeitleiste ziehen</em></span>
           <div className="segmented wide">
             {[[0, "Ganzer Clip"], [3, "3 s"], [5, "5 s"], [10, "10 s"]].map(([v, l]) => (
               <button key={v} className={cfg.seconds === v ? "active" : ""} onClick={() => set({ seconds: v })}>{l}</button>

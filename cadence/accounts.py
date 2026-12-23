@@ -32,6 +32,13 @@ DEFAULT_SETTINGS = {
         "disable_stitch": False,
         "is_aigc": False,
     },
+    "instagram": {
+        "share_to_feed": True,        # Reel auch im Feed zeigen, nicht nur im Reels-Tab
+        "is_ai_generated": False,
+    },
+    "facebook": {
+        "is_ai_generated": False,
+    },
     "shorts": {
         "teaser": False,              # Bait-Hook: Aussage kurz vorneweg (aus: im Storyboard selbst wählen)
         "jumpcuts": True,             # Pausen herausschneiden
@@ -42,7 +49,14 @@ DEFAULT_SETTINGS = {
         "socials_on": False,          # Socials am Ende einblenden
         "socials_mode": "overlay",    # overlay = über die letzten Sekunden, outro = kurzer Abspann danach
         "socials_text": "Mehr davon? Folg mir!",
-        "socials": {"youtube": "", "twitch": "", "tiktok": "", "instagram": "", "x": "", "kick": ""},
+        "socials": {"youtube": "", "twitch": "", "tiktok": "", "instagram": "", "facebook": "", "x": "", "kick": ""},
+    },
+    "texte": {
+        "description": "",            # Standard-Beschreibung für alle Shorts (leer = Text des Clips)
+    },
+    "lernen": {
+        "auto": True,                 # KI-Auswertung von selbst, sobald genug neue Shorts reif sind
+        "ziel_woche": 7,              # Shorts pro Woche
     },
     "elevenlabs": {
         "model": "",                  # leer = bestes verfügbares Modell mit Deutsch (eleven_v4 / multilingual_v2)
@@ -63,7 +77,7 @@ DEFAULT_SETTINGS = {
     },
     "schedule": {
         "times": ["18:00"],           # Standard-Uhrzeiten für automatisches Einplanen
-        "late_limit_hours": 6,        # verpasste TikTok-Termine nur so lange nachholen
+        "late_limit_hours": 6,        # verpasste TikTok-/Instagram-/Facebook-Termine nur so lange nachholen
     },
 }
 
@@ -112,3 +126,10 @@ def save_settings(patch: dict) -> dict:
             current[section].update({k: v for k, v in values.items() if k in current[section]})
     write_json(SETTINGS_FILE, current)
     return current
+
+
+def with_description(clip: dict, settings: dict | None = None) -> dict:
+    """Clip mit der Beschreibung, die wirklich gepostet wird: Standard-Beschreibung für alle Videos, außer der Clip
+    hat eine eigene (description_own) oder es gibt keinen Standard."""
+    text = (settings or load_settings())["texte"]["description"].strip()
+    return clip if clip.get("description_own") or not text else {**clip, "description": text}

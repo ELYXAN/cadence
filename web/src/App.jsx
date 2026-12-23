@@ -15,10 +15,11 @@ import ClipStudio from "./components/ClipStudio.jsx";
 import StudioEntry from "./components/StudioEntry.jsx";
 import ProjectView from "./components/ProjectView.jsx";
 import References from "./components/References.jsx";
+import Lernen from "./components/Lernen.jsx";
 import Masks from "./components/Masks.jsx";
 
 // Hash-Routing: #/ (Übersicht), #/neu, #/videos, #/job/<id>, #/job/<id>/clip/<n> (Studio), #/projekt/<id>,
-// #/plan, #/stil, #/masken, #/referenzen, #/einstellungen. Alte Adressen (#/konten, #/longform) leiten um.
+// #/plan, #/analyse, #/stil, #/masken, #/referenzen, #/einstellungen. Alte Adressen (#/konten, #/longform) leiten um.
 function readRoute() {
   const [h, q = ""] = window.location.hash.replace(/^#\/?/, "").split("?");
   const query = Object.fromEntries(new URLSearchParams(q));
@@ -30,6 +31,7 @@ function readRoute() {
   if (h === "studio") return { view: "studio-entry", query };
   if (h === "einstellungen" || h === "konten") return { view: "settings", query };
   if (h === "plan") return { view: "plan", query };
+  if (h === "analyse") return { view: "lernen", query };
   if (h === "stil") return { view: "styles", query };
   if (h === "masken") return { view: "masks", query };
   if (h.startsWith("masken/")) return { view: "masks", id: decodeURIComponent(h.slice(7)), query };
@@ -77,6 +79,7 @@ export default function App() {
 
   let page;
   if (route.view === "settings") page = <Accounts query={route.query} />;
+  else if (route.view === "lernen") page = <Lernen />;
   else if (route.view === "styles") page = <Styles />;
   else if (route.view === "masks") page = <Masks maskId={route.id} />;
   else if (route.view === "references") page = <References />;

@@ -61,6 +61,9 @@ def save_clips(job: Path, clips: list[dict]) -> None:
 
 def export_metadata(clip: dict, mp4: Path) -> Path:
     """Texte je Plattform neben das Video legen (für Export und späteren Upload)."""
+    from . import accounts, meta as meta_api
+
+    clip = accounts.with_description(clip)
     tags = " ".join(clip.get("hashtags", []))
     meta = {
         "datei": mp4.name,
@@ -70,6 +73,8 @@ def export_metadata(clip: dict, mp4: Path) -> Path:
             "titel": f"{clip['title'][:90]} #shorts",
             "beschreibung": f"{clip.get('description', '')}\n\n{tags}".strip(),
         },
+        "instagram": {"text": meta_api.build_text(clip)},
+        "facebook": {"text": meta_api.build_text(clip)},
         "tiktok": {"text": f"{clip['title']} {tags}".strip()[:2200]},
     }
     path = mp4.with_suffix(".json")
@@ -133,7 +138,7 @@ def render_clips(job: Path, video: Path, clips: list[dict], transcript: dict, la
         opts["cut"] = cut_style  # Schnitt/Tempo aus dem Stil
     if opts.get("socials", shorts["socials_on"]):
         opts["socials_cfg"] = {"handles": shorts["socials"], "mode": opts.get("socials_mode") or shorts["socials_mode"],
-                               "text": shorts["socials_text"]}
+                               "text": shorts["socials_text"], "seconds": opts.get("socials_seconds") or 0}
     # Ohne Stilprofil: Standard-Animation/Schrift/Betonungsfarbe aus den Einstellungen
     sub_style = {"animation": shorts["animation"], "font": shorts["font"], "emphasis_color": shorts["emphasis_color"],
                  **(sub_style or {})}

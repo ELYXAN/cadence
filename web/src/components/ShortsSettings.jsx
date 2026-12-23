@@ -8,6 +8,7 @@ const PLATFORMS = [
   ["twitch", "Twitch", "deinname"],
   ["tiktok", "TikTok", "@deinname"],
   ["instagram", "Instagram", "@deinname"],
+  ["facebook", "Facebook", "Name deiner Seite"],
   ["x", "X", "@deinname"],
   ["kick", "Kick", "deinname"],
 ];
@@ -28,6 +29,17 @@ export default function ShortsSettings({ data, onReload }) {
   const s = data.settings.shorts;
   const [handles, setHandles] = useState(s.socials);
   const [text, setText] = useState(s.socials_text);
+  const [desc, setDesc] = useState(data.settings.texte.description);
+  const saveDesc = async () => {
+    if (desc === data.settings.texte.description) return;
+    try {
+      await api.saveSettings({ texte: { description: desc } });
+      toast("Beschreibung für alle Videos gespeichert");
+      onReload();
+    } catch (e) {
+      toast(e.message, "bad");
+    }
+  };
 
   const save = async (patch, msg) => {
     try {
@@ -75,6 +87,9 @@ export default function ShortsSettings({ data, onReload }) {
           </select>
         </label>
       </div>
+      <label className="field"><span>Beschreibung für alle Videos <em>– z. B. Links zu deinen Socials; leer = jeder Clip nutzt seinen eigenen Text</em></span>
+        <textarea rows={6} value={desc} onChange={(e) => setDesc(e.target.value)} onBlur={saveDesc} />
+      </label>
     </section>
   );
 }

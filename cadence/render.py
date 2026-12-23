@@ -302,12 +302,11 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     outro = 0.0
     if soc and any((v or "").strip() for v in soc["handles"].values()):
         font = (sub_style or {}).get("font") or subtitles.FONT
+        outro, s0, s1 = subtitles.socials_times(soc, total)
         if soc.get("mode") == "outro":
-            outro = 2.5
-            s0, s1, y_rel = total, total + outro, 0.36
+            y_rel = 0.36
             events.append(subtitles.dim_event(s0, s1))
         else:
-            s0, s1 = max(total * 0.75, total - 3.0), total + 0.1
             y_rel = 0.47 if used_layout == "gaming" else 0.27
             if used_layout == "mask":  # nicht auf die Untertitel legen: darunter bzw. darüber
                 sy = float(((mask or {}).get("subtitles") or {}).get("y", 0.7))

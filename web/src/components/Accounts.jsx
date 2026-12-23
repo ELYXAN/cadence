@@ -3,6 +3,7 @@ import { AudioLines, Copy, KeyRound, LogIn, Mic, Smartphone, Unplug, Upload } fr
 import { api } from "../api.js";
 import { toast } from "../toast.js";
 import { PlatformIcon } from "./Status.jsx";
+import MetaAccount from "./MetaAccount.jsx";
 import VoiceSettings from "./VoiceSettings.jsx";
 import ShortsSettings from "./ShortsSettings.jsx";
 import { Voices } from "./Projects.jsx";
@@ -13,6 +14,8 @@ const NAV = [
   { group: "Veröffentlichen", items: [
     { id: "youtube", label: "YouTube", platform: "youtube" },
     { id: "tiktok", label: "TikTok", platform: "tiktok" },
+    { id: "instagram", label: "Instagram", platform: "instagram" },
+    { id: "facebook", label: "Facebook", platform: "facebook" },
   ] },
   { group: "Produktion", items: [
     { id: "shorts", label: "Shorts-Standards", icon: Smartphone, hint: "Socials, Animation" },
@@ -51,8 +54,8 @@ const TT_PRIVACY = {
 
 export default function Accounts({ query }) {
   const [data, setData] = useState(null);
-  const [error, setError] = useState(query?.tiktok_error || null);
-  const [notice, setNotice] = useState(query?.tiktok === "ok" ? "TikTok ist verbunden." : null);
+  const [error, setError] = useState(query?.tiktok_error || query?.meta_error || null);
+  const [notice, setNotice] = useState(query?.tiktok === "ok" ? "TikTok ist verbunden." : query?.meta === "ok" ? "Meta ist verbunden. Prüfe unten, ob Instagram und die richtige Facebook-Seite erkannt wurden." : null);
   const [ttKey, setTtKey] = useState("");
   const [ttSecret, setTtSecret] = useState("");
   const [creator, setCreator] = useState(null);
@@ -177,6 +180,12 @@ export default function Accounts({ query }) {
             geplante Videos im Kalender zu verschieben oder den Termin zurückzunehmen (das Video bleibt dann privat).
           </div>
         )}
+        {yt.connected && !yt.can_analyze && (
+          <div className="hint warn-hint">
+            <strong>Für die Analyse einmal „Neu verbinden“.</strong> Vorher in der <a href="https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com" target="_blank" rel="noreferrer">Google Cloud Console</a> die
+            „YouTube Analytics API“ aktivieren, dann beim Login alle Häkchen setzen.
+          </div>
+        )}
         {!yt.connected && yt.configured && (
           <div className="hint">
             <strong>„Zugriff blockiert … Fehler 403: access_denied“?</strong> Deine Google-App ist im Test-Modus und dein
@@ -281,6 +290,8 @@ export default function Accounts({ query }) {
           <button className="btn ghost sm danger" onClick={() => act(api.tiktokDisconnect, "TikTok getrennt.")}><Unplug size={14} />TikTok trennen</button>
         )}
       </section>}
+
+      {(tab === "instagram" || tab === "facebook") && data[tab] && <MetaAccount key={tab} platform={tab} acc={data[tab]} settings={settings[tab]} act={act} setSetting={setSetting} />}
 
       {tab === "shorts" && <ShortsSettings data={data} onReload={load} />}
       {tab === "ki-stimme" && <VoiceSettings data={data} onReload={load} />}

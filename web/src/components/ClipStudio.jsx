@@ -7,11 +7,12 @@ import { api, fileUrl, formatTime, mediaUrl, parseTime, sourceUrl } from "../api
 import { go } from "../router.js";
 import { toast } from "../toast.js";
 import BrollPanel from "./BrollPanel.jsx";
+import DescriptionField from "./DescriptionField.jsx";
 import CaptionStep from "./CaptionStep.jsx";
 import { CorrectionPanel, HookControls } from "./ClipTools.jsx";
 import LivePreview from "./LivePreview.jsx";
-import Scope from "./Scope.jsx";
-import { MaskIcon } from "./Masks.jsx";
+import Scope, { FrameHint } from "./Scope.jsx";
+import { LayoutStep, SourceStage, useMaskDraft } from "./MaskStudio.jsx";
 import PublishDialog from "./PublishDialog.jsx";
 import { ANIMATIONS } from "./ShortsSettings.jsx";
 import SourcePreview from "./SourcePreview.jsx";
@@ -28,7 +29,7 @@ export const studioUrl = (jobId, clipId, step) => `/job/${encodeURIComponent(job
 
 const STEPS = [
   { id: "zuschnitt", label: "Zuschnitt", icon: Scissors, hint: "Start, Ende und Einstieg" },
-  { id: "layout", label: "Layout", icon: LayoutTemplate, hint: "Maske: wie das Bild ins Hochformat kommt" },
+  { id: "layout", label: "Layout", icon: LayoutTemplate, hint: "Maske bauen: wie das Bild ins Hochformat kommt" },
   { id: "untertitel", label: "Untertitel", icon: Subtitles, hint: "KI-Prüfung, Look, Schlüsselwörter" },
   { id: "caption", label: "Caption & Titel", icon: Type, hint: "Aufhänger im Bild ab der ersten Sekunde, dazu der Titel" },
   { id: "broll", label: "B-Roll", icon: Film, hint: "Szenen einblenden" },
@@ -136,6 +137,16 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
   const [pvError, setPvError] = useState(null);
   const [pvBusy, setPvBusy] = useState(false);
   const [corrV, setCorrV] = useState(0);
+  const [capScopeSel, setCapScope] = useState(null); // Caption: „alle Clips“/„nur dieser“, auch für den Griff in der Zeitleiste
+  const capScope = capScopeSel || (pv?.scopes?.caption?.length ? "clip" : "video");
+  const [subScopeSel, setSubScope] = useState(null);
+  const subScope = subScopeSel || (pv?.scopes?.subtitles?.length ? "clip" : "video");
+  const [optScopeSel, setOptScope] = useState(null); // Feinschliff, auch für den Socials-Griff in der Zeitleiste
+  const optScope = optScopeSel || (pv?.scopes?.cut?.length || pv?.scopes?.opts?.length ? "clip" : "video");
+  const [maskScopeSel, setMaskScope] = useState(null);
+  const maskScope = maskScopeSel || (pv?.scopes?.mask ? "clip" : "video");
+  const md = useMaskDraft({ job, clip, pv, scope: maskScope, active: step === "layout" && !running, reload, setSaveState: f.setSaveState, flash: f.flash });
+  const source = useRef({ canvas: null, t: 0 }); // Quellbild neben der Vorschau (Schritt „Layout“)
   const [showRendered, setShowRendered] = useState(false);
   const [preview, setPreview] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -143,7 +154,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
 
   // Vorschau-Daten neu holen, sobald sich etwas Sichtbares ändert (Schnitt, Texte, Look, Maske, Korrekturen)
   const sig = JSON.stringify([clip.start, clip.end, clip.teaser, clip.teaser_aus, clip.teaser_manuell, clip.hook_text,
-    clip.broll, clip.emphasis, clip.look, job.look, job.mask?.id, job.mask?.name, job.style_id, corrV]);
+    clip.broll, clip.emphasis, clip.look, job.look, job.mask, job.style_id, corrV]);
   useEffect(() => {
     let alive = true;
     setPvBusy(true);
@@ -174,7 +185,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
     }
   };
   const setStatus = (status, ok, advance) => act(() => api.updateClip(job.id, clip.id, { status }), ok, advance && nextOpen ? () => open(nextOpen) : undefined);
-  const render = () => act(() => api.render(job.id, [clip.id]), clip.datei ? "Clip wird neu gerendert" : "Clip wird gerendert – die KI prüft vorher noch die Untertitel, falls nötig");
+  const render = () => act(async () => { await md.flush(); await api.render(job.id, [clip.id]); }, clip.datei ? "Clip wird neu gerendert" : "Clip wird gerendert – die KI prüft vorher noch die Untertitel, falls nötig");
 
   /** Look speichern: fürs ganze Video (Abweichung dieses Clips für dieselben Werte wird entfernt) oder nur für den Clip. */
   const saveLook = async (scope, part, patch, ok) => {
@@ -193,6 +204,21 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
     } catch (e) {
       f.setSaveState(null);
       toast(e.message, "bad");
+    }
+  };
+
+  /** Untertitelzeile aus der Vorschau speichern (kleine Korrekturen an genau dieser Stelle). */
+  const editLine = async (changes) => {
+    try {
+      for (const c of changes) await api.addCorrection(job.id, clip.id, c.falsch, c.richtig, c.stelle);
+      toast("Untertitel geändert");
+      return true;
+    } catch (e) {
+      toast(e.message, "bad");
+      return false;
+    } finally {
+      setCorrV((n) => n + 1);
+      reload();
     }
   };
 
@@ -219,7 +245,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
         </div>
       </header>
 
-      <div className="studio-body">
+      <div className={`studio-body ${step === "layout" ? "layout-mode" : ""}`}>
         <aside className="studio-clips">
           <div className="studio-col-label">Clips <span className="muted">{clips.filter((c) => c.status === "freigegeben").length} frei · {clips.filter(isOpen).length} offen</span></div>
           {clips.map((c, i) => (
@@ -261,13 +287,18 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
           )}
           {pvError && <div className="banner error">{pvError}</div>}
           <div className="studio-stage">
+            {step === "layout" && md.mask && <SourceStage job={job} clip={clip} md={md} source={source} locked={running} />}
             {center ? (
               <div className="studio-video">
                 <video key={`${clip.datei}-${clip.rendered_at || ""}`} src={fileUrl(job.id, clip.datei, `?v=${clip.rendered_at || 0}`)} controls playsInline preload="metadata" />
                 {clip.veraendert && <div className="banner warn small">Seit dem Rendern geändert – das Video zeigt noch den alten Stand.</div>}
               </div>
             ) : pv ? (
-              <LivePreview jobId={job.id} data={pv} sourceUrl={sourceUrl(job.id)} mediaUrl={mediaUrl}>
+              <LivePreview jobId={job.id} data={pv} sourceUrl={sourceUrl(job.id)} mediaUrl={mediaUrl} onEditLine={running ? undefined : editLine}
+                edit={running ? null : step === "layout" ? "mask" : step === "untertitel" || step === "caption" ? "text" : null}
+                md={md} source={source} onTextFrame={(part, patch) => saveLook(part === "caption" ? capScope : subScope, part, patch)}
+                onSocialsDuration={(sec) => saveLook(optScope, "opts", { socials_seconds: sec }, `Socials-Dauer ${optScope === "clip" ? "für diesen Clip" : "für alle Clips"} gesetzt`)}
+                onCaptionDuration={(seconds) => saveLook(capScope, "caption", { seconds }, `Caption-Dauer ${capScope === "clip" ? "für diesen Clip" : "für alle Clips"} gesetzt`)}>
                 {pvBusy && <div className="lp-busy"><Loader2 size={12} className="spin" />aktualisiert …</div>}
               </LivePreview>
             ) : !pvError && (
@@ -318,33 +349,33 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
               </>
             )}
 
-            {step === "layout" && pv && <LayoutStep job={job} clip={clip} pv={pv} reload={reload} flash={f.flash} />}
+            {step === "layout" && pv && <LayoutStep job={job} clip={clip} clips={clips} pv={pv} md={md} source={source} locked={running}
+              reload={reload} flash={f.flash} scope={maskScope} setScope={setMaskScope} />}
 
             {step === "untertitel" && pv && (
               <>
-                <CorrectionPanel job={job} clip={clip} locked={running} autoCheck onChanged={() => { reload(); setCorrV((n) => n + 1); }} />
+                <CorrectionPanel job={job} clip={clip} locked={running} version={corrV} autoCheck onChanged={() => { reload(); setCorrV((n) => n + 1); }} />
                 <label className="field"><span>Schlüsselwörter <em>– werden größer und farbig, mit Komma trennen</em></span>
                   <input value={f.draft.emphasis} onChange={(e) => f.edit("emphasis", e.target.value)} onBlur={() => f.saveField("emphasis")} /></label>
-                <SubtitleLook pv={pv} clip={clip} saveLook={saveLook} />
+                <SubtitleLook pv={pv} saveLook={saveLook} scope={subScope} setScope={setSubScope} />
               </>
             )}
 
             {step === "caption" && pv && (
-              <CaptionStep job={job} clip={clip} pv={pv} save={f.save} saveLook={saveLook} reload={reload} />
+              <CaptionStep job={job} clip={clip} pv={pv} save={f.save} saveLook={saveLook} reload={reload} scope={capScope} setScope={setCapScope} />
             )}
 
             {step === "broll" && pv && (
               <BrollPanel job={job} clip={clip} pieces={pv.pieces} total={pv.total} locked={running} onSaved={reload} />
             )}
 
-            {step === "feinschliff" && pv && <FinishStep pv={pv} clip={clip} saveLook={saveLook} />}
+            {step === "feinschliff" && pv && <FinishStep pv={pv} clip={clip} saveLook={saveLook} scope={optScope} setScope={setOptScope} />}
 
             {step === "posten" && (
               <>
                 <label className="field"><span>Titel</span>
                   <input className="title-field" value={f.draft.title} onChange={(e) => f.edit("title", e.target.value)} onBlur={() => f.saveField("title")} /></label>
-                <label className="field"><span>Beschreibung</span>
-                  <textarea rows={4} value={f.draft.description} onChange={(e) => f.edit("description", e.target.value)} onBlur={() => f.saveField("description")} /></label>
+                <DescriptionField clip={clip} f={f} />
                 <label className="field"><span>Hashtags</span>
                   <input value={f.draft.hashtags} onChange={(e) => f.edit("hashtags", e.target.value)} onBlur={() => f.saveField("hashtags")} placeholder="#tag #tag" /></label>
                 {pv && <Summary pv={pv} clip={clip} goto={setStep} />}
@@ -459,85 +490,13 @@ function TrimBar({ clip, locked, onSave }) {
   );
 }
 
-// ---------------------------------------------------------------- Schritt 2: Layout (Maske)
-
-const PRESETS = [
-  { id: "auto", name: "Facecam oben, Spiel unten", hint: "automatisch erkannt" },
-  { id: "fit", name: "Ganzes Bild", hint: "unscharfer Hintergrund" },
-  { id: "center", name: "Mitte, bildfüllend", hint: "ohne Facecam-Aufteilung" },
-];
-const PRESET_ICON = {
-  auto: { layers: [{ type: "crop", dst: [0, 0, 1, 0.3333] }, { type: "crop", dst: [0, 0.3333, 1, 0.6667] }] },
-  fit: { layers: [{ type: "crop", dst: [0, 0.3, 1, 0.4] }] },
-  center: { layers: [{ type: "crop", dst: [0, 0, 1, 1] }] },
-};
-
-function LayoutStep({ job, clip, pv, reload, flash }) {
-  const [masks, setMasks] = useState([]);
-  const own = pv.scopes?.mask;
-  const [scope, setScope] = useState(own ? "clip" : "video");
-  const [busy, setBusy] = useState(null);
-  useEffect(() => { api.masks().then(setMasks).catch(() => {}); }, []);
-  const current = pv.look.mask || {};
-  const choose = async (body, key) => {
-    setBusy(key);
-    try {
-      if (scope === "clip") await api.setClipMask(job.id, clip.id, body);
-      else {
-        await api.setJobMask(job.id, body);
-        if (own) await api.setClipMask(job.id, clip.id, { reset: true });
-      }
-      flash();
-      toast(scope === "clip" ? "Maske nur für diesen Clip gesetzt" : "Maske für alle Clips gesetzt");
-      await reload();
-    } catch (e) {
-      toast(e.message, "bad");
-    } finally {
-      setBusy(null);
-    }
-  };
-  const isCurrent = (m) => (m.id ? current.id === m.id : !current.id && current.name?.startsWith(m.name));
-  return (
-    <>
-      <Scope scope={scope} setScope={setScope} own={own} onReset={() => choose({ reset: true }, "reset")} />
-      <div className="field"><span>Startformate</span>
-        <div className="mask-pick">
-          {PRESETS.map((p) => (
-            <button key={p.id} className={`mask-opt ${!current.id && (current.name || "").toLowerCase().startsWith(p.name.split(",")[0].toLowerCase()) ? "on" : ""}`} onClick={() => choose({ preset: p.id }, p.id)} disabled={!!busy}>
-              <MaskIcon mask={PRESET_ICON[p.id]} size={40} />
-              <span><strong>{p.name}</strong><span className="muted small block">{busy === p.id ? "wird erkannt …" : p.hint}</span></span>
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="field"><span>Eigene Masken</span>
-        <div className="mask-pick">
-          {masks.map((m) => (
-            <button key={m.id} className={`mask-opt ${isCurrent(m) ? "on" : ""}`} onClick={() => choose({ mask_id: m.id }, m.id)} disabled={!!busy} title={m.notiz || m.name}>
-              <MaskIcon mask={m} size={40} />
-              <span><strong>{m.name}</strong><span className="muted small block">{busy === m.id ? "wird übernommen …" : `${m.layers.filter((l) => l.type === "crop").length} Ausschnitte`}</span></span>
-            </button>
-          ))}
-          <a className="mask-opt add" href="#/masken"><Plus size={18} /><span><strong>Maske bauen</strong><span className="muted small block">im Masken-Editor</span></span></a>
-        </div>
-      </div>
-      {current.id && (
-        <p className="muted small">Aktuell: <strong>{current.name}</strong> (Kopie im Video). Änderst du die Maske im <a className="link inline" href={`#/masken/${current.id}`}>Masken-Editor</a>, wähle sie hier danach erneut aus.</p>
-      )}
-    </>
-  );
-}
-
 // ---------------------------------------------------------------- Schritt 3: Untertitel-Look
 
-function SubtitleLook({ pv, clip, saveLook }) {
+function SubtitleLook({ pv, saveLook, scope, setScope }) {
   const ownKeys = pv.scopes?.subtitles || [];
-  const [scope, setScope] = useState(ownKeys.length ? "clip" : "video");
   const s = pv.look.subtitles || {};
   const set = (patch) => saveLook(scope, "subtitles", patch);
   const generic = !["bunt", "clean"].includes(s.animation);
-  const [y, setY] = useState(s.y ?? 0.7);
-  useEffect(() => setY(s.y ?? 0.7), [s.y]);
   return (
     <div className="look-box">
       <div className="row-between"><strong className="small">Look der Untertitel</strong></div>
@@ -551,17 +510,8 @@ function SubtitleLook({ pv, clip, saveLook }) {
           <select value={s.font || "Montserrat Black"} onChange={(e) => set({ font: e.target.value })}>
             {FONTS.map((x) => <option key={x}>{x}</option>)}
           </select></label>
-        <label className="field"><span>Größe</span>
-          <div className="segmented wide">
-            {[["klein", "Klein"], ["mittel", "Mittel"], ["gross", "Groß"]].map(([v, l]) => (
-              <button key={v} className={(s.size || "mittel") === v ? "active" : ""} onClick={() => set({ size: v })}>{l}</button>
-            ))}
-          </div></label>
         <label className="field"><span>Wörter pro Einblendung <em>{s.words || (s.animation === "clean" ? 2 : 3)}</em></span>
           <input type="range" min="1" max="6" value={s.words || (s.animation === "clean" ? 2 : 3)} onChange={(e) => set({ words: +e.target.value })} /></label>
-        <label className="field"><span>Position <em>{Math.round(y * 100)} % von oben</em></span>
-          <input type="range" min="5" max="95" value={Math.round(y * 100)} onChange={(e) => setY(+e.target.value / 100)}
-            onPointerUp={() => set({ y })} onKeyUp={() => set({ y })} /></label>
         {s.animation !== "bunt" && (
           <label className="field"><span>{s.animation === "clean" ? "Farbe Schlüsselwort" : "Farbe aktives Wort"}</span>
             <input type="color" value={s.highlight || (s.animation === "clean" ? "#FFD21F" : "#FFE500")} onChange={(e) => set({ highlight: e.target.value })} /></label>
@@ -577,6 +527,7 @@ function SubtitleLook({ pv, clip, saveLook }) {
           </label>
         )}
       </div>
+      <FrameHint onReset={() => set({ y: null, scale: null })} />
       {s.animation === "bunt" && <p className="muted small">„Bunt“: das aktive Wort ploppt farbig auf, die Farbe wechselt von Wort zu Wort.</p>}
     </div>
   );
@@ -584,9 +535,8 @@ function SubtitleLook({ pv, clip, saveLook }) {
 
 // ---------------------------------------------------------------- Schritt 5: Feinschliff
 
-function FinishStep({ pv, clip, saveLook }) {
+function FinishStep({ pv, clip, saveLook, scope, setScope }) {
   const own = [...(pv.scopes?.cut || []), ...(pv.scopes?.opts || [])];
-  const [scope, setScope] = useState(own.length ? "clip" : "video");
   const { cut, opts } = pv.look;
   const level = opts.jumpcuts ? cut.jumpcuts : "aus";
   const setJump = async (v) => {
@@ -636,8 +586,14 @@ function FinishStep({ pv, clip, saveLook }) {
       </label>
       {opts.socials && (
         <div className="segmented wide">
-          <button className={opts.socials_mode !== "outro" ? "active" : ""} onClick={() => saveLook(scope, "opts", { socials_mode: "overlay" })}>Über die letzten Sekunden</button>
-          <button className={opts.socials_mode === "outro" ? "active" : ""} onClick={() => saveLook(scope, "opts", { socials_mode: "outro" })}>Kurzer Abspann danach</button>
+          <button className={opts.socials_mode !== "outro" ? "active" : ""} onClick={() => saveLook(scope, "opts", { socials_mode: "overlay", socials_seconds: null })}>Über die letzten Sekunden</button>
+          <button className={opts.socials_mode === "outro" ? "active" : ""} onClick={() => saveLook(scope, "opts", { socials_mode: "outro", socials_seconds: null })}>Kurzer Abspann danach</button>
+        </div>
+      )}
+      {pv.socials && (
+        <div className="row-between">
+          <span className="muted small">Dauer {opts.socials_seconds ? `${String(opts.socials_seconds).replace(".", ",")} s` : "automatisch"} – in der Zeitleiste am grünen Balken ziehen.</span>
+          {!!opts.socials_seconds && <button className="btn sm ghost" onClick={() => saveLook(scope, "opts", { socials_seconds: 0 })}><Undo2 size={13} />Automatisch</button>}
         </div>
       )}
       {opts.socials && !pv.socials && <p className="muted small warn-text">Noch keine Kanäle eingetragen – deshalb erscheint nichts.</p>}
