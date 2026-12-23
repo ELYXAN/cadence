@@ -195,7 +195,6 @@ ScaledBorderAndShadow: yes
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Short,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,{bold},0,0,0,100,100,1,0,1,{outline},{max(2, size // 22)},5,60,60,0,1
 Style: Title,{font},{int(size * 1.15)},&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,-1,0,0,0,100,100,0,0,3,18,0,5,80,80,0,1
-Style: Hook,{font},{int(size * 0.92)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,{bold},0,0,0,100,100,1,0,1,{outline},{max(2, size // 18)},5,70,70,0,1
 {extra_styles}
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -245,7 +244,7 @@ def _clean_chunks(words: list[dict], emph: set[str], max_words: int) -> list[lis
     for chunk in chunk_words(words, max_words):
         cur = []
         for w in chunk:
-            if _is_emphasis(w, emph) or w.get("mark"):
+            if _is_emphasis(w, emph):
                 if cur:
                     out.append(cur)
                 out.append([w])
@@ -281,8 +280,7 @@ def _write_clean(words, out: Path, header: str, style: dict, x: int, y: int, wid
         text = " ".join(re.sub(r"[,.;:]+$", "", _escape(w["word"]).strip()).upper() for w in chunk).strip()
         if not text:
             continue
-        mark = chunk[0].get("mark") if len(chunk) == 1 else None
-        key = len(chunk) == 1 and _is_emphasis(chunk[0], emph) and not mark
+        key = len(chunk) == 1 and _is_emphasis(chunk[0], emph)
         if key:  # Balken ploppt auf: 80 % → 106 % → 100 %
             fx = "\\fscx80\\fscy80\\t(0,90,\\fscx106\\fscy106)\\t(90,160,\\fscx100\\fscy100)"
         else:    # dezent: kurz einblenden und von 92 % auf 100 %
@@ -290,11 +288,6 @@ def _write_clean(words, out: Path, header: str, style: dict, x: int, y: int, wid
         stop = min(nxt, max(end + 0.12, start + 0.25))  # nie mit der nächsten Einblendung überlappen
         lines.append(f"Dialogue: 1,{_ts(start)},{_ts(max(stop, start + 0.08))},"
                      f"{'CleanKey' if key else 'Clean'},,0,0,0,,{{\\pos({x},{y}){fx}}}{text}")
-        if mark:  # Motion Graphics: rot umkreisen / durchstreichen
-            from .motion import mark_shape
-            dur = max(stop, start + 0.08) - start
-            lines.append(f"Dialogue: 2,{_ts(start)},{_ts(start + dur)},MgShape,,0,0,0,,"
-                         + mark_shape(mark, text, size, x, y, int(dur * 1000)))
     out.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
     return out
 
@@ -390,17 +383,6 @@ def _line_intro(anim: str, x: int, y: int, size: int, o: int) -> tuple[str, str]
     return pos, ""
 
 
-def hook_events(text: str, duration: float, width: int = OUT_W, height: int = OUT_H, y_rel: float = 0.12) -> list[str]:
-    """Hook-Banner für die ersten Sekunden: springt auf, bleibt, blendet aus."""
-    if not text:
-        return []
-    t = _escape(text.upper())
-    y = int(height * y_rel)
-    return [f"Dialogue: 2,{_ts(0.05)},{_ts(duration)},Hook,,0,0,0,,"
-            f"{{\\pos({width // 2},{y})\\fscx40\\fscy40\\t(0,140,\\fscx108\\fscy108)\\t(140,220,\\fscx100\\fscy100)"
-            f"\\fad(0,250)}}{t}"]
-
-
 def title_event(text: str, start: float, end: float, width: int, height: int) -> str:
     """Kapitel-Einblendung (Titelkarte) für Long-Form-Videos."""
     t = _escape(text)
@@ -410,14 +392,31 @@ def title_event(text: str, start: float, end: float, width: int, height: int) ->
 
 # Socials: Plattform-Icon (ASS-Vektorzeichnung, Markenfarbe) + Handle in weißer, fetter Schrift – keine Kästen.
 # Icons in einem 100×100-Raster gezeichnet; Teile mit "W" werden weiß darübergelegt (z. B. Play-Dreieck).
+def _poly(points, scale: float, ox: float, oy: float) -> str:
+    """Punkte (x, y) → ASS-Zeichnung „m … l …“ im 100er-Raster."""
+    pts = [f"{ox + x * scale:.2f} {oy + y * scale:.2f}" for x, y in points]
+    return "m " + pts[0] + " l " + " ".join(pts[1:])
+
+
+def _glitch(frame: str, inner: str, eyes: str, size: float = 54.0) -> list[tuple[str, str]]:
+    """Twitch-Glitch mittig in einer 100er-Kachel: oben links abgeschrägt, Zipfel unten links, innen hell, zwei Augen."""
+    k = size / 24
+    ox, oy = 50 - 12 * k, 50 - 12 * k
+    outer = [(6, 0), (1.714, 4.286), (1.714, 19.714), (6.857, 19.714), (6.857, 24), (11.143, 19.714), (14.571, 19.714), (22.286, 12), (22.286, 0)]
+    face = [(6.857, 1.714), (20.571, 1.714), (20.571, 11.143), (17.143, 14.571), (13.714, 14.571), (10.714, 17.571), (10.714, 14.571), (6.857, 14.571)]
+    eye = lambda x0, x1: [(x0, 4.714), (x1, 4.714), (x1, 9.857), (x0, 9.857)]  # noqa: E731
+    return [(frame, _poly(outer, k, ox, oy)), (inner, _poly(face, k, ox, oy)),
+            (eyes, _poly(eye(11.571, 13.286), k, ox, oy)), (eyes, _poly(eye(16.286, 18.0), k, ox, oy))]
+
+
 _RR = "m 22 0 l 78 0 b 90 0 100 10 100 22 l 100 78 b 100 90 90 100 78 100 l 22 100 b 10 100 0 90 0 78 l 0 22 b 0 10 10 0 22 0"
 SOCIALS = {
     "youtube": ("YouTube", "#FF0033", [
         ("c", "m 18 12 l 82 12 b 94 12 100 20 100 32 l 100 68 b 100 80 94 88 82 88 l 18 88 b 6 88 0 80 0 68 l 0 32 b 0 20 6 12 18 12"),
         ("W", "m 40 30 l 70 50 l 40 70")]),
-    "twitch": ("Twitch", "#9146FF", [
-        ("c", "m 10 0 l 100 0 l 100 62 l 74 88 l 52 88 l 36 100 l 36 88 l 10 88 l 0 76 l 0 14"),
-        ("W", "m 44 22 l 54 22 l 54 52 l 44 52"), ("W", "m 70 22 l 80 22 l 80 52 l 70 52")]),
+    # App-Kachel wie gewünscht: lila abgerundetes Quadrat, darin der Glitch schwarz mit weißer Innenfläche und
+    # schwarzen Augen (Glitch-Proportionen aus dem 24er-Original, siehe _glitch)
+    "twitch": ("Twitch", "#9146FF", [("c", _RR), *_glitch("#000000", "W", "#000000")]),
     "tiktok": ("TikTok", "#FFFFFF", [
         ("#25F4EE", "m 50 4 l 64 4 b 66 18 76 28 92 30 l 92 44 b 80 44 70 40 64 34 l 64 70 b 64 88 50 100 34 100 b 16 100 4 88 4 72 b 4 54 20 42 40 44 l 40 58 b 28 56 18 62 18 72 b 18 80 26 86 34 86 b 44 86 50 80 50 70"),
         ("#FE2C55", "m 56 8 l 70 8 b 72 22 82 32 98 34 l 98 48 b 86 48 76 44 70 38 l 70 74 b 70 92 56 104 40 104 b 22 104 10 92 10 76 b 10 58 26 46 46 48 l 46 62 b 34 60 24 66 24 76 b 24 84 32 90 40 90 b 50 90 56 84 56 74"),

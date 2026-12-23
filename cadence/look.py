@@ -1,0 +1,270 @@
+"""Look eines Shorts: Maske, Untertitel, Caption, Schnitt/Tempo und Extras – eine Wahrheit für Renderer UND Live-Vorschau.
+
+Pro Video festgelegt (job.json → "look"), ein Clip kann abweichen (clip["look"]). Reihenfolge, spätere gewinnen:
+  Standards (Einstellungen → Shorts-Standards) ← Stil des Jobs ← Auswahl beim Anlegen (shorts_opts, alt)
+  ← job.look ← clip.look
+Die Maske hängt am Job ("mask", Kopie samt Bildern im Jobordner) oder am Clip (clip.look.mask, eigene Kopie).
+Jobs ohne Maske bekommen beim ersten Öffnen im Clip-Studio das Startformat „Facecam oben, Spiel unten“ (bzw.
+„ganzes Bild“), damit Vorschau und Render immer mit einer Maske arbeiten (decisions/2026-12-19-clip-studio-live).
+"""
+from __future__ import annotations
+
+import copy
+import json
+import re
+from pathlib import Path
+
+from . import accounts, caption, styles
+
+SUB_KEYS = ("animation", "font", "size", "words", "highlight", "emphasis_color", "uppercase", "y")
+OPT_KEYS = ("teaser", "jumpcuts", "progress_bar", "socials", "socials_mode")
+SIZES = ("klein", "mittel", "gross")
+PRESETS = {
+    "auto": "Facecam oben, Spiel unten (automatisch erkannt)",
+    "fit": "Ganzes Bild, unscharfer Hintergrund",
+    "center": "Mitte, bildfüllend",
+}
+_HEX = re.compile(r"#[0-9a-fA-F]{6}")
+
+
+# ---------------------------------------------------------------- Eingaben prüfen
+
+def clean_patch(patch: dict | None) -> dict:
+    """Teil-Look aus der Oberfläche auf das Schema bringen. Leere Werte (None) heißen „vom Video übernehmen“."""
+    from .subtitles import ANIMATIONS, FONTS
+
+    out: dict = {}
+    sub = (patch or {}).get("subtitles")
+    if isinstance(sub, dict):
+        s = {}
+        for k, v in sub.items():
+            if k not in SUB_KEYS:
+                continue
+            if v is None:
+                s[k] = None
+            elif k == "animation" and v in ANIMATIONS:
+                s[k] = v
+            elif k == "font" and v in FONTS:
+                s[k] = v
+            elif k == "size" and v in SIZES:
+                s[k] = v
+            elif k == "words":
+                s[k] = max(1, min(6, int(v)))
+            elif k in ("highlight", "emphasis_color") and _HEX.fullmatch(str(v)):
+                s[k] = str(v)
+            elif k == "uppercase":
+                s[k] = bool(v)
+            elif k == "y":
+                s[k] = round(min(max(float(v), 0.05), 0.95), 4)
+        out["subtitles"] = s
+    cut = (patch or {}).get("cut")
+    if isinstance(cut, dict):
+        c = {k: v for k, v in cut.items() if k in ("jumpcuts", "zoom_alle", "zoom_staerke")}
+        if c:
+            cleaned = styles.clean_cut({**styles.DEFAULT_CUT, **{k: v for k, v in c.items() if v is not None}})
+            out["cut"] = {k: (None if c[k] is None else cleaned[k]) for k in c}
+    opts = (patch or {}).get("opts")
+    if isinstance(opts, dict):
+        o = {}
+        for k, v in opts.items():
+            if k not in OPT_KEYS:
+                continue
+            if v is None:
+                o[k] = None
+            elif k == "socials_mode":
+                o[k] = v if v in ("overlay", "outro") else "overlay"
+            else:
+                o[k] = bool(v)
+        out["opts"] = o
+    cap = (patch or {}).get("caption")
+    if isinstance(cap, dict):
+        c = {}
+        for k, v in cap.items():
+            if k not in caption.DEFAULTS:
+                continue
+            if v is None:
+                c[k] = None
+            elif k == "on":
+                c[k] = bool(v)
+            elif k == "style" and v in caption.STYLES:
+                c[k] = v
+            elif k == "size" and v in SIZES:
+                c[k] = v
+            elif k == "y":
+                c[k] = round(min(max(float(v), 0.0), 0.95), 4)
+            elif k == "seconds":
+                c[k] = max(0, min(60, int(v)))
+            elif k in ("color1", "color2") and _HEX.fullmatch(str(v)):
+                c[k] = str(v)
+        out["caption"] = c
+    return out
+
+
+def merge(base: dict | None, patch: dict) -> dict:
+    """Teil-Look in einen gespeicherten Look einarbeiten; None entfernt die Abweichung."""
+    res = copy.deepcopy(base or {})
+    for part in ("subtitles", "cut", "opts", "caption"):
+        for k, v in (patch.get(part) or {}).items():
+            sec = res.setdefault(part, {})
+            if v is None:
+                sec.pop(k, None)
+            else:
+                sec[k] = v
+        if part in res and not res[part]:
+            res.pop(part)
+    return res
+
+
+# ---------------------------------------------------------------- Wirksamer Look
+
+def _shorts() -> dict:
+    return accounts.load_settings()["shorts"]
+
+
+def effective(job_dir: Path, meta: dict, clip: dict | None = None) -> dict:
+    """Alles, was Renderer und Vorschau für diesen Clip brauchen."""
+    shorts = _shorts()
+    style = styles.resolve(meta.get("style_id"))
+    jl, cl = meta.get("look") or {}, (clip or {}).get("look") or {}
+    legacy = meta.get("shorts_opts") or {}
+
+    sub = {"animation": shorts["animation"], "font": shorts["font"], "emphasis_color": shorts["emphasis_color"],
+           **((style or {}).get("subtitles") or {})}
+    if legacy.get("animation"):
+        sub["animation"] = legacy["animation"]
+    sub.update(jl.get("subtitles") or {})
+    sub.update(cl.get("subtitles") or {})
+
+    cut = styles.clean_cut({**styles.cut_params(style), **(jl.get("cut") or {}), **(cl.get("cut") or {})})
+
+    opts = {k: shorts[k] for k in ("teaser", "jumpcuts", "progress_bar")}
+    opts["socials"] = shorts["socials_on"]
+    opts["socials_mode"] = shorts["socials_mode"]
+    opts.update({k: v for k, v in legacy.items() if k in OPT_KEYS})
+    opts.update(jl.get("opts") or {})
+    opts.update(cl.get("opts") or {})
+
+    cap = {**caption.DEFAULTS, **(jl.get("caption") or {}), **(cl.get("caption") or {})}
+
+    mask = cl.get("mask") or meta.get("mask")
+    if mask:
+        mask = {**mask, "dir": str(job_dir / (mask.get("dir") or "mask"))}
+        if sub.get("y") is not None:  # eigene Position der Untertitel (Studio) hat Vorrang vor der Maske
+            mask = {**mask, "subtitles": {"y": sub["y"]}}
+    socials_cfg = None
+    if opts.get("socials") and any((v or "").strip() for v in shorts["socials"].values()):
+        socials_cfg = {"handles": shorts["socials"], "mode": opts.get("socials_mode") or "overlay",
+                       "text": shorts["socials_text"]}
+    return {
+        "layout": "mask" if mask else meta.get("layout", "face"),
+        "mask": mask,
+        "mask_scope": "clip" if cl.get("mask") else "video",
+        "subtitles": sub,
+        "cut": cut,
+        "opts": {**opts, "cut": cut, "socials_cfg": socials_cfg, "caption_cfg": cap},
+        "caption": cap,
+        "style_id": meta.get("style_id"),
+    }
+
+
+def scopes(meta: dict, clip: dict) -> dict:
+    """Welche Werte weicht dieser Clip vom Video ab? (für „nur dieser Clip“ in der Oberfläche)"""
+    cl = clip.get("look") or {}
+    return {part: sorted((cl.get(part) or {}).keys()) for part in ("subtitles", "cut", "opts", "caption")} | {"mask": bool(cl.get("mask"))}
+
+
+# ---------------------------------------------------------------- Masken: Startformat und Auswahl
+
+def preset_mask(kind: str, video: Path, at: float = 0.0) -> dict:
+    """Startformate als Maske. „auto“: Facecam suchen → oben, Spiel darunter; ohne Facecam ganzes Bild."""
+    from . import masks
+
+    base = masks.default_mask(PRESETS.get(kind, "Startformat"))
+    base["art"] = "gaming"
+    if kind == "auto":
+        cam = None
+        try:
+            cam = masks.detect_facecam(str(video), at)
+        except Exception:
+            cam = None
+        if cam:
+            from . import reframe
+            info = reframe.video_info(str(video))
+            px = reframe._rel_box(cam, info)
+            game = reframe.guess_game_area(px, info)
+            g = [round(game[0] / info.width, 4), round(game[1] / info.height, 4),
+                 round(game[2] / info.width, 4), round(game[3] / info.height, 4)]
+            base["layers"] = [
+                {"id": "l1", "type": "crop", "name": "Spiel", "src": g, "dst": [0.0, 0.3333, 1.0, 0.6667], "fit": "cover"},
+                {"id": "l2", "type": "crop", "name": "Facecam", "src": [round(float(v), 4) for v in cam],
+                 "dst": [0.0, 0.0, 1.0, 0.3333], "fit": "cover"},
+            ]
+            base["subtitles"] = {"y": 0.36}
+            base["name"] = PRESETS["auto"]
+            return base
+        kind = "fit"
+    if kind == "center":
+        base["layers"] = [{"id": "l1", "type": "crop", "name": "Bild", "src": [0.3418, 0.0, 0.3164, 1.0],
+                           "dst": [0.0, 0.0, 1.0, 1.0], "fit": "cover"}]
+        base["subtitles"] = {"y": 0.7}
+        base["art"] = "sonstiges"
+    else:  # fit
+        base["layers"] = [{"id": "l1", "type": "crop", "name": "Bild", "src": [0.0, 0.0, 1.0, 1.0],
+                           "dst": [0.0, 0.3, 1.0, 0.4], "fit": "contain"}]
+        base["subtitles"] = {"y": 0.78}
+        base["art"] = "sonstiges"
+        base["name"] = PRESETS["fit"]
+    base["name"] = PRESETS.get(kind, base["name"])
+    return base
+
+
+def store_mask(job_dir: Path, mask: dict, folder: str) -> dict:
+    """Maske (ohne Bilder, z. B. Startformat) als Kopie im Jobordner ablegen."""
+    d = job_dir / folder
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "mask.json").write_text(json.dumps(mask, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {**mask, "dir": folder}
+
+
+def first_clip_time(job_dir: Path) -> float:
+    try:
+        clips = json.loads((job_dir / "clips.json").read_text(encoding="utf-8"))
+        clips = clips if isinstance(clips, list) else clips.get("clips", [])
+        return float(clips[0]["start"]) + 2 if clips else 60.0
+    except (OSError, ValueError, KeyError, IndexError):
+        return 60.0
+
+
+def font_files() -> dict[str, str]:
+    """Schriften, die der Browser für die Vorschau nachladen kann (eigene Schriften aus cadence/fonts)."""
+    from .subtitles import FONT_FILES, FONT_DIR
+    return {name: p.name for name, p in FONT_FILES.items() if p.parent == FONT_DIR and p.exists()}
+
+
+
+_RATIOS: dict[str, float] = {}
+
+
+def font_ratios() -> dict[str, float]:
+    """Em-Größe ÷ ASS-Größe je Schrift. libass bezieht die Schriftgröße auf usWinAscent + usWinDescent, der Browser
+    aufs Em-Quadrat – ohne diesen Faktor wären die Untertitel in der Vorschau ~1,3–1,6× zu groß."""
+    if not _RATIOS:
+        from .subtitles import FONT_FILES
+        for name, path in FONT_FILES.items():
+            try:
+                from fontTools.ttLib import TTFont
+                f = TTFont(path, lazy=True)
+                cell = f["OS/2"].usWinAscent + f["OS/2"].usWinDescent
+                _RATIOS[name] = round(f["head"].unitsPerEm / cell, 4) if cell else 1.0
+            except Exception:
+                _RATIOS[name] = 1.0
+    return dict(_RATIOS)
+
+
+def socials_meta() -> dict:
+    """Name und Markenfarbe je Plattform für die Vorschau (aus subtitles.SOCIALS)."""
+    from .subtitles import SOCIALS
+    return {k: {"name": v[0], "color": v[1],
+                "parts": [["#FFFFFF" if c == "W" else (v[1] if c == "c" else c), c == "c", path] for c, path in v[2]]}
+            for k, v in SOCIALS.items()}
+

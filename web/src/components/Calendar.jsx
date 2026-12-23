@@ -326,7 +326,7 @@ function PostDialog({ post, accounts, startConfirm, jobName, act, onClose }) {
             {remote && !accounts?.youtube?.can_manage && (
               <div className="hint warn-hint">
                 Dieses Video liegt schon geplant bei YouTube. Damit Cadence den Termin verschieben oder zurücknehmen kann,
-                YouTube unter <a className="link inline" href="#/konten">Konten</a> einmal <strong>neu verbinden</strong> (erweiterte Berechtigung).
+                YouTube unter <a className="link inline" href="#/einstellungen?bereich=youtube">Einstellungen → YouTube</a> einmal <strong>neu verbinden</strong> (erweiterte Berechtigung).
                 Alternativ direkt in YouTube Studio ändern.
               </div>
             )}

@@ -65,7 +65,8 @@ class PostManager:
         self.lock = threading.RLock()
         self.wake = threading.Event()
         self.current: str | None = None
-        self._recover()
+        if start_thread:   # ohne Planer (Test-Server) auch keine Uploads „wiederherstellen“
+            self._recover()
         if start_thread:
             threading.Thread(target=self._loop, name="cadence-planer", daemon=True).start()
 

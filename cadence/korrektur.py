@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 
 from . import llm
-from .motion import _norm, find_phrase
+from .textmatch import find_phrase, norm as _norm
 
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["korrekturen"],
@@ -140,7 +140,6 @@ def rebuild(job_dir: Path) -> dict:
             s["text"] = " ".join(w["word"] for w in s["words"])
     _paths(job_dir)[0].write_text(json.dumps(tr, ensure_ascii=False, indent=1), encoding="utf-8")
     _save(job_dir, data)
-    shutil.rmtree(job_dir / "storyboard", ignore_errors=True)  # Karten-Texte neu erzeugen
     return data
 
 

@@ -25,6 +25,29 @@ UPLOAD_DIR = config.DATA_DIR / "uploads"
 WEB_DIST = config.PROJECT_ROOT / "web" / "dist"
 
 app = FastAPI(title="Cadence", version="0.2.0")
+
+
+def _quiet_connection_resets() -> None:
+    """Unter Windows meldet asyncio jede vom Browser abgebrochene Verbindung (z. B. beim Spulen in der Live-Vorschau
+    oder Wechsel der Video-Elemente) als „ConnectionResetError [WinError 10054]“ mit Traceback. Harmlos – nur diese
+    Meldungen ausblenden, alle anderen Fehler weiter normal ausgeben."""
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    previous = loop.get_exception_handler()
+
+    def handler(lp, ctx):
+        if isinstance(ctx.get("exception"), (ConnectionResetError, ConnectionAbortedError)):
+            return
+        if previous:
+            previous(lp, ctx)
+        else:
+            lp.default_exception_handler(ctx)
+
+    loop.set_exception_handler(handler)
+
+
+app.router.on_startup.append(_quiet_connection_resets)
 manager: JobManager | None = None
 
 
@@ -71,17 +94,17 @@ def get_config():
 
 class JobIn(BaseModel):
     video: str
-    layout: str = "face"
+    layout: str = "gaming"                      # nur fürs Startformat; Maske wählt man im Clip-Studio
     backend: str = "claude"
     count: int = Field(default=config.DEFAULT_CLIP_COUNT, ge=1, le=30)
     whisper: str = config.DEFAULT_WHISPER_MODEL
     llm_model: str | None = None
     facecam: list[float] | None = None
-    auto_render: bool = True
+    auto_render: bool = False                   # Schritt 1 sucht nur die Stellen – gerendert wird im Clip-Studio
     analysis_track: int | str | None = "auto"   # Tonspur für Transkript/Analyse: Nummer, "auto" oder None
     render_track: int | str | None = "auto"     # Tonspur fürs Video: Nummer, "mix", "auto" oder None
     style_id: str | None = None                 # Stilprofil: ID, "standard" (Voreinstellung) oder "keiner"
-    shorts_opts: dict | None = None             # hook_text, teaser, jumpcuts, progress_bar (leer = Einstellungen)
+    shorts_opts: dict | None = None             # teaser, jumpcuts, progress_bar (leer = Einstellungen)
     mask_id: str | None = None                  # eigene Maske (nur mit layout "mask")
 
 
@@ -163,6 +186,15 @@ def suggest_broll(job_id: str, clip_id: int):
         raise _err(exc)
 
 
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/texte/suggest")
+def suggest_texts(job_id: str, clip_id: int):
+    """KI: Ideen für Caption (Aufhänger im Bild) und Titel."""
+    try:
+        return jobs().suggest_texts(job_id, clip_id)
+    except JobError as exc:
+        raise _err(exc)
+
+
 class CorrectionIn(BaseModel):
     falsch: str
     richtig: str
@@ -208,33 +240,12 @@ def clip_words(job_id: str, clip_id: int):
         raise _err(exc)
 
 
-@app.post("/api/jobs/{job_id}/clips/{clip_id}/motion")
-def suggest_motion(job_id: str, clip_id: int):
-    try:
-        return jobs().suggest_motion(job_id, clip_id)
-    except JobError as exc:
-        raise _err(exc)
-    except Exception as exc:  # LLM-Fehler
-        raise HTTPException(400, str(exc)[:500])
-
-
 @app.get("/api/jobs/{job_id}/sentences")
 def job_sentences(job_id: str, start: float = 0, end: float = 1e9):
     try:
         return jobs().sentences(job_id, start, end)
     except JobError as exc:
         raise _err(exc)
-
-
-@app.get("/api/jobs/{job_id}/clips/{clip_id}/storyboard")
-def clip_storyboard(job_id: str, clip_id: int):
-    """Storyboard eines Clips: Einstellungen, Schnitte, Zooms, Standbilder (dauert beim ersten Mal einige Sekunden)."""
-    try:
-        return jobs().storyboard(job_id, clip_id)
-    except JobError as exc:
-        raise _err(exc)
-    except RuntimeError as exc:  # ffmpeg
-        raise HTTPException(500, str(exc)[-600:])
 
 
 @app.patch("/api/jobs/{job_id}/clips/{clip_id}")
@@ -303,6 +314,94 @@ def job_source(job_id: str):
     f = Path(meta["video"])
     if not f.is_file():
         raise HTTPException(404, "Quellvideo nicht gefunden")
+    return FileResponse(f)
+
+
+# ---------------------------------------------------------------- Clip-Studio: Live-Vorschau und Look
+
+class LookIn(BaseModel):
+    subtitles: dict | None = None
+    cut: dict | None = None
+    opts: dict | None = None
+    caption: dict | None = None
+
+
+class JobMaskIn(BaseModel):
+    mask_id: str | None = None
+    preset: str | None = None      # "auto" | "fit" | "center"
+    reset: bool = False            # nur Clip: eigene Maske entfernen → wieder die des Videos
+
+
+@app.get("/api/jobs/{job_id}/clips/{clip_id}/preview")
+def clip_preview(job_id: str, clip_id: int):
+    try:
+        return jobs().preview(job_id, clip_id)
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.patch("/api/jobs/{job_id}/look")
+def job_look(job_id: str, body: LookIn):
+    try:
+        return jobs().set_look(job_id, body.model_dump(exclude_none=True))
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.patch("/api/jobs/{job_id}/clips/{clip_id}/look")
+def clip_look(job_id: str, clip_id: int, body: LookIn):
+    try:
+        return jobs().set_look(job_id, body.model_dump(exclude_none=True), clip_id=clip_id)
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.post("/api/jobs/{job_id}/mask")
+def job_mask(job_id: str, body: JobMaskIn):
+    try:
+        return jobs().set_mask(job_id, body.mask_id, body.preset)
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/mask")
+def clip_mask(job_id: str, clip_id: int, body: JobMaskIn):
+    try:
+        return jobs().set_mask(job_id, body.mask_id, body.preset, clip_id=clip_id, reset=body.reset)
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.get("/api/jobs/{job_id}/maskfile/{folder}/{name}")
+def job_mask_file(job_id: str, folder: str, name: str):
+    try:
+        d = jobs().job_dir(job_id)
+    except JobError as exc:
+        raise _err(exc)
+    f = (d / folder / name).resolve()
+    if not (folder == "mask" or folder.startswith("mask-c")) or f.parent != (d / folder).resolve() or not f.is_file():
+        raise HTTPException(404, "Bild nicht gefunden")
+    return FileResponse(f, headers={"Cache-Control": "max-age=3600"})
+
+
+@app.get("/api/fonts/{name:path}")
+def font_file(name: str):
+    from .subtitles import FONT_DIR
+    f = (FONT_DIR / name).resolve()
+    if FONT_DIR.resolve() not in f.parents or f.suffix.lower() not in (".ttf", ".otf") or not f.is_file():
+        raise HTTPException(404, "Schrift nicht gefunden")
+    return FileResponse(f, headers={"Cache-Control": "max-age=86400"})
+
+
+MEDIA_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
+
+
+@app.get("/api/media")
+def media_file(path: str):
+    """Lokales Video abspielen (B-Roll in der Vorschau). Nur Videodateien; die App läuft nur auf diesem PC."""
+    f = Path(path)
+    if f.suffix.lower() not in MEDIA_EXT or not f.is_file():
+        raise HTTPException(404, "Video nicht gefunden")
     return FileResponse(f)
 
 
@@ -566,9 +665,9 @@ def tiktok_login():
 def tiktok_callback(request: Request):
     try:
         tiktok.handle_callback(dict(request.query_params))
-        return RedirectResponse("/#/konten?tiktok=ok")
+        return RedirectResponse("/#/einstellungen?tiktok=ok")
     except tiktok.TikTokError as exc:
-        return RedirectResponse(f"/#/konten?tiktok_error={quote(str(exc))}")
+        return RedirectResponse(f"/#/einstellungen?tiktok_error={quote(str(exc))}")
 
 
 @app.get("/api/accounts/tiktok/creator")
@@ -609,7 +708,7 @@ class RescheduleIn(BaseModel):
 def posts() -> PostManager:
     global post_manager
     if post_manager is None:
-        post_manager = PostManager()
+        post_manager = PostManager(start_thread=not config.TEST_SERVER)
     return post_manager
 
 
@@ -1143,6 +1242,35 @@ def download_start(body: DownloadIn):
         raise HTTPException(400, "Bitte bestätigen, dass du die Rechte an diesem Video hast.")
     try:
         return downloads.start(body.url, body.quality)
+    except downloader.DownloadError as e:
+        raise HTTPException(400, str(e))
+
+
+class BrollSearchIn(BaseModel):
+    query: str
+
+
+class BrollSectionIn(BaseModel):
+    url: str
+    start: float
+    end: float
+    freigabe: bool = False   # User hat Treffer und Stelle selbst ausgewählt (Content-ID-Risiko bekannt)
+
+
+@app.post("/api/broll/search")
+def broll_search(body: BrollSearchIn):
+    try:
+        return downloader.search(body.query)
+    except downloader.DownloadError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/broll/download")
+def broll_download(body: BrollSectionIn):
+    if not body.freigabe:
+        raise HTTPException(400, "Fremdes Material wird nur nach deiner Freigabe geladen.")
+    try:
+        return downloads.start_section(body.url, body.start, body.end)
     except downloader.DownloadError as e:
         raise HTTPException(400, str(e))
 

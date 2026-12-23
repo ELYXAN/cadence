@@ -233,7 +233,7 @@ class ProjectManager:
         self.lock = threading.RLock()
         self.tasks: queue.Queue = queue.Queue()
         self.current: str | None = None
-        for d in PROJECTS_DIR.iterdir():
+        for d in ([] if config.TEST_SERVER else PROJECTS_DIR.iterdir()):  # Test-Server: nichts „wiederherstellen“
             if (d / "project.json").exists():
                 p = self._read(d.name)
                 if p["status"] in RUNNING:

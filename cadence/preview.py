@@ -1,0 +1,125 @@
+"""Daten für die Live-Vorschau im Clip-Studio (der Browser setzt das Bild selbst zusammen).
+
+Nutzt exakt dieselben Bausteine wie der Renderer – render.edit_list (Einstieg + Jump-Cuts in echter Stille),
+render.zoom_plan, broll.timeline, look.effective –, rendert aber nichts: Ergebnis ist die Zeitachse des fertigen
+Shorts (welche Stelle der Quelle wann läuft), die Wörter auf dieser Zeitachse und der wirksame Look. So zeigt die
+Vorschau denselben Schnitt wie das Endergebnis; nur Schriftkanten/Animationen sind im Browser nachgebaut.
+"""
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from . import broll, caption, look, render, subtitles
+
+
+@lru_cache(maxsize=24)
+def _audio(video: str, start: float, end: float, track) -> object:
+    return render.read_audio(Path(video), start, end, track=track)
+
+
+def _emphasis(words: list[dict], clip: dict) -> None:
+    """Wie subtitles.write_ass: Schlüsselwörter immer, laute Wörter sparsam (max. eins alle 2,5 s, ≥ 4 Buchstaben)."""
+    emph = {subtitles._norm_word(p) for e in (clip.get("emphasis") or []) for p in e.split()} - {""}
+    last_loud = -10.0
+    for w in words:
+        n = subtitles._norm_word(w["word"])
+        loud = False
+        if w.get("loud") and n not in emph and w["start"] - last_loud >= 2.5 and len(n) >= 4:
+            last_loud, loud = w["start"], True
+        w["em"] = bool(n) and (n in emph or loud)
+
+
+def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
+    eff = look.effective(job_dir, meta, clip)
+    video = Path(meta["video"])
+    opts = {**render.DEFAULT_OPTS, **eff["opts"]}
+    cut = eff["cut"]
+    start, end = float(clip["start"]), float(clip["end"])
+    audio = _audio(str(video), start, end, meta.get("render_track")) \
+        if opts.get("jumpcuts") and cut.get("jumpcuts") != "aus" else None
+    pieces = render.edit_list(clip, words, opts, audio=audio, sr=render.AUDIO_SR)
+    plan = render.zoom_plan(pieces, float(cut.get("zoom_alle") or 0), render.FPS)
+
+    # Zeitachse wie im Renderer (Bildanzahl je Stück, Überblendung Einstieg → Clip)
+    out_pieces, out_words, pmap, t, xfade_at = [], [], [], 0.0, None
+    for i, p in enumerate(pieces):
+        frames = sum(n for n, _ in plan[i])
+        dur = frames / render.FPS
+        if i == 1 and pieces[0]["src"] == "teaser" and dur > render.XFADE * 2 and t > render.XFADE * 2:
+            t -= render.XFADE
+            xfade_at = t
+        zooms, off = [], 0
+        for n, zoomed in plan[i]:
+            if zoomed:
+                zooms.append([round(t + off / render.FPS, 3), round(t + (off + n) / render.FPS, 3)])
+            off += n
+        out_pieces.append({"src": p["src"], "start": round(p["start"], 3), "end": round(p["start"] + dur, 3),
+                           "o0": round(t, 3), "o1": round(t + dur, 3), "zooms": zooms})
+        if p["src"] == "main":
+            pmap.append((p["start"], p["start"] + dur, t))
+        for w in words:
+            if w["start"] >= p["start"] - 0.02 and w["end"] <= p["start"] + dur + 0.05:
+                out_words.append({"word": w["word"], "start": round(w["start"] - p["start"] + t, 3),
+                                  "end": round(w["end"] - p["start"] + t, 3), "teaser": p["src"] == "teaser",
+                                  "loud": bool(w.get("loud"))})
+        t += dur
+    total = t
+    if xfade_at is not None:
+        out_words = [dict(w, end=min(w["end"], xfade_at + 0.1)) if w["teaser"] else w
+                     for w in out_words if not (w["teaser"] and w["start"] >= xfade_at)]
+    _emphasis(out_words, clip)
+
+    soc, outro = None, 0.0
+    cfg = opts.get("socials_cfg")
+    if cfg:
+        mask = eff["mask"]
+        if cfg.get("mode") == "outro":
+            outro = 2.5
+            s0, s1, y_rel = total, total + outro, 0.36
+        else:
+            s0, s1 = max(total * 0.75, total - 3.0), total + 0.1
+            y_rel = 0.47 if eff["layout"] == "gaming" else 0.27
+            if eff["layout"] == "mask":
+                sy = float(((mask or {}).get("subtitles") or {}).get("y", 0.7))
+                n = sum(1 for v in cfg["handles"].values() if (v or "").strip())
+                block = 0.045 + 0.052 * n
+                y_rel = sy + 0.08 if sy < 0.5 else max(0.06, sy - 0.07 - block)
+        soc = {"handles": {k: v for k, v in cfg["handles"].items() if (v or "").strip()}, "text": cfg.get("text", ""),
+               "mode": cfg.get("mode"), "s0": round(s0, 2), "s1": round(s1, 2), "y": round(y_rel, 4),
+               "meta": look.socials_meta()}
+
+    entries = broll.timeline(clip.get("broll"), pmap, total, log=lambda m: None)
+    sub = eff["subtitles"]
+    sub_y = None
+    if eff["mask"]:
+        sub_y = float((eff["mask"].get("subtitles") or {}).get("y", 0.7))
+    mask = eff["mask"]
+    return {
+        "source": {"start": start, "end": end},
+        "pieces": out_pieces,
+        "total": round(total, 3),
+        "outro": outro,
+        "words": out_words,
+        "removed": [{"start": round(a["end"], 2), "end": round(b["start"], 2)}
+                    for a, b in zip([p for p in pieces if p["src"] == "main"], [p for p in pieces if p["src"] == "main"][1:])],
+        "caption": caption.for_preview(clip, eff["caption"], total, sub_y),
+        "socials": soc,
+        "progress_bar": bool(opts.get("progress_bar")),
+        "broll": [{k: e[k] for k in ("id", "file", "src_start", "t0", "t1", "box", "fit", "volume")} for e in entries],
+        "look": {
+            "mask": {k: v for k, v in (mask or {}).items() if k != "dir"} if mask else None,
+            "mask_dir": Path(mask["dir"]).name if mask else None,
+            "mask_scope": eff["mask_scope"],
+            "subtitles": {**sub, "y": sub_y if sub_y is not None else sub.get("y")},
+            "cut": cut,
+            "caption": eff["caption"],
+            "opts": {k: opts.get(k) for k in look.OPT_KEYS},
+            "style_id": eff["style_id"],
+        },
+        "scopes": look.scopes(meta, clip),
+        "fonts": look.font_files(),
+        "font_ratio": look.font_ratios(),
+        "bunt_colors": subtitles.BUNT_COLORS,
+        "zoom": {"staerke": int(cut.get("zoom_staerke") or 8)},
+    }

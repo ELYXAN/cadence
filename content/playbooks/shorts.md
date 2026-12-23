@@ -7,12 +7,13 @@ dieser Regeln automatisch um (Prompt in `cadence/highlights.py`, Renderer in `re
 wenn sich hier eine Regel ändert, prüfen, ob der Code nachgezogen werden muss.
 
 ## Hook (erste 1–3 Sekunden)
-- **Stand 2026-12-19: Hooks sind standardmäßig aus.** Kein automatischer Teaser, kein Hook-Banner. Pro Clip im
-  Storyboard selbst entscheiden: „Stelle wählen“ (Satz als Einstieg) und optional einen Hook-Text setzen.
+- **Jeder Short hat eine Caption** (seit 2026-12-23): Text im Bild ab dem ersten Frame, zusätzlich zu den Untertiteln.
+  4–10 Wörter, ohne Vorwissen verständlich, Ragebait-Potenzial (steile Meinung, Seitenhieb, provokante Frage).
+  1–2 Schlüsselwörter farbig, höchstens 2 Emojis. Sie verrät die Pointe nicht; der Titel ergänzt sie statt sie zu wiederholen.
+- Der gesprochene Einstieg (Teaser vorneweg) ist standardmäßig aus und wird pro Clip selbst gewählt.
 - Der Clip selbst muss trotzdem stark beginnen: direkt in der Aussage/Situation, **ohne Szene-Vorwissen**
   verständlich – Ziel sind neue Zuschauer, nicht nur Hardcore-Hunter.
 - Wenn ein Einstieg gesetzt wird: ganzer, für sich verständlicher Satz, 1,5–6 s, gern steil oder emotional.
-- Hook-Text (falls gesetzt): max. 7 Wörter, These oder provokante Frage.
 - Zuspitzen ja, aber **durch den Clip gedeckt** – keine erfundenen Fakten, keine falschen Behauptungen über reale Personen.
 - **Kein harter Schnitt** nach dem Hook → weiche Überblendung in den Clip.
 - Kein „Hallo“, kein Kontext-Aufbau vor dem Hook.
@@ -27,19 +28,17 @@ wenn sich hier eine Regel ändert, prüfen, ob der Code nachgezogen werden muss.
   Großbuchstaben, ohne Kommas/Punkte, weiß mit starker schwarzer Kontur. Das **aktive Wort** ploppt elastisch
   auf (85 % → ~124 % → ~110 %), kippt/wölbt sich kurz und wird **farbig – die Farbe wechselt von Wort zu Wort**;
   die anderen Wörter leicht gedimmt. Nachbarwörter dürfen nicht verrutschen.
-- **Keine farbigen Kästen oder Balken hinter Text** (weder Untertitel noch Hook-Text noch Socials) – User mag sie nicht.
+- **Keine farbigen Kästen oder Balken hinter Text** (weder Untertitel noch Socials) – User mag sie nicht.
+  Ausnahme: der weiße Kasten der Caption (TikTok-Look, Referenz des Users).
 - Erkennungsfehler (z. B. „Chisera“ statt „Schießerei“, Spielnamen) vor dem Rendern ausbessern – Cadence prüft
-  die Clip-Texte automatisch per KI, im Storyboard unter „Untertitel-Korrekturen“ kontrollieren.
+  die Clip-Texte automatisch per KI, im Clip-Studio (Schritt „Untertitel“) kontrollieren.
 - Schlüsselwörter (Zahlen, Emotionen, Pointe) farbig und größer; laute Momente sparsam betonen.
 - **Keine blinkenden Effektebenen** (Glow, das bei jedem Wort an/aus geht) – wirkt wie Flackern.
 
 ## Motion Graphics
-- **Stand 2026-12-19: v1 (Kernaussage mit Blur, Zähler-Karte, rote Kreise) gefiel nicht – Video ohne war besser.**
-  Standardmäßig aus. Neue Effekte erst nach Referenzen mit sichtbarer Animation bauen.
-- **Sparsam und gezielt:** max. eine Kernaussage, eine Zahl, zwei markierte Wörter pro Short – sie sollen eine
-  Aussage verstärken, nicht dauernd laufen. (Umgesetzt in Cadence, Vorschlag durch die KI, im Storyboard prüfen.)
-- Kernaussage = der Satz, der hängen bleiben soll; Zähler-Karte nur für markante Zahlen (Tode, Stunden, Prozent);
-  Rot nur als einzige Akzentfarbe (umkreisen = wichtig, durchstreichen = widerlegt/„eben nicht“).
+- **Stand 2026-12-19: aus Cadence entfernt.** v1 (Kernaussage mit Blur, Zähler-Karte, rote Kreise) gefiel nicht – Video
+  ohne war besser. Neue Effekte erst nach Referenzen mit sichtbarer Animation (Zeitstempel, Bildschirmaufnahme) bauen
+  und dann im Clip-Studio mit Live-Vorschau beurteilen.
 
 ## Ende
 - Ziel ist Twitch-Wachstum → Socials-Einblendung mit **Twitch zuerst**; wo passend, Hinweis auf den Stream.

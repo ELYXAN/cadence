@@ -34,17 +34,23 @@ export const api = {
   resuggest: (id) => request("POST", `/api/jobs/${encodeURIComponent(id)}/suggest`),
   render: (id, clipIds = null) => request("POST", `/api/jobs/${encodeURIComponent(id)}/render`, { clip_ids: clipIds }),
   suggestBroll: (id, clipId) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/broll/suggest`),
+  suggestTexts: (id, clipId) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/texte/suggest`),
   corrections: (id, clipId) => request("GET", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/corrections`),
   checkCorrections: (id, clipId) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/corrections/check`),
   addCorrection: (id, clipId, falsch, richtig) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/corrections`, { falsch, richtig }),
   removeCorrection: (id, clipId, itemId) => request("DELETE", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/corrections/${itemId}`),
   clipWords: (id, clipId) => request("GET", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/words`),
-  suggestMotion: (id, clipId) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/motion`),
   sentences: (id, start, end) => request("GET", `/api/jobs/${encodeURIComponent(id)}/sentences?start=${start}&end=${end}`),
-  storyboard: (id, clipId) => request("GET", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/storyboard`),
+  preview: (id, clipId) => request("GET", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/preview`),
+  setJobLook: (id, patch) => request("PATCH", `/api/jobs/${encodeURIComponent(id)}/look`, patch),
+  setClipLook: (id, clipId, patch) => request("PATCH", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/look`, patch),
+  setJobMask: (id, body) => request("POST", `/api/jobs/${encodeURIComponent(id)}/mask`, body),
+  setClipMask: (id, clipId, body) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/mask`, body),
   updateClip: (id, clipId, patch) => request("PATCH", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}`, patch),
   ytInfo: (url) => request("POST", "/api/download/info", { url }),
   ytDownload: (url, quality, rights) => request("POST", "/api/download", { url, quality, rights }),
+  brollSearch: (query) => request("POST", "/api/broll/search", { query }),
+  brollDownload: (url, start, end) => request("POST", "/api/broll/download", { url, start, end, freigabe: true }),
   ytStatus: (id) => request("GET", `/api/download/${id}`),
   probe: (path) => request("GET", `/api/probe?path=${encodeURIComponent(path)}`),
   browse: (path, audio = false) => request("GET", `/api/browse?${path ? `path=${encodeURIComponent(path)}&` : ""}${audio ? "audio=true" : ""}`),
@@ -147,6 +153,7 @@ export function formatDateTime(iso) {
 export const fileUrl = (jobId, path, params = "") =>
   `/api/jobs/${encodeURIComponent(jobId)}/files/${path.split("/").map(encodeURIComponent).join("/")}${params}`;
 
+export const mediaUrl = (path) => `/api/media?path=${encodeURIComponent(path)}`;
 export const sourceUrl = (jobId) => `/api/jobs/${encodeURIComponent(jobId)}/source`;
 
 // Hochladen mit Fortschritt (fetch kann keinen Upload-Fortschritt melden).

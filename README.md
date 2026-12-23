@@ -44,12 +44,47 @@ Doppelklick auf **`Cadence starten.cmd`**. Beim ersten Start wird die Oberfläch
 .venv\Scripts\python -m cadence web --browser
 ```
 
-- **Neues Video:** Datei auf dem PC auswählen (wird nicht kopiert), Pfad einfügen, hochladen oder einen
+Zum Entwickeln/Testen neben dem laufenden Cadence: `python -m cadence web --port 8001 --test` – gleiche Daten,
+aber **kein Planer** (keine Uploads) und keine „Wiederherstellung“ laufender Jobs/Projekte des echten Servers.
+
+**Aufbau der Oberfläche** (nach Arbeitsablauf, siehe `decisions/2026-12-19-app-struktur-studio.md`):
+**Neu erstellen** (ein Einstieg: Shorts aus langem Video oder Long-Form aus einer Idee) · **Übersicht**
+(wechselnde Begrüßung nach Tageszeit, was ansteht) · **Videos** (Shorts-Jobs und Long-Form-Projekte als Tabs,
+Suche, Filter „Zu prüfen / In Arbeit / Mit freigegebenen Clips“) · **Planung** (Kalender) · **Gestaltung**: Stile,
+Masken, Referenzen · **Einstellungen** (eigene Seitenleiste mit Tabs: YouTube, TikTok, Shorts-Standards, KI-Stimme, Eigene Stimmen;
+`#/einstellungen?bereich=<tab>`, alte Adresse `#/konten` leitet um). **Clip-Studio** hat einen eigenen Eintrag (`#/studio`:
+zuletzt geöffneter Clip, sonst der nächste offene).
+
+- **Ablauf Shorts** (siehe `decisions/2026-12-19-clip-studio-live.md`): **Schritt 1 – Import** sucht nur die besten
+  Stellen (Video, Anzahl Clips, KI, Tonspuren). Startformat ist „Facecam oben, Spiel unten“ (Facecam automatisch
+  erkannt, ohne Facecam „ganzes Bild“) – als Maske im Job. **Alles Weitere im Clip-Studio** mit Live-Vorschau;
+  gerendert wird erst dort.
+- **Clip-Studio** (`#/job/<id>/clip/<n>?schritt=…`, aus der Seitenleiste, der Job-Seite oder per Klick auf einen Clip):
+  links alle Clips des Jobs, in der Mitte die **Live-Vorschau** (der fertige Short wird im Browser zusammengesetzt:
+  Maske, Untertitel-Animation, Caption, B-Roll, Zooms, Socials, Balken – mit Play/Pause, Leertaste, Zeitleiste mit
+  Playhead, Jump-Cuts und Zooms; Jump-Cuts werden live übersprungen), rechts **geführte Schritte**:
+  1 **Zuschnitt** (Ausschnitt auf der Quell-Zeitachse ziehen, Start/Ende, Einstieg) · 2 **Layout**
+  (Startformate oder eigene Masken) · 3 **Untertitel** (KI-Prüfung startet automatisch, Korrekturen,
+  Schlüsselwörter, Vorlage/Schrift/Größe/Wörter/Farbe/Position) · 4 **Caption & Titel** · 5 **B-Roll** · 6 **Feinschliff** (Jump-Cuts,
+  Punch-in-Zooms, Fortschrittsbalken, Socials) · 7 **Posten & Rendern** (Texte, Zusammenfassung, Rendern, danach
+  „Gerendert“ ansehen, „Freigeben & nächster Clip“, Veröffentlichen). Rendern gibt es nur im letzten Schritt.
+- **Look pro Video, Clip kann abweichen:** Maske, Untertitel-Look, Schnitt/Tempo und Extras gelten für alle Clips
+  („Für alle Clips“), „Nur dieser Clip“ speichert eine Abweichung, „Wie das Video“ entfernt sie. Reihenfolge:
+  Einstellungen → Shorts-Standards ← Stil des Jobs ← `job.look` ← `clip.look` (`cadence/look.py`, genutzt von
+  Renderer und Vorschau). Änderungen markieren gerenderte Clips als „geändert“.
+- **Vorschau = Render:** `cadence/preview.py` liefert die Zeitachse mit denselben Funktionen wie der Renderer
+  (`render.edit_list`, `zoom_plan`, `broll.timeline`); der Browser (`web/src/components/LivePreview.jsx`) zeichnet
+  per Canvas, zwei Video-Elemente im Wechsel springen ohne Nachladen über Jump-Cuts. Schriftgrößen werden mit dem
+  Faktor Em ÷ (usWinAscent+usWinDescent) je Schrift umgerechnet (`look.font_ratios`), das Canvas bekommt neutrale
+  `font-feature-settings` (sonst erbt es Stilsets der UI-Schrift). API: `GET /api/jobs/<id>/clips/<n>/preview`,
+  `PATCH /api/jobs/<id>/look`, `PATCH /api/jobs/<id>/clips/<n>/look`, `POST …/mask` (`mask_id` | `preset` | `reset`),
+  `GET /api/fonts/<datei>`, `GET /api/media?path=` (B-Roll).
+- **Neu erstellen → Shorts:** Datei auf dem PC auswählen (wird nicht kopiert), Pfad einfügen, hochladen oder einen
   **YouTube-Link** einfügen: Vorschau, Qualität wählen (1080p / 1440p / beste), Rechte bestätigen –
   das Video landet unter seinem **Originaltitel** in `data\uploads` (nur unter Windows verbotene Zeichen
-  entfernt) und ist danach ausgewählt. Die Eingaben auf dieser Seite (Quelle, Layout/Maske, Einstellungen,
-  laufender Download) bleiben beim Wechsel auf andere Seiten erhalten, bis der Job angelegt ist. Nur für eigene Videos oder mit Erlaubnis
-  des Rechteinhabers. Dann Layout und Anzahl der Clips festlegen und starten.
+  entfernt) und ist danach ausgewählt. Die Eingaben auf dieser Seite (Quelle, Einstellungen, laufender Download)
+  bleiben beim Wechsel auf andere Seiten erhalten, bis der Job angelegt ist. Nur für eigene Videos oder mit Erlaubnis
+  des Rechteinhabers. Dann Anzahl der Clips festlegen und „Beste Stellen finden“.
 - **Masken** (eigene Hochformat-Layouts, Menü „Masken“): pro Szene/Overlay eine Maske bauen. Links das
   Standbild der Quelle (aus einem Job oder einer Datei, Zeitpunkt per Regler), darauf Rahmen ziehen = was aus
   dem Video genommen wird; rechts das 9:16-Bild, dort jeden Ausschnitt frei platzieren und skalieren (rastet an
@@ -62,17 +97,25 @@ Doppelklick auf **`Cadence starten.cmd`**. Beim ersten Start wird die Oberfläch
   (`data/jobs/<job>/mask/`) – spätere Änderungen an der Maske ändern alte Jobs nicht. Gespeichert unter
   `data/masks/<id>/` (JSON + Bilder). Bilder werden erst in der Endmontage eingeblendet, damit sie bei
   Punch-in-Zooms ruhig stehen.
-- **B-Roll / Einblendungen** (im Storyboard pro Clip): kurze Szenen, z. B. Gameplay zu dem, worüber gerade
+- **B-Roll / Einblendungen** (im Clip-Studio, Schritt „B-Roll“): kurze Szenen, z. B. Gameplay zu dem, worüber gerade
   gesprochen wird. Video von der Platte wählen (wird nicht kopiert), Startpunkt per Regler mit Vorschaubild,
   Länge, Ton (Lautstärke oder stumm), Startwort im Transkript anklicken, Platz im Short frei ziehen
   (Vorlagen: Vollbild, obere/untere Hälfte, Bild-in-Bild; Füllen/Einpassen). Die Stelle hängt an der Quellzeit
   des Worts und bleibt bei Jump-Cuts richtig. **„KI: Stellen finden“** schlägt passende Stellen vor (Spiel,
   Szene, Begründung, englischer YouTube-Suchbegriff für Gameplay ohne Kommentar) – als Vorschlag, der erst mit
-  gewähltem Material und „Übernehmen“ gerendert wird. Bild in der Endmontage (nach Zooms, unter Untertiteln),
+  gewähltem Material und „Übernehmen“ gerendert wird. **„Auf YouTube suchen“** sucht direkt in Cadence (Suchbegriff
+  der KI vorbelegt; reines Gameplay ohne Kommentar wird nach oben sortiert, Reaktionen/Reviews/Facecam markiert),
+  zeigt den Treffer im eingebetteten Player. Darunter zwei Leisten: das ganze Video (wo liegt das Segment) und ein
+  Zoom auf die Umgebung (Segment orange, mitgeladener Puffer schraffiert, Player-Position weiß; Segment ziehen,
+  Ränder ziehen = Start/Ende, Klick = springen). Start/Länge auch per Eingabe, „Start/Ende = Player“, „Segment
+  abspielen“ (hält am Ende an). Erst der Button „m:ss – m:ss laden“ lädt **nur diesen Abschnitt** (Länge + 2 s Vorlauf + 4 s Nachlauf, max. 1080p, yt-dlp
+  `download_ranges`; Einblendung bis 5 min, für Long-Form; YouTube drosselt auf ≈ 1,8× Echtzeit, 5 min ≈ 3 min Ladezeit,
+  Fortschritt aus ffmpeg `-progress`) nach `data/broll/` und setzt ihn ein; Kanal, Link und Originalzeit bleiben an der Einblendung
+  (Content-ID-Risiko trägt der User – geladen wird nur auf Klick). Bild in der Endmontage (nach Zooms, unter Untertiteln),
   Ton nach der Stimm-Pegelung dazugemischt. Code: `cadence/broll.py`, `web/src/components/BrollPanel.jsx`.
-- **Retention:** Hook-Text, Bait-Hook (provokante Aussage vorneweg, weicher Übergang), Jump-Cuts (nur in
+- **Retention:** Caption, Bait-Hook (provokante Aussage vorneweg, weicher Übergang), Jump-Cuts (nur in
   echten Sprechpausen), Fortschrittsbalken und Socials am Ende pro Job schaltbar. Socials und
-  Standard-Animation unter **Konten → Shorts – Socials & Standard**.
+  Standard-Animation unter **Einstellungen → Shorts-Standards**.
 - **Job-Ansicht:** Fortschritt live, Protokoll, alle Clips mit Vorschau. Titel, Beschreibung und
   Hashtags lassen sich direkt bearbeiten (Speichern beim Verlassen des Felds). Start und Ende
   verschieben, danach „Neu rendern“. Mit „Original“ siehst du die Stelle im Originalvideo.
@@ -84,9 +127,9 @@ Doppelklick auf **`Cadence starten.cmd`**. Beim ersten Start wird die Oberfläch
   **Termin entfernen:** ×-Knopf am Eintrag (bzw. Entf-Taste), Button im Detail-Dialog oder Eintrag zurück in
   „Nicht eingeplant“ ziehen – immer mit Rückfrage. Bei YouTube schon hochgeladene, geplante Videos werden nicht
   gelöscht: Cadence nimmt den Termin zurück, das Video bleibt privat in YouTube Studio. Verschieben/Zurücknehmen
-  solcher Videos braucht die Berechtigung `youtube.force-ssl` (einmal unter „Konten“ neu verbinden).
+  solcher Videos braucht die Berechtigung `youtube.force-ssl` (einmal unter „Einstellungen → YouTube“ neu verbinden).
   Alternativ Listenansicht; „Automatisch verteilen“ legt Clips auf feste Uhrzeiten. Code: `web/src/components/Calendar.jsx`.
-- **Konten:** YouTube und TikTok verbinden, Sichtbarkeit und Kategorie festlegen.
+- **Einstellungen → YouTube / TikTok:** YouTube und TikTok verbinden, Sichtbarkeit und Kategorie festlegen.
 - Jobs laufen nacheinander in einer Warteschlange, weil sie sich die GPU teilen.
 
 Die Oberfläche ist nur auf diesem PC erreichbar (127.0.0.1). Frontend-Entwicklung: `cd web`,
@@ -143,7 +186,7 @@ der Oberfläche lässt sich die Wahl beim Anlegen überschreiben, auf der Komman
   Beides; Standard je Format. Der Baukasten wirkt sofort (geht direkt in den Prompt); „Stil analysieren“
   leitet zusätzlich konkrete Regeln pro Aspekt ab und übernimmt den Untertitel-Stil aus den Screenshots der
   Untertitel-Referenzen.
-- **Stil pro Job/Projekt:** gewählt **vor** dem Start („Neues Video“ bzw. neues Long-Form-Projekt).
+- **Stil pro Job/Projekt:** gewählt **vor** dem Start („Neu erstellen“).
   „Standard“ wird beim Anlegen durch den konkreten Stil ersetzt, damit sich ein Job nicht still ändert, wenn
   später der Standard wechselt. In der Job-Ansicht zeigt der Chip „Stil: …“ den Stil; dort wechseln und dann
   wahlweise nur speichern, Clips neu rendern (Untertitel) oder neue Clip-Vorschläge (Auswahl, Hooks, Titel).
@@ -154,15 +197,15 @@ der Oberfläche lässt sich die Wahl beim Anlegen überschreiben, auf der Komman
   gewünscht, bis zu 3 Abschnitte gleichzeitig), danach wählt eine Schlussrunde aus allen Kandidaten die besten
   (`highlights._search_long`, Konstanten `LONG_VIDEO_SEC`, `PART_SEC`). Fallen Clips wegen Länge/Überschneidung
   weg, rücken die nächstbesten nach. In der Job-Ansicht zeigt „Lage der Clips im Video“, wo die Clips liegen.
-- **Storyboard vor dem Rendern (Shorts):** Standard beim Anlegen („Erst Storyboard, dann rendern“). Nach den
-  KI-Vorschlägen zeigt jeder Clip per Klick sein Storyboard: Zeitleiste (Teaser, Einstellungen, Jump-Cuts,
-  Zooms, Dauer des Hook-Texts), alle ~4 s ein Standbild im echten Hochformat mit Hook-Banner und Untertitel-
-  Ausschnitt, entfernte Pausen. Hook-Text und Teaser direkt änderbar, „Passt – rendern“ rendert nur diesen
-  Clip. Kosten: keine KI, ca. 5–10 s pro Clip (Gesichts-/Facecam-Erkennung + Einzelbilder), danach aus dem
-  Cache (`job/storyboard/<clip>/`). Nutzt dieselben Funktionen wie der Renderer (`cadence/storyboard.py`).
-- **Hooks** sind standardmäßig aus (kein automatischer Teaser, kein Hook-Banner). Im Storyboard pro Clip:
+- **Caption** (Schritt „Caption & Titel“): Aufhänger-Text ab dem ersten Bild, zusätzlich zu den Untertiteln, standardmäßig an.
+  Startwert ist der KI-Vorschlag aus der Clip-Suche (`clip.hook_text`); `*Wort*` = farbig (in der Oberfläche per Klick).
+  Looks „Farbige Wörter“ (Rubik) und „Weißer Kasten“ (Inter), Größe, Position, Farben, Dauer – pro Video oder Clip
+  (`look.caption`). Lange Texte schrumpfen automatisch. „KI-Ideen“ liefert je mehrere Captions und Titel
+  (`POST /api/jobs/<id>/clips/<n>/texte/suggest`, gespeichert als `text_ideen`). `cadence/caption.py` zeichnet ein PNG
+  (Pillow, Emojis aus Segoe UI Emoji), das Vorschau und Renderer gemeinsam nutzen. Leerer Text = keine Caption.
+- **Einstieg (Bait-Hook)** ist standardmäßig aus (kein automatischer Teaser). Im Clip-Studio (Schritt „Zuschnitt“) pro Clip:
   „Stelle wählen“ → Satz aus dem Transkript (rund um den Clip oder ganzes Video, mit Anhören) wird als Einstieg
-  vorangestellt (`teaser_manuell`); ein selbst gesetzter Hook-Text wird ebenfalls gerendert (`hook_text_manuell`).
+  vorangestellt (`teaser_manuell`).
   KI-Vorschläge bleiben als Vorschlag sichtbar. API: `GET /api/jobs/<id>/sentences`.
 - **Untertitel-Vorlage „Bunt“** (Standard): 2–4 Wörter, Montserrat Black, Großbuchstaben, starke schwarze Kontur;
   das aktive Wort ploppt elastisch auf (85 % → 124 % → 110 %, lange Wörter weniger), kippt/wölbt sich kurz
@@ -174,25 +217,15 @@ der Oberfläche lässt sich die Wahl beim Anlegen überschreiben, auf der Komman
   `cadence/fonts/lizenzen/`) und werden libass per `fontsdir` übergeben (`subtitles.fontsdir_option()`).
 - **Socials:** Plattform-Icon (ASS-Vektorzeichnung in Markenfarbe) + Handle in weißer, fetter Schrift, gleiten
   nacheinander herein; bei Masken automatisch ober- oder unterhalb der Untertitel.
-- **Untertitel-Korrektur:** Nach der Clip-Suche prüft die KI die Texte der Clips im Satzzusammenhang
+- **Untertitel-Korrektur:** Im Clip-Studio (Schritt „Untertitel“, automatisch) bzw. spätestens vor dem Rendern prüft die KI die Texte der Clips im Satzzusammenhang
   (Hörfehler, Spielnamen) und bessert sie aus – Wortzeiten bleiben. Ablage: `transcript.orig.json` (Whisper),
-  `korrekturen.json` (Liste), `transcript.json` (Original + Korrekturen). Im Storyboard: Korrekturen ansehen,
-  einzeln zurücknehmen, eigene ergänzen („falsch → richtig“ gilt für alle Vorkommen im Clip), „KI prüfen“ für
-  ältere Jobs. Code: `cadence/korrektur.py`.
-- **Motion Graphics** (Shorts, Schalter beim Anlegen, Standard an; Referenz `content/references/shorts-motion-graphics.md`):
-  die KI schlägt pro Clip vor (Feld `motion` im Clip-Schema bzw. „KI-Vorschlag“ im Storyboard), alles im
-  Storyboard änderbar. Texte müssen wörtlich im Gesprochenen vorkommen – daraus ergeben sich die Zeiten
-  (`motion.find_phrase`).
-  - **Kernaussage:** Hintergrund weich unscharf + abgedunkelt (ffmpeg boxblur-Overlay mit Alpha-Fade), Aussage
-    groß und gestapelt in der Mitte, Schlüsselwörter gelb; normale Untertitel pausieren solange.
-  - **Zähler-Karte:** dunkle Karte mit rotem Akzentstreifen, Zahl zählt in ~0,7 s hoch, Beschriftung darunter.
-  - **Markierungen:** max. 2 Wörter werden beim Sprechen rot umkreist oder durchgestrichen (Strich „zeichnet“
-    sich per ASS-Clip; nur mit der Untertitel-Vorlage „Clean“).
-  Code: `cadence/motion.py`, Einbindung in `render.py` (Blur) und `subtitles._write_clean` (Markierungen).
+  `korrekturen.json` (Liste), `transcript.json` (Original + Korrekturen). Im Clip-Studio (Schritt „Untertitel“): Korrekturen ansehen,
+  einzeln zurücknehmen, eigene ergänzen („falsch → richtig“ gilt für alle Vorkommen im Clip), „Erneut prüfen“.
+  Code: `cadence/korrektur.py`.
 - **Schnitt/Tempo im Renderer (Shorts):** pro Stil im Baukasten (oder von „Stil analysieren“ vorgeschlagen,
   `profile.schnitt_parameter`; von Hand gesetzte Werte überschreibt die Analyse nicht):
   - **Jump-Cuts** Aus/Sanft/Normal/Stark = Mindestpause ~0,9/0,6/0,35 s. Geschnitten wird weiterhin nur in
-    gemessener Stille (`render.JUMP_LEVELS`). Die Checkbox „Jump-Cuts“ beim Anlegen schaltet ganz ab.
+    gemessener Stille (`render.JUMP_LEVELS`). „Aus“ im Schritt „Feinschliff“ schaltet ganz ab.
   - **Punch-in-Zooms** alle N Sekunden (2–6 s), Stärke 3–20 %: Bild wechselt zwischen normal und gezoomt,
     an jedem Jump-Cut und spätestens nach N s; der Ton läuft durch (`render.zoom_plan`). Teaser und
     Clip-Anfang bleiben ungezoomt. Long-Form nutzt das noch nicht.
@@ -215,7 +248,7 @@ Untertitel und die Long-Form-Skripte ein. Einen Stil als **Standard** markieren 
 
 ## Long-Form: von der Idee zum fertigen Video
 
-Unter **Long-Form** eine Video-Idee eingeben. Ablauf:
+Unter **Neu erstellen → Long-Form-Video** eine Video-Idee eingeben (Projekte danach unter **Videos → Long-Form**). Ablauf:
 1. Claude schreibt ein sprechfertiges **Skript** mit Hook, Kapiteln, Beschreibung und Tags. Das Skript
    ist frei bearbeitbar.
 2. **Material** wählen:
@@ -240,14 +273,14 @@ python -m venv .venv-tts
 
 ### ElevenLabs (optional, natürlicher)
 
-Unter **Konten → KI-Stimme** den ElevenLabs-API-Schlüssel eintragen. Danach kannst du pro Stimme wählen,
+Unter **Einstellungen → KI-Stimme** den ElevenLabs-API-Schlüssel eintragen. Danach kannst du pro Stimme wählen,
 ob sie lokal (Chatterbox) oder bei ElevenLabs geklont wird. Stimmen aus deinem ElevenLabs-Konto
 stehen ebenfalls zur Auswahl. Modell (automatisch `eleven_v4`) und Klang (Stabilität, Ähnlichkeit,
 Ausdruck, Tempo) stellst du dort ein. Stimmklon und kommerzielle Nutzung erfordern mindestens das
 Starter-Abo. Abgerechnet wird nach Zeichen, etwa 7.000 für ein 8-Minuten-Video. Unter
-**Long-Form → Stimmen → Stimmen vergleichen** hörst du denselben Satz in allen Stimmen.
+**Einstellungen → Eigene Stimmen → Stimmen vergleichen** hörst du denselben Satz in allen Stimmen.
 
-Stimme klonen: **Long-Form → Stimmen → Stimme klonen**. Du brauchst 15–30 Sekunden, in denen du allein
+Stimme klonen: **Einstellungen → Eigene Stimmen → Stimme klonen**. Du brauchst 15–30 Sekunden, in denen du allein
 und ohne Musik sprichst. Nur für die eigene Stimme oder mit Einwilligung der Person. Erzeugte Audios
 enthalten ein unhörbares Wasserzeichen von Chatterbox.
 
@@ -278,8 +311,10 @@ Alles landet in `data\jobs\<videoname>\`:
 | `audio_tracks.py` | Mehrere Tonspuren (OBS): Mikrofon- und Mischspur automatisch erkennen |
 | `styles.py` | Stile: Baukasten pro Aspekt, Vorbild-Kanäle (YouTube-API), Ordner-Analyse, Stilprofil, Schnitt/Tempo, Playbook im Prompt |
 | `references.py` | Referenz-Board: Ordner als Markdown in `content/references/`, Links mit Metadaten, Screenshots, KI-Vorschlag |
-| `motion.py` | Motion Graphics: KI-Schema, Text→Zeit-Zuordnung, ASS-Effekte (Kernaussage, Zähler-Karte, Markierungen) |
-| `storyboard.py` | Storyboard eines Clips vor dem Rendern: Schnittplan + Standbilder im Hochformat |
+| `look.py` | Look eines Shorts (Maske, Untertitel, Schnitt, Extras) pro Video/Clip, Startformate als Maske, Schrift-Faktoren |
+| `preview.py` | Daten der Live-Vorschau: Zeitachse wie der Renderer, Wörter, Caption, Socials, B-Roll, wirksamer Look |
+| `caption.py` | Caption: Text-Bild für Vorschau und Render, Looks, KI-Ideen für Caption und Titel |
+| `textmatch.py` | Textstellen in den Wortzeiten finden (B-Roll-Anker, Korrekturen) |
 | `projects.py` | Long-Form-Pipeline: Skript, Abgleich mit der Aufnahme, Schnitt, Export |
 | `voices.py` / `tts_worker.py` | KI-Stimme und Stimmklon (Chatterbox, eigene Umgebung) |
 | `audio_events.py` | Audio-Modell (MIT AST, AudioSet) für Lachen und Ausrufe, optional, braucht PyTorch |
@@ -289,14 +324,14 @@ Alles landet in `data\jobs\<videoname>\`:
 | `reframe.py` | 9:16-Layouts, Gesichtsverfolgung, Facecam-Erkennung, Masken → ffmpeg-Filter |
 | `masks.py` | Eigene Masken: Schema, Speichern, Bilder, Standbild/Vorschau, Kopie in den Job |
 | `broll.py` | B-Roll-Einblendungen: Schema, Quellzeit → Short-Zeit, ffmpeg-Overlay, Ton-Mischung, KI-Vorschläge |
-| `subtitles.py` | Untertitel (Animationen jump/pop/bounce/typewriter/karaoke/minimal), Schlüsselwörter, Hook-Banner, Socials-Badges |
+| `subtitles.py` | Untertitel (Animationen jump/pop/bounce/typewriter/karaoke/minimal), Schlüsselwörter, Socials-Badges |
 | `render.py` | Bild (ffmpeg, NVENC), Ton (eigene Pegelung), Bait-Hook mit Überblendung, Jump-Cuts in gemessener Stille (Stärke aus dem Stil), Punch-in-Zooms, Fortschrittsbalken, Socials |
 | `pipeline.py` | Gesamtablauf und Export |
 | `jobs.py` | Job-Verwaltung und Warteschlange für die Weboberfläche |
 | `api.py` | REST-API (FastAPI) und Auslieferung der Oberfläche |
 | `posts.py` | Veröffentlichungen und Planer (Hintergrund-Thread) |
 | `youtube.py` / `tiktok.py` | Login und Upload je Plattform |
-| `downloader.py` | YouTube-Download per yt-dlp in den Upload-Ordner |
+| `downloader.py` | YouTube-Download per yt-dlp in den Upload-Ordner; B-Roll: YouTube-Suche + Download nur eines Abschnitts nach `data/broll/` |
 | `accounts.py` | Zugangsdaten (`data\secrets`) und Einstellungen |
 | `web/` | React-Oberfläche (Vite) |
 

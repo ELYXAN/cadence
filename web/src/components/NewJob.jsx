@@ -1,26 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { AudioLines, ChevronDown, ChevronRight, FileVideo, HardDrive, Plus, Rocket, Settings2, UploadCloud, Link2, Zap } from "lucide-react";
+import { AudioLines, ChevronDown, ChevronRight, Film, FileVideo, HardDrive, Rocket, Settings2, Smartphone, UploadCloud, Link2 } from "lucide-react";
 import { api, formatSize, uploadFile } from "../api.js";
 import FileBrowser from "./FileBrowser.jsx";
 import YouTubeDownload from "./YouTubeDownload.jsx";
-import { ANIMATIONS } from "./ShortsSettings.jsx";
-import { MaskIcon } from "./Masks.jsx";
 import { clearSessionState, useSessionState } from "../persist.js";
-
-const LAYOUT_ICONS = {
-  face: (
-    <svg viewBox="0 0 36 64"><rect x="1" y="1" width="34" height="62" rx="5" /><circle cx="18" cy="26" r="7" /><path d="M6 52c2-9 22-9 24 0" /></svg>
-  ),
-  gaming: (
-    <svg viewBox="0 0 36 64"><rect x="1" y="1" width="34" height="62" rx="5" /><line x1="1" y1="22" x2="35" y2="22" /><circle cx="18" cy="11" r="4" /><rect x="7" y="32" width="22" height="16" rx="2" /></svg>
-  ),
-  center: (
-    <svg viewBox="0 0 36 64"><rect x="1" y="1" width="34" height="62" rx="5" /><circle cx="18" cy="30" r="6" /><path d="M8 50c2-7 18-7 20 0" /></svg>
-  ),
-  fit: (
-    <svg viewBox="0 0 36 64"><rect x="1" y="1" width="34" height="62" rx="5" /><rect x="4" y="23" width="28" height="18" rx="1.5" /></svg>
-  ),
-};
+import { LongFormIdea } from "./Projects.jsx";
 
 function Section({ n, title, icon: Icon, children, aside }) {
   return (
@@ -36,17 +20,41 @@ function Section({ n, title, icon: Icon, children, aside }) {
   );
 }
 
-export default function NewJob({ config, onCreated }) {
+// „Neu erstellen“: ein Einstieg für beide Formate – Shorts aus einem langen Video oder ein Long-Form-Video aus einer Idee.
+const KINDS = [
+  { id: "shorts", icon: Smartphone, title: "Shorts aus einem langen Video", text: "Video von der Platte, hochladen oder YouTube-Link. Cadence transkribiert, findet die besten Stellen und schneidet Hochformat-Clips." },
+  { id: "long", icon: Film, title: "Long-Form-Video", text: "Von der Idee zum fertig geschnittenen YouTube-Video: Skript schreiben lassen, selbst aufnehmen oder die KI-Stimme sprechen lassen." },
+];
+
+export default function NewJob({ config, query, onCreated }) {
+  const kind = query?.art === "long" ? "long" : "shorts";
+  return (
+    <div className="page narrow">
+      <header className="page-head">
+        <h1>Neu erstellen</h1>
+        <p className="muted">Was soll entstehen? Danach geht es im Clip-Studio bzw. in der Projektansicht weiter bis zur Veröffentlichung.</p>
+      </header>
+      <div className="kind-cards">
+        {KINDS.map(({ id, icon: Icon, title, text }) => (
+          <a key={id} className={`kind-card ${kind === id ? "on" : ""}`} href={`#/neu?art=${id}`}>
+            <span className="kind-icon"><Icon size={20} /></span>
+            <span><strong>{title}</strong><span className="muted small block">{text}</span></span>
+          </a>
+        ))}
+      </div>
+      {kind === "long" ? <LongFormIdea /> : <ShortsForm config={config} onCreated={onCreated} />}
+    </div>
+  );
+}
+
+function ShortsForm({ config, onCreated }) {
   const d = config.defaults;
   const [source, setSource] = useSessionState("newjob:source", "pc");
   const [video, setVideo] = useSessionState("newjob:video", "");
-  const [layout, setLayout] = useSessionState("newjob:layout", d.layout);
   const [backend, setBackend] = useSessionState("newjob:backend", d.backend);
   const [count, setCount] = useSessionState("newjob:count", d.count);
   const [whisper, setWhisper] = useState(d.whisper);
-  const [autoRender, setAutoRender] = useSessionState("newjob:autoRender", d.auto_render);
   const [advanced, setAdvanced] = useState(false);
-  const [facecam, setFacecam] = useState("");
   const [upload, setUpload] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -55,17 +63,6 @@ export default function NewJob({ config, onCreated }) {
   const [tracks, setTracks] = useState([]);
   const [analysisTrack, setAnalysisTrack] = useState("auto");
   const [renderTrack, setRenderTrack] = useState("auto");
-  const [styles, setStyles] = useState({ styles: [] });
-  const [styleId, setStyleId] = useSessionState("newjob:style", "standard");
-  const [masks, setMasks] = useState([]);
-  const [maskId, setMaskId] = useSessionState("newjob:mask", null);
-  const [retention, setRetention] = useState({ hook_text: false, teaser: false, jumpcuts: true, progress_bar: false, motion: false, socials: false, animation: "" });
-  useEffect(() => {
-    api.styles().then(setStyles).catch(() => {});
-    api.masks().then(setMasks).catch(() => {});
-    api.accounts().then((a) => setRetention((r) => ({ ...r, ...Object.fromEntries(["hook_text", "teaser", "jumpcuts", "progress_bar", "motion"].map((k) => [k, a.settings.shorts[k]])), socials: a.settings.shorts.socials_on, hasSocials: Object.values(a.settings.shorts.socials).some((v) => v.trim()) }))).catch(() => {});
-  }, []);
-  const toggle = (k) => setRetention((r) => ({ ...r, [k]: !r[k] }));
 
   // Tonspuren der gewählten Datei abfragen (OBS-Aufnahmen haben oft mehrere)
   useEffect(() => {
@@ -94,23 +91,14 @@ export default function NewJob({ config, onCreated }) {
 
   const submit = async () => {
     setError(null);
-    let fc = null;
-    if (layout === "gaming" && facecam.trim()) {
-      fc = facecam.split(",").map((x) => parseFloat(x.trim()));
-      if (fc.length !== 4 || fc.some((v) => Number.isNaN(v) || v < 0 || v > 1)) {
-        setError("Facecam-Bereich bitte als x,y,Breite,Höhe mit Werten zwischen 0 und 1 angeben.");
-        return;
-      }
-    }
     setBusy(true);
     try {
       const job = await api.createJob({
-        video, layout, backend, count: Number(count), whisper, auto_render: autoRender, facecam: fc,
-        mask_id: layout === "mask" ? maskId : null,
+        // Schritt 1: nur die besten Stellen finden. Startformat „Facecam oben, Spiel unten“; Maske, Untertitel,
+        // Schnitt und Extras stellst du danach im Clip-Studio mit Live-Vorschau ein.
+        video, layout: "gaming", backend, count: Number(count), whisper, auto_render: false,
         analysis_track: tracks.length > 1 ? trackValue(analysisTrack) : null,
         render_track: tracks.length > 1 ? trackValue(renderTrack) : null,
-        style_id: styleId,
-        shorts_opts: { ...retention, hasSocials: undefined },
       });
       clearSessionState("newjob:");
       onCreated(job);
@@ -124,11 +112,7 @@ export default function NewJob({ config, onCreated }) {
   const fileName = video ? video.split(/[\\/]/).pop() : "";
 
   return (
-    <div className="page narrow">
-      <header className="page-head">
-        <h1>Neues Video</h1>
-        <p className="muted">Wähle ein langes Video und den Stil. Cadence transkribiert, findet die besten Stellen und schneidet daraus Shorts.</p>
-      </header>
+    <>
 
       <Section n={1} title="Video auswählen">
         <div className="segmented wide">
@@ -206,28 +190,7 @@ export default function NewJob({ config, onCreated }) {
         )}
       </Section>
 
-      <Section n={2} title="Layout">
-        <div className="layout-grid">
-          {config.layouts.map((l) => (
-            <button key={l.id} className={`layout-option ${layout === l.id ? "active" : ""}`} onClick={() => setLayout(l.id)}>
-              <span className="layout-icon">{LAYOUT_ICONS[l.id]}</span>
-              <span className="layout-label">{l.label}</span>
-              <span className="muted small">{l.hint}</span>
-            </button>
-          ))}
-          <div className="layout-group-label">Eigene Masken</div>
-          {masks.map((m) => (
-            <button key={m.id} className={`layout-option ${layout === "mask" && maskId === m.id ? "active" : ""}`} onClick={() => { setLayout("mask"); setMaskId(m.id); }} title={m.notiz || m.name}>
-              <span className="layout-icon"><MaskIcon mask={m} /></span>
-              <span className="layout-label">{m.name}</span>
-              <span className="muted small">{m.layers.filter((l) => l.type === "crop").length} Ausschnitte</span>
-            </button>
-          ))}
-          <a className="layout-option add" href="#/masken"><Plus size={18} /><span className="layout-label">Maske bauen</span><span className="muted small">im Masken-Editor</span></a>
-        </div>
-      </Section>
-
-      <Section n={3} title="Einstellungen" icon={Settings2}>
+      <Section n={2} title="Clip-Suche" icon={Settings2}>
         <div className="form-grid">
           <label className="field">
             <span>KI für die Clip-Auswahl</span>
@@ -241,14 +204,6 @@ export default function NewJob({ config, onCreated }) {
             </select>
           </label>
           <label className="field">
-            <span>Stil</span>
-            <select value={styleId} onChange={(e) => setStyleId(e.target.value)}>
-              <option value="standard">Standard{styles.defaults?.shorts ? ` (${styles.styles.find((x) => x.id === styles.defaults.shorts)?.name || ""})` : " (keiner)"}</option>
-              {styles.styles.filter((x) => (x.profile || Object.keys(x.aspekte || {}).length || x.schnitt_manuell) && x.format !== "long").map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-              <option value="keiner">Kein Stilprofil</option>
-            </select>
-          </label>
-          <label className="field">
             <span>Anzahl Clips</span>
             <div className="range">
               <input type="range" min="1" max="20" value={count} onChange={(e) => setCount(e.target.value)} />
@@ -256,36 +211,8 @@ export default function NewJob({ config, onCreated }) {
             </div>
           </label>
         </div>
-        <div className="retention-box">
-          <div className="retention-head"><Zap size={15} /><strong>Retention</strong><span className="muted small">damit niemand weiterwischt</span></div>
-          <div className="retention-grid">
-            {[
-              ["motion", "Motion Graphics", "Kernaussage groß über unscharfem Bild, Zähler-Karte, Wörter umkreisen – von der KI vorgeschlagen, im Storyboard änderbar"],
-              ["hook_text", "Hook-Text automatisch", "Aus: Hook-Text pro Clip im Storyboard selbst setzen"],
-              ["teaser", "Einstieg automatisch", "Aus: Einstieg (Satz vorneweg) pro Clip im Storyboard selbst wählen"],
-              ["jumpcuts", "Jump-Cuts", "Nur echte Sprechpausen herausschneiden"],
-              ["progress_bar", "Fortschrittsbalken", "Zeigt, wie viel noch kommt"],
-              ["socials", "Socials am Ende", retention.hasSocials ? "Deine Kanäle einblenden (Konten → Shorts)" : "Erst unter Konten → Shorts eintragen"],
-            ].map(([k, label, hint]) => (
-              <label key={k} className="switch-row compact">
-                <input type="checkbox" className="switch" checked={!!retention[k]} onChange={() => toggle(k)} />
-                <span><strong>{label}</strong><span className="muted small block">{hint}</span></span>
-              </label>
-            ))}
-          </div>
-          <label className="field"><span>Untertitel-Animation</span>
-            <select value={retention.animation} onChange={(e) => setRetention({ ...retention, animation: e.target.value })}>
-              <option value="">Standard (Konten → Shorts)</option>
-              {ANIMATIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select></label>
-        </div>
-        <label className="switch-row">
-          <input type="checkbox" className="switch" checked={!autoRender} onChange={(e) => setAutoRender(!e.target.checked)} />
-          <span>
-            <strong>Erst Storyboard, dann rendern</strong>
-            <span className="muted small block">Empfohlen: Nach den KI-Vorschlägen siehst du pro Clip, wie geschnitten wird (Einstellungen, Schnitte, Zooms, Hook) und renderst nur, was passt. Aus: alle Clips sofort rendern.</span>
-          </span>
-        </label>
+        <p className="muted small">Die KI sucht nur die besten Stellen (Startformat: Facecam oben, Spiel unten). Maske, Untertitel, Jump-Cuts,
+          B-Roll und Extras stellst du danach im <strong>Clip-Studio</strong> ein – mit Live-Vorschau, bevor gerendert wird.</p>
         <button className="link" onClick={() => setAdvanced(!advanced)}>
           {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Erweitert
         </button>
@@ -299,12 +226,6 @@ export default function NewJob({ config, onCreated }) {
                 ))}
               </select>
             </label>
-            {layout === "gaming" && (
-              <label className="field">
-                <span>Facecam-Bereich (optional)</span>
-                <input placeholder="automatisch – oder x,y,b,h z. B. 0.74,0,0.26,0.3" value={facecam} onChange={(e) => setFacecam(e.target.value)} />
-              </label>
-            )}
           </div>
         )}
       </Section>
@@ -313,9 +234,9 @@ export default function NewJob({ config, onCreated }) {
       <div className="submit-bar">
         <span className="muted small">{video ? `Bereit: ${fileName}` : "Wähle zuerst ein Video aus."}</span>
         <button className="btn primary lg" disabled={!video || busy} onClick={submit}>
-          <Rocket size={18} />{busy ? "Starte …" : "Cadence starten"}
+          <Rocket size={18} />{busy ? "Starte …" : "Beste Stellen finden"}
         </button>
       </div>
-    </div>
+    </>
   );
 }

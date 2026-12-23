@@ -71,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--port", type=int, default=8000)
     w.add_argument("--host", default="127.0.0.1", help="127.0.0.1 = nur dieser PC")
     w.add_argument("--browser", action="store_true", help="Browser automatisch öffnen")
+    w.add_argument("--test", action="store_true", help="Test-Server neben dem echten Cadence: kein Planer, keine Job-Wiederherstellung")
 
     a = p.parse_args(argv)
     if a.cmd == "web":
@@ -79,8 +80,12 @@ def main(argv: list[str] | None = None) -> int:
 
         import uvicorn
 
+        if a.test:
+            import os
+            os.environ["CADENCE_TESTSERVER"] = "1"
+            config.TEST_SERVER = True
         url = f"http://{'localhost' if a.host in ('127.0.0.1', '0.0.0.0') else a.host}:{a.port}"
-        print(f"Cadence läuft auf {url}  (beenden mit Strg+C)")
+        print(f"Cadence läuft auf {url}{'  [TEST-SERVER: kein Planer]' if a.test else ''}  (beenden mit Strg+C)")
         if a.browser:
             threading.Timer(1.5, lambda: webbrowser.open(url)).start()
         uvicorn.run(f"{__package__}.api:app", host=a.host, port=a.port, log_level="warning")

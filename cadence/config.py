@@ -10,6 +10,12 @@ from functools import lru_cache
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# Test-Server (python -m cadence web --test): läuft neben dem echten Cadence auf denselben Daten.
+# Er startet keinen Planer (sonst könnten zwei Server denselben Post hochladen) und markiert beim Start keine
+# laufenden Jobs/Projekte als „unterbrochen“ (die gehören dem echten Server).
+TEST_SERVER = os.environ.get("CADENCE_TESTSERVER") == "1"
+
 DATA_DIR = Path(os.environ.get("CF_DATA_DIR", PROJECT_ROOT / "data"))
 JOBS_DIR = Path(os.environ.get("CF_JOBS_DIR", DATA_DIR / "jobs"))
 

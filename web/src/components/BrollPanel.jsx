@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ExternalLink, Film, FolderOpen, Loader2, Plus, Sparkles, Trash2, Volume2, VolumeX, X } from "lucide-react";
+import { Check, ExternalLink, Film, FolderOpen, Loader2, Plus, Search, Sparkles, Trash2, Volume2, VolumeX, X } from "lucide-react";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
+import BrollYouTube, { MAX_DUR } from "./BrollYouTube.jsx";
 import FileBrowser from "./FileBrowser.jsx";
 import { Box, frameUrl, snapper } from "./Masks.jsx";
 
-// B-Roll im Storyboard: kurze Einblendungen (z. B. Gameplay-Szenen) an Textstellen des Clips.
+// B-Roll im Clip-Studio: kurze Einblendungen (z. B. Gameplay-Szenen) an Textstellen des Clips.
 // Datenmodell siehe cadence/broll.py. Die Stelle hängt an der Quellzeit (Textstelle), nicht an der Short-Zeit.
 
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -17,24 +18,17 @@ const PRESETS = [
   ["Bild-in-Bild", [0.05, 0.56, 0.9, 0.28], "contain"],
 ];
 
-// Quellzeit → Zeit im fertigen Short (wie broll.out_time im Backend), aus den Einstellungen des Storyboards
-export function outTime(at, shots) {
-  const main = (shots || []).filter((s) => s.src === "main");
+// Quellzeit → Zeit im fertigen Short (wie broll.out_time im Backend), aus der Zeitachse der Live-Vorschau
+export function outTime(at, pieces) {
+  const main = (pieces || []).filter((s) => s.src === "main");
   for (const s of main) {
-    if (at >= s.start - 0.05 && at < s.end) return s.out_start + Math.max(0, at - s.start);
-    if (at < s.start) return s.out_start;
+    if (at >= s.start - 0.05 && at < s.end) return s.o0 + Math.max(0, at - s.start);
+    if (at < s.start) return s.o0;
   }
   return null;
 }
 
-export function brollRanges(clip, shots) {
-  return (clip.broll || []).filter((b) => b.status === "aktiv" && b.file).map((b) => {
-    const t0 = outTime(b.at, shots);
-    return t0 == null ? null : { ...b, t0, t1: t0 + b.dur };
-  }).filter(Boolean);
-}
-
-export default function BrollPanel({ job, clip, shots, total, locked, onSaved }) {
+export default function BrollPanel({ job, clip, pieces, total, locked, onSaved }) {
   const [items, setItems] = useState(clip.broll || []);
   const [open, setOpen] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -106,7 +100,7 @@ export default function BrollPanel({ job, clip, shots, total, locked, onSaved })
       <div className="broll-list">
         {items.map((b) => (
           <BrollItem key={b.id} b={b} open={open === b.id} onToggle={() => setOpen(open === b.id ? null : b.id)}
-            t0={outTime(b.at, shots)} total={total} loadWords={loadWords} words={words}
+            t0={outTime(b.at, pieces)} total={total} loadWords={loadWords} words={words}
             onPatch={(p, persist, ok) => patch(b.id, p, persist, ok)} onSave={() => save(items)}
             onDelete={() => save(items.filter((x) => x.id !== b.id), "Einblendung entfernt")} />
         ))}
@@ -123,6 +117,7 @@ function anchorFrom(words, w) {
 
 function BrollItem({ b, open, onToggle, t0, total, loadWords, words, onPatch, onSave, onDelete }) {
   const [pick, setPick] = useState(false);
+  const [yt, setYt] = useState(false);
   const [info, setInfo] = useState(null);
   const [srcT, setSrcT] = useState(b.src_start);
   const canvas = useRef(null);
@@ -133,7 +128,7 @@ function BrollItem({ b, open, onToggle, t0, total, loadWords, words, onPatch, on
     if (b.file && open) api.maskSourceInfo(b.file).then(setInfo).catch(() => setInfo(null));
   }, [b.file, open]);
   useEffect(() => { if (open) loadWords(); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-  // gewähltes Startwort in der Wortliste sichtbar machen (nur die Liste scrollen, nicht das Storyboard)
+  // gewähltes Startwort in der Wortliste sichtbar machen (nur die Liste scrollen, nicht das Studio)
   useEffect(() => {
     const box = wordBox.current, on = box?.querySelector(".broll-word.on");
     if (box && on) box.scrollTop = on.offsetTop - box.offsetTop - 30;
@@ -150,7 +145,7 @@ function BrollItem({ b, open, onToggle, t0, total, loadWords, words, onPatch, on
       <div className="broll-row" onClick={onToggle}>
         <div className="broll-thumb">{thumb ? <img src={frameUrl(b.file, b.src_start)} alt="" /> : <Film size={16} />}</div>
         <div className="broll-text">
-          <strong className="ellipsis">{b.spiel ? `${b.spiel}${b.szene ? ` – ${b.szene}` : ""}` : fname(b.file) || "Neue Einblendung"}</strong>
+          <strong className="ellipsis">{b.spiel ? `${b.spiel}${b.szene ? ` – ${b.szene}` : ""}` : b.quelle_titel || fname(b.file) || "Neue Einblendung"}</strong>
           <span className="muted small ellipsis">
             ab „{b.anchor || "…"}“ · {t0 != null ? `bei ${fmt(t0)} im Short` : "außerhalb des Clips"} · {b.dur.toString().replace(".", ",")} s · {b.volume > 0 ? `Ton ${Math.round(b.volume * 100)} %` : "stumm"}
           </span>
@@ -165,16 +160,20 @@ function BrollItem({ b, open, onToggle, t0, total, loadWords, words, onPatch, on
           <div className="broll-grid">
             <div className="broll-col">
               <div className="field"><span>Material</span>
-                <div className="mg-row">
-                  <button className="btn sm" onClick={() => setPick(true)}><FolderOpen size={13} />{b.file ? "Andere Datei" : "Video wählen"}</button>
-                  {b.file && <span className="chip-soft ellipsis" title={b.file}>{fname(b.file)}</span>}
-                  {b.suche && (
-                    <a className="btn sm ghost" href={`https://www.youtube.com/results?search_query=${encodeURIComponent(b.suche)}`} target="_blank" rel="noreferrer" title={b.suche}>
-                      <ExternalLink size={13} />Auf YouTube suchen
-                    </a>
-                  )}
+                <div className="broll-material">
+                  <button className="btn sm" onClick={() => setPick(true)}><FolderOpen size={13} />{b.file ? "Andere Datei" : "Video von der Platte"}</button>
+                  <button className="btn sm" onClick={() => setYt(true)} title="Auf YouTube suchen, Stelle wählen, nur diesen Abschnitt laden"><Search size={13} />Auf YouTube suchen</button>
                 </div>
-                {b.suche && <span className="muted small">Suchbegriff: {b.suche}</span>}
+                {b.quelle_url ? (
+                  <span className="muted small ellipsis" title={b.quelle_titel}>
+                    Quelle: <a href={`${b.quelle_url}&t=${Math.floor(b.quelle_start || 0)}s`} target="_blank" rel="noreferrer">{b.quelle_kanal || "YouTube"} – {b.quelle_titel} <ExternalLink size={11} className="inline-ico" /></a> ab {fmt(b.quelle_start || 0)}
+                  </span>
+                ) : (
+                  <>
+                    {b.file && <span className="muted small ellipsis" title={b.file}>Datei: {fname(b.file)}</span>}
+                    {b.suche && <span className="muted small">Suchbegriff: {b.suche}</span>}
+                  </>
+                )}
               </div>
               {b.file && (
                 <div className="field"><span>Szene im Video <em>– Startpunkt {fmt(srcT)}{info ? ` / ${fmt(info.duration)}` : ""}</em></span>
@@ -185,11 +184,11 @@ function BrollItem({ b, open, onToggle, t0, total, loadWords, words, onPatch, on
                   </div>
                 </div>
               )}
-              <div className="mg-row">
-                <label className="field" style={{ width: 120 }}><span>Länge (s)</span>
-                  <input type="number" min="0.5" max="60" step="0.5" value={b.dur} onChange={(e) => onPatch({ dur: +e.target.value }, false)} onBlur={onSave} /></label>
+              <div className="broll-fields">
+                <label className="field" style={{ width: 100 }}><span>Länge (s)</span>
+                  <input type="number" min="0.5" max={MAX_DUR} step="0.5" value={b.dur} onChange={(e) => onPatch({ dur: +e.target.value }, false)} onBlur={onSave} /></label>
                 <label className="field grow"><span>Ton <em>{b.volume > 0 ? `${Math.round(b.volume * 100)} %` : "stumm"}</em></span>
-                  <div className="mg-row">
+                  <div className="ton-row">
                     <button className="icon-btn sm" onClick={() => onPatch({ volume: b.volume > 0 ? 0 : 0.2 })} title={b.volume > 0 ? "Stumm" : "Ton an"}>{b.volume > 0 ? <Volume2 size={14} /> : <VolumeX size={14} />}</button>
                     <input type="range" min="0" max="1" step="0.05" value={b.volume} className="grow" onChange={(e) => onPatch({ volume: +e.target.value }, false)} onPointerUp={onSave} onKeyUp={onSave} />
                   </div>
@@ -238,6 +237,11 @@ function BrollItem({ b, open, onToggle, t0, total, loadWords, words, onPatch, on
         </div>
       )}
 
+      {yt && (
+        <BrollYouTube b={b} onClose={() => setYt(false)}
+          onDone={(p) => { onPatch({ ...p, status: b.grund ? b.status : "aktiv" }, true, b.grund ? "Abschnitt geladen – prüfen und übernehmen" : "Abschnitt geladen und eingesetzt"); setYt(false); }} />
+      )}
+
       {pick && (
         <div className="modal-backdrop" onClick={(e) => { e.stopPropagation(); setPick(false); }}>
           <div className="modal publish" onClick={(e) => e.stopPropagation()}>
@@ -245,7 +249,7 @@ function BrollItem({ b, open, onToggle, t0, total, loadWords, words, onPatch, on
               <div><strong>B-Roll-Video wählen</strong><div className="muted small">{b.suche ? `Gesucht: ${b.suche}` : "Video von diesem PC – wird nicht kopiert."}</div></div>
               <button className="icon-btn" onClick={() => setPick(false)} title="Schließen"><X size={16} /></button>
             </div>
-            <FileBrowser selected={b.file} onSelect={(p) => { onPatch({ file: p, src_start: 0, status: b.grund ? b.status : "aktiv" }, true, b.grund ? "Material gesetzt – prüfen und übernehmen" : "Material gesetzt"); setPick(false); }} />
+            <FileBrowser selected={b.file} onSelect={(p) => { onPatch({ file: p, src_start: 0, status: b.grund ? b.status : "aktiv", quelle_url: "", quelle_titel: "", quelle_kanal: "", quelle_start: 0 }, true, b.grund ? "Material gesetzt – prüfen und übernehmen" : "Material gesetzt"); setPick(false); }} />
           </div>
         </div>
       )}

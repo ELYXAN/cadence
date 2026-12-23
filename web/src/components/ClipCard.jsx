@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { Check, Clapperboard, Pencil, RotateCcw, Send, Undo2, X } from "lucide-react";
+import { Check, Clapperboard, PanelsTopLeft, RotateCcw, Send, Undo2, X } from "lucide-react";
 import { fileUrl, formatTime } from "../api.js";
 import { thumbUrl } from "./Sidebar.jsx";
 import { ClipBadge, EnergyMeter, PlatformIcon } from "./Status.jsx";
 
-// Kompakte Karte im Raster: Vorschau, Kennzahlen, Schnellaktionen. Bearbeiten → Seitenpanel.
-export default function ClipCard({ job, clip, posts = [], onEdit, onStoryboard, onPublish, onStatus }) {
+// Kompakte Karte im Raster: Vorschau, Kennzahlen, schnelles Freigeben/Verwerfen. Alles Weitere im Clip-Studio (onOpen).
+export default function ClipCard({ job, clip, posts = [], onOpen, onPublish, onStatus }) {
   const [playing, setPlaying] = useState(false);
   const approved = clip.status === "freigegeben";
   const rejected = clip.status === "verworfen";
@@ -32,8 +32,8 @@ export default function ClipCard({ job, clip, posts = [], onEdit, onStoryboard, 
             </button>
           )
         ) : (
-          <button className="clip-placeholder" onClick={onStoryboard || onEdit}>
-            <span className="clip-placeholder-inner"><Clapperboard size={22} /><strong>Storyboard ansehen</strong><span>noch nicht gerendert</span></span>
+          <button className="clip-placeholder" onClick={() => onOpen()}>
+            <span className="clip-placeholder-inner"><Clapperboard size={22} /><strong>Im Studio öffnen</strong><span>noch nicht gerendert – Live-Vorschau ansehen</span></span>
           </button>
         )}
         {!playing && (
@@ -46,7 +46,7 @@ export default function ClipCard({ job, clip, posts = [], onEdit, onStoryboard, 
       </div>
 
       <div className="clip-info">
-        <button className="clip-title" onClick={onEdit} title="Bearbeiten">{clip.title}</button>
+        <button className="clip-title" onClick={() => onOpen()} title="Im Clip-Studio öffnen">{clip.title}</button>
         {clip.hook && <p className="clip-hook">„{clip.hook}“</p>}
         <div className="clip-meta">
           <span>{formatTime(clip.start)}</span>
@@ -81,8 +81,7 @@ export default function ClipCard({ job, clip, posts = [], onEdit, onStoryboard, 
             <button className="icon-btn" title="Verwerfen" onClick={() => onStatus("verworfen", "Clip verworfen")}><X size={15} /></button>
           </>
         )}
-        {onStoryboard && !rejected && <button className="icon-btn" title="Storyboard – so wird geschnitten" onClick={onStoryboard}><Clapperboard size={15} /></button>}
-        <button className="icon-btn" title="Bearbeiten" onClick={onEdit}><Pencil size={15} /></button>
+        <button className="btn sm" title="Im Clip-Studio öffnen: Zuschnitt, Layout, Untertitel, B-Roll, Feinschliff, Rendern" onClick={() => onOpen()}><PanelsTopLeft size={15} />Öffnen</button>
       </div>
     </article>
   );

@@ -1,23 +1,39 @@
-import { CalendarClock, Clapperboard, LayoutDashboard, Library, Link2, Palette, Plus, SquareDashed } from "lucide-react";
+import { CalendarClock, Clapperboard, LayoutDashboard, Library, Palette, PanelsTopLeft, Plus, Settings, SquareDashed } from "lucide-react";
 import { go } from "../router.js";
 import Logo from "./Logo.jsx";
-import { Progress, isRunning, jobTone } from "./Status.jsx";
+import { isRunning } from "./Status.jsx";
 
 export const thumbUrl = (jobId, clipId) =>
   `/api/jobs/${encodeURIComponent(jobId)}/thumb${clipId != null ? `?clip=${clipId}` : ""}`;
 
-const NAV = [
+// Navigation nach Arbeitsablauf (decisions/2026-12-19-app-struktur-studio):
+// Produktion oben, Gestaltung (Look-Bausteine) darunter, Einstellungen unten.
+const MAIN = [
   { view: "home", href: "#/", label: "Übersicht", icon: LayoutDashboard },
-  { view: "projects", href: "#/longform", label: "Long-Form", icon: Clapperboard, also: ["project"] },
-  { view: "references", href: "#/referenzen", label: "Referenzen", icon: Library, also: ["reference"] },
+  { view: "videos", href: "#/videos", label: "Videos", icon: Clapperboard, also: ["job", "project"] },
+  { view: "studio", href: "#/studio", label: "Clip-Studio", icon: PanelsTopLeft, also: ["studio-entry"] },
+  { view: "plan", href: "#/plan", label: "Planung", icon: CalendarClock },
+];
+const DESIGN = [
   { view: "styles", href: "#/stil", label: "Stile", icon: Palette },
   { view: "masks", href: "#/masken", label: "Masken", icon: SquareDashed },
-  { view: "plan", href: "#/plan", label: "Planung", icon: CalendarClock },
-  { view: "accounts", href: "#/konten", label: "Konten", icon: Link2 },
+  { view: "references", href: "#/referenzen", label: "Referenzen", icon: Library, also: ["reference"] },
 ];
 
+function NavItem({ item, route, badge }) {
+  const { view, href, label, icon: Icon, also = [] } = item;
+  return (
+    <a href={href} className={`nav-item ${route.view === view || also.includes(route.view) ? "active" : ""}`}>
+      <Icon size={17} />
+      {label}
+      {badge}
+    </a>
+  );
+}
+
 export default function Sidebar({ jobs, route }) {
-  const activeId = route.view === "job" ? route.id : null;
+  const running = jobs.filter((j) => isRunning(j.status)).length;
+  const open = jobs.reduce((n, j) => n + (isRunning(j.status) ? 0 : j.open_count || 0), 0);
   return (
     <aside className="sidebar">
       <a className="brand" href="#/">
@@ -28,46 +44,25 @@ export default function Sidebar({ jobs, route }) {
         </span>
       </a>
 
-      <button className="btn block side-cta" onClick={() => go("/neu")}>
-        <Plus size={15} /> Neues Video
+      <button className={`btn block side-cta ${route.view === "new" ? "active" : ""}`} onClick={() => go("/neu")}>
+        <Plus size={15} /> Neu erstellen
       </button>
 
       <nav className="nav">
-        {NAV.map(({ view, href, label, icon: Icon, also = [] }) => (
-          <a key={view} href={href} className={`nav-item ${route.view === view || also.includes(route.view) ? "active" : ""}`}>
-            <Icon size={17} />
-            {label}
-          </a>
+        {MAIN.map((item) => (
+          <NavItem key={item.view} item={item} route={route}
+            badge={item.view === "videos" ? (running > 0 && <span className="nav-badge busy" title={`${running} in Arbeit`}>{running}</span>)
+              : item.view === "studio" ? (open > 0 && <span className="nav-badge" title={`${open} Clips warten auf Freigabe`}>{open}</span>) : null} />
         ))}
       </nav>
 
-      <div className="side-label">
-        Shorts-Jobs <span className="count">{jobs.length}</span>
-      </div>
-      <nav className="job-list">
-        {jobs.length === 0 && <div className="empty-small">Noch keine Jobs. Starte mit „Neues Video“.</div>}
-        {jobs.map((j) => (
-          <a key={j.id} href={`#/job/${encodeURIComponent(j.id)}`} className={`job-item ${j.id === activeId ? "active" : ""}`} title={j.name}>
-            <span className="job-thumb">
-              <img src={thumbUrl(j.id)} alt="" loading="lazy" onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
-              <span className={`status-dot ${jobTone(j.status)} ${isRunning(j.status) ? "pulse" : ""}`} />
-            </span>
-            <span className="job-item-text">
-              <span className="job-item-name">{j.name}</span>
-              <span className="job-item-meta">
-                {isRunning(j.status) ? (
-                  <Progress value={j.progress} slim />
-                ) : j.clip_count > 0 ? (
-                  <>
-                    {j.clip_count} Clips · <span className={j.approved_count ? "ok-text" : ""}>{j.approved_count} frei</span>
-                  </>
-                ) : (
-                  j.status
-                )}
-              </span>
-            </span>
-          </a>
-        ))}
+      <div className="side-label">Gestaltung</div>
+      <nav className="nav">
+        {DESIGN.map((item) => <NavItem key={item.view} item={item} route={route} />)}
+      </nav>
+
+      <nav className="nav side-bottom">
+        <NavItem item={{ view: "settings", href: "#/einstellungen", label: "Einstellungen", icon: Settings }} route={route} />
       </nav>
     </aside>
   );

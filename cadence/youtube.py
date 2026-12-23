@@ -3,7 +3,7 @@
 Einrichtung (einmalig, siehe docs/EINRICHTUNG.md):
   Google-Cloud-Projekt → YouTube Data API v3 aktivieren → OAuth-Zustimmungsbildschirm (extern,
   dich selbst als Testnutzer) → OAuth-Client vom Typ „Desktop-App“ → JSON herunterladen und in der
-  Weboberfläche unter „Konten“ hochladen.
+  Weboberfläche unter „Einstellungen → YouTube“ hochladen.
 
 Wichtig: Solange die Google-App im Status „Testing“ ist, läuft der Login nach 7 Tagen ab. Dann in der
 Oberfläche einfach erneut auf „Verbinden“ klicken.
@@ -151,7 +151,7 @@ def credentials():
             creds.refresh(Request())
         except RefreshError:
             raise NeedsLogin("Der YouTube-Login ist abgelaufen (bei Google-Apps im Testmodus nach 7 Tagen). "
-                             "Bitte unter „Konten“ erneut verbinden.")
+                             "Bitte unter „Einstellungen → YouTube“ erneut verbinden.")
         accounts.write_json(path, json.loads(creds.to_json()))
     return creds
 
@@ -244,7 +244,7 @@ def set_publish_at(video_id: str, publish_at: datetime | None) -> None:
 
     if not can_manage():
         raise NeedsLogin("Für geplante YouTube-Videos braucht Cadence eine erweiterte Berechtigung. "
-                         "Bitte unter „Konten“ YouTube einmal neu verbinden.")
+                         "Bitte unter „Einstellungen → YouTube“ YouTube einmal neu verbinden.")
     yt = _client()
     try:
         items = yt.videos().list(part="status", id=video_id).execute().get("items", [])

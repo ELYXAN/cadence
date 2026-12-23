@@ -146,7 +146,7 @@ export default function Planning({ jobs }) {
         </div>
         <div className="muted small">
           Jeder freigegebene, noch nicht geplante Clip bekommt den nächsten freien Termin. {approvedTotal} Clip(s) sind insgesamt freigegeben.
-          {notConnected.length > 0 && <span className="warn-text"> Noch nicht verbunden: {notConnected.map((p) => (p === "youtube" ? "YouTube" : "TikTok")).join(", ")}. Die Termine werden angelegt, schlagen aber fehl, bis du unter „Konten“ verbindest.</span>}
+          {notConnected.length > 0 && <span className="warn-text"> Noch nicht verbunden: {notConnected.map((p) => (p === "youtube" ? "YouTube" : "TikTok")).join(", ")}. Die Termine werden angelegt, schlagen aber fehl, bis du sie unter „Einstellungen“ verbindest.</span>}
         </div>
       </section>}
 
