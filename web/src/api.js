@@ -135,6 +135,7 @@ export const api = {
   regenerateScript: (id) => request("POST", `/api/projects/${id}/script`),
   produceProject: (id) => request("POST", `/api/projects/${id}/produce`),
   planScenes: (id) => request("POST", `/api/projects/${id}/scenes`),
+  autoProject: (id) => request("POST", `/api/projects/${id}/auto`, { freigabe: true }),
   matchScenes: (id) => request("POST", `/api/projects/${id}/scenes/match`),
   updateScene: (id, sid, patch) => request("PATCH", `/api/projects/${id}/scenes/${sid}`, patch),
   studio: (id) => request("GET", `/api/projects/${id}/studio`),

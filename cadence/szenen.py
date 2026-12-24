@@ -392,7 +392,7 @@ def shots(placed: list[dict], total: float, timeline: list[dict] | None, broll: 
         n = f1 - f0
         if n <= 0:
             continue
-        if s["typ"] != "kamera" and has_material(s):
+        if (s["typ"] != "kamera" or not timeline) and has_material(s):  # Kamera-Szene ohne Aufnahme: Ersatzbild (material.py)
             if s["typ"] == "bild":
                 out.append({"kind": "bild", "file": s["file"], "frames": n, "rein": turn % 2 == 0})
                 turn += 1

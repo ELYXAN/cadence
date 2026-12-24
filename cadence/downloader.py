@@ -118,6 +118,13 @@ class DownloadManager:
         threading.Thread(target=self._run_section, args=(item,), daemon=True).start()
         return dict(item)
 
+    def section(self, url: str, start: float, end: float) -> dict:
+        """Abschnitt laden und darauf warten (für die automatische Materialsuche)."""
+        item = {"id": uuid.uuid4().hex[:10], "url": _check_url(url), "status": "läuft", "progress": 0.0, "eta": None, "title": None,
+                "channel": None, "path": None, "error": None, "start": max(0.0, float(start)), "end": float(end)}
+        self._run_section(item)
+        return item
+
     def _run_section(self, item: dict) -> None:
         import yt_dlp
 

@@ -1302,6 +1302,22 @@ def grafik_file(name: str):
     return FileResponse(grafik.FILES[name], headers={"Cache-Control": "no-cache"})
 
 
+class AutoIn(BaseModel):
+    freigabe: bool = False   # User hat bestätigt, dass Abschnitte fremder YouTube-Videos geladen werden
+
+
+@app.post("/api/projects/{pid}/auto")
+def auto_project(pid: str, body: AutoIn):
+    """KI sucht das Material für alle offenen Szenen und rendert das Video."""
+    if not body.freigabe:
+        raise HTTPException(400, "Fremdes Material wird nur nach deiner Freigabe geladen.")
+    try:
+        projects().auto(pid)
+        return {"ok": True}
+    except ProjectError as exc:
+        raise HTTPException(400, str(exc))
+
+
 @app.post("/api/projects/{pid}/scenes/match")
 def match_project_scenes(pid: str):
     """Eigene Gameplay-Videos sichten und den Szenen zuordnen (Vorschläge)."""

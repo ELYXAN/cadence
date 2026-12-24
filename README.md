@@ -347,6 +347,7 @@ Alles landet in `data\jobs\<videoname>\`:
 | `projects.py` | Long-Form-Pipeline: Skript, Abgleich mit der Aufnahme, Schnitt, Export |
 | `szenen.py` | Long-Form-Bildregie: Szenenplan, Material zuordnen, Bildschnitt, Musik unter der Stimme, Probeschnitt |
 | `schnitt.py` | Long-Form-Studio: gemerkter Tonschnitt, Vorschau-Daten, Szenen teilen/verbinden, Endmontage in Teilen |
+| `material.py` | „KI wählt alles aus“: YouTube-Suche je Szene, Stelle per Vorschaubilder wählen (Claude), Abschnitt laden, danach rendern |
 | `grafik/` | Grafik-Einblendungen: Vorlagen (HTML + GSAP), Rendern mit HyperFrames, Zeitplan, Overlay |
 | `voices.py` / `elevenlabs.py` | KI-Stimme und Stimmklon über ElevenLabs |
 | `audio_events.py` | Audio-Modell (MIT AST, AudioSet) für Lachen und Ausrufe, optional, braucht PyTorch |
