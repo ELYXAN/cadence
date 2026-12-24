@@ -5,6 +5,9 @@ Pro Clip eine Liste `clip["broll"]`, jede Einblendung:
   src_start  – Startpunkt im B-Roll-Video (Sekunden), dur – Länge der Einblendung
   at         – Zeitpunkt im QUELLVIDEO, an dem sie beginnt (aus der Textstelle `anchor`). Quellzeit statt Zeit im
                fertigen Short: Jump-Cuts verschieben die Short-Zeitachse, die Textstelle bleibt.
+  vorab      – nur wenn sie im vorangestellten Einstieg beginnt: Sekunde im fertigen Short (dort gibt es keine
+               eigene Quellzeit), sonst None. Ohne Einstieg beginnt sie dann ganz am Anfang.
+  spur       – Ebene in der Zeitleiste (0 = unten); höhere liegen im Bild darüber. None = automatisch
   box, fit   – Platz im 9:16-Bild (relativ, wie bei Masken), "cover" füllt, "contain" passt ein
   volume     – Ton der Einblendung 0..1 (0 = stumm); wird auf Sprachlautstärke normiert und dann skaliert
   status     – "vorschlag" (KI, noch prüfen) oder "aktiv" (wird gerendert)
@@ -79,6 +82,8 @@ def clean_item(b: dict) -> dict:
         "src_start": 0.0 if image else round(max(0.0, float(b.get("src_start") or 0)), 2),
         "dur": round(min(max(float(b.get("dur") or 3), 0.5), MAX_DUR), 2),
         "at": round(max(0.0, float(b.get("at") or 0)), 2),
+        "vorab": None if b.get("vorab") is None else round(max(0.0, float(b["vorab"])), 2),
+        "spur": None if b.get("spur") is None else min(max(int(b["spur"]), 0), 19),
         "anchor": str(b.get("anchor") or "").strip()[:160],
         "box": _box(b.get("box") or [0, 0, 1, 1]),
         "fit": b.get("fit") if b.get("fit") in ("cover", "contain") else "cover",
@@ -107,8 +112,22 @@ def out_time(at: float, pmap: list[tuple[float, float, float]]) -> float | None:
     return None
 
 
+def lanes(entries: list[dict]) -> list[dict]:
+    """Ebenen festlegen: gewählte `spur` gilt, übrige kommen über alles, was sie zeitlich überlappen (Reihenfolge der
+    Liste bleibt). Danach lückenlos nummeriert und von unten nach oben sortiert."""
+    done = [e for e in entries if e["spur"] is not None]
+    for e in entries:
+        if e["spur"] is None:
+            e["spur"] = max((d["spur"] + 1 for d in done if d["t0"] < e["t1"] and e["t0"] < d["t1"]), default=0)
+            done.append(e)
+    rank = {s: i for i, s in enumerate(sorted({e["spur"] for e in entries}))}
+    for e in entries:
+        e["spur"] = rank[e["spur"]]
+    return sorted(entries, key=lambda e: e["spur"])
+
+
 def timeline(items, pmap, total: float, log=print) -> list[dict]:
-    """Aktive Einblendungen mit vorhandener Datei → [{…item, t0, t1}] auf der Short-Zeitachse."""
+    """Aktive Einblendungen mit vorhandener Datei → [{…item, t0, t1}] auf der Short-Zeitachse, unterste Ebene zuerst."""
     out = []
     for b in clean(items):
         if b["status"] != "aktiv":
@@ -116,13 +135,13 @@ def timeline(items, pmap, total: float, log=print) -> list[dict]:
         if not Path(b["file"]).is_file():
             log(f"  B-Roll fehlt: {b['file']} – wird übersprungen")
             continue
-        t0 = out_time(b["at"], pmap)
+        t0 = out_time(b["at"], pmap) if b["vorab"] is None else min(b["vorab"], pmap[0][2] if pmap else 0.0)
         if t0 is None or t0 >= total - 0.3:
             log(f"  B-Roll „{b['anchor'] or b['file']}“ liegt außerhalb des Clips – übersprungen")
             continue
         t1 = min(t0 + b["dur"], total)
         out.append({**b, "t0": round(t0, 3), "t1": round(t1, 3)})
-    return out
+    return lanes(out)
 
 
 def video_chain(entries: list[dict], src: str, out: str, first_input: int, fps: int) -> tuple[str, list[str]]:

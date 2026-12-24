@@ -15,7 +15,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import accounts, config, grafik, styles, subtitles, szenen
+from . import accounts, config, grafik, musik, styles, subtitles, szenen
 
 W, H, FPS = szenen.W, szenen.H, szenen.FPS
 MIN_WORDS = 3            # so viele Wörter braucht jede Hälfte beim Teilen
@@ -74,7 +74,8 @@ def _sig(s: dict) -> str:
 
 
 def _look_sig(p: dict) -> list:
-    return [p.get("style_id"), *(p["material"].get(k) for k in LOOK_KEYS)]
+    cues = [[c["file"], c["szenen"]] for c in musik.active(p)]
+    return [p.get("style_id"), *(p["material"].get(k) for k in LOOK_KEYS), *([cues] if cues else [])]
 
 
 def save_rendered(work: Path, p: dict, scenes: list[dict]) -> None:
@@ -112,6 +113,8 @@ def state(p: dict, d: Path, estimate) -> dict:
         "scenes": [{"id": s["id"], "t0": s["t0"], "t1": s["t1"]} for s in placed],
         "shots": shots, "chapters": chapters, "words": words if m.get("subtitles", True) else [], "graphics": items,
         "notes": [n.strip() for n in notes],
+        "music": [{"id": c["id"], "t0": c["t0"], "t1": c["t1"], "url": f"/api/projects/{p['id']}/musik/{c['id']}?v={Path(c['file']).stem}"}
+                  for c in musik.schedule(musik.active(p), placed)],
         "lengths": {f: szenen.duration(f) for f in {s["file"] for s in scenes if s["file"] and s["typ"] != "bild" and Path(s["file"]).is_file()}},
         "look": {"words": look["words"], "anim": look.get("animation") or "jump", "highlight": look.get("highlight") or "#FFE600",
                  "uppercase": bool(look.get("uppercase")), "size": subtitles._base_size(look) / H,

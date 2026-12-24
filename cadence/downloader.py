@@ -71,7 +71,17 @@ def info(url: str) -> dict:
             "max_height": heights[-1] if heights else None, "url": i.get("webpage_url") or url}
 
 
+BLOCKED = "YouTube bremst gerade die Abrufe von diesem Anschluss. Bitte in ein bis zwei Stunden noch einmal versuchen."
+
+
+def is_blocked(e: Exception) -> bool:
+    return "not a bot" in str(e) or "HTTP Error 429" in str(e)
+
+
 def _clean_error(e: Exception) -> str:
+    if is_blocked(e):
+        return BLOCKED
+
     msg = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")
     if "Private video" in msg or "Sign in" in msg:
         return "Das Video ist privat oder erfordert eine Anmeldung."

@@ -8,19 +8,20 @@ import { toast } from "../toast.js";
 import FileBrowser from "./FileBrowser.jsx";
 import { ProjectBadge, projectRunning, voiceOptions } from "./Projects.jsx";
 import { Progress } from "./Status.jsx";
-import Szenen from "./Szenen.jsx";
+import { ScriptFeedback } from "./Feedback.jsx";
+import Szenen, { buildPreview } from "./Szenen.jsx";
 
 const STEPS = [
   { id: "idee", label: "Idee", icon: Lightbulb },
   { id: "skript", label: "Skript", icon: FileText },
   { id: "material", label: "Szenen & Material", icon: Mic },
-  { id: "schnitt", label: "Schnitt", icon: Scissors },
+  { id: "schnitt", label: "Vorschau & Schnitt", icon: Scissors },
   { id: "fertig", label: "Fertig", icon: Check },
 ];
 
 function stepOf(p) {
   if (p.output && p.status === "fertig") return 4;
-  if (["stimme", "transkribiert", "schneidet", "rendert"].includes(p.status)) return 3;
+  if (["vorschau", "stimme", "transkribiert", "schneidet", "rendert"].includes(p.status)) return 3;
   if (p.script) return p.scenes?.length || p.material?.recordings?.length || p.material?.mode !== "aufnahme" ? 2 : 1;
   return 0;
 }
@@ -152,6 +153,8 @@ export default function ProjectView({ projectId, query = {} }) {
         {showLog && <pre className="log">{(p.log || []).join("\n") || "Noch keine Einträge."}</pre>}
       </section>
 
+      {script && !running && <NextStep p={p} dirty={dirty} onBuild={() => buildPreview(p, act)} />}
+
       {p.output && <OutputCard p={p} onShorts={(layout) => act(async () => { const j = await api.shortsFromProject(projectId, layout, 6); go(`/job/${encodeURIComponent(j.id)}`); }, "Shorts-Job gestartet")} />}
 
       {!script ? (
@@ -171,6 +174,7 @@ export default function ProjectView({ projectId, query = {} }) {
               <button className="btn ghost sm" disabled={running} onClick={() => act(() => api.regenerateScript(projectId), "Skript wird neu geschrieben", "Skript komplett neu schreiben lassen? Deine Änderungen gehen verloren.")}><Wand2 size={14} />Neu schreiben</button>
             </div>
             <Notes key={p.id} p={p} questions={script.offene_fragen || []} running={running} onSave={(notes) => api.updateProject(projectId, { notes }).then(load).catch((e) => toast(e.message, "bad"))} />
+            <ScriptFeedback p={p} running={running} dirty={dirty} onSent={load} />
             <label className="field"><span>Titel</span>
               <input className="title-field" value={script.titel} onChange={(e) => editScript((s) => { s.titel = e.target.value; })} /></label>
             <label className="field"><span>Hook – die ersten Sätze</span>
@@ -247,8 +251,9 @@ export default function ProjectView({ projectId, query = {} }) {
 
               <div className="field">
                 <span>Musik <em className="muted">· läuft leise unter der Stimme, in Pausen lauter</em></span>
-                <FilePicker files={m.music ? [m.music] : []} onChange={(f) => setMaterial({ music: f[f.length - 1] || null })} label={m.music ? "Andere Musik" : "Musik wählen"} icon={Music} />
-                {m.music && <MusicVolume key={m.music} value={m.music_volume ?? 0.12} onSave={(music_volume) => setMaterial({ music_volume })} />}
+                {!m.music && <label className="switch-row"><input type="checkbox" className="switch" checked={m.auto_music ?? true} onChange={(e) => setMaterial({ auto_music: e.target.checked })} /><span>KI sucht kurze Stücke auf YouTube, passend zu jeder Stelle</span></label>}
+                <FilePicker files={m.music ? [m.music] : []} onChange={(f) => setMaterial({ music: f[f.length - 1] || null })} label={m.music ? "Andere Musik" : "Eigene Musik fürs ganze Video"} icon={Music} />
+                {(m.music || (m.auto_music ?? true)) && <MusicVolume key={`${m.music}${m.music_volume}`} value={m.music_volume ?? 0.12} onSave={(music_volume) => setMaterial({ music_volume })} />}
               </div>
 
               {m.mode === "aufnahme" && <label className="switch-row"><input type="checkbox" className="switch" checked={m.zooms ?? true} onChange={(e) => setMaterial({ zooms: e.target.checked })} /><span>Leichte Zooms im Kamerabild</span></label>}
@@ -273,6 +278,27 @@ export default function ProjectView({ projectId, query = {} }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** Was ist als Nächstes dran? Skript freigeben → Vorschau mit Feedback → Stimme → rendern. */
+function NextStep({ p, dirty, onBuild }) {
+  const m = p.material;
+  const ready = p.scenes?.length > 0 && !p.scenes_stale && p.scenes.some((s) => s.file);
+  const sound = m.mode === "aufnahme" ? m.recordings.length > 0 : m.mode === "stimme" ? !!m.voice_id : true;
+  if (p.output && ready && p.status === "fertig") return null;
+  return (
+    <section className="card next-step">
+      <div className="grow">
+        <strong>{!ready ? "1. Skript prüfen, dann die Vorschau bauen lassen" : "2. Vorschau ansehen und Feedback geben"}</strong>
+        <p className="muted small">{!ready
+          ? p.scenes_stale ? "Das Skript hat sich geändert. Beim Bauen bleibt das Material von Szenen mit gleichem Text erhalten." : "Die KI plant die Szenen, sucht das Material und prüft ihre Auswahl. Gerendert wird erst, wenn dir die Vorschau gefällt."
+          : sound ? "Im Studio schreibst du auf, was dich stört, und die KI ändert es. Wenn alles passt, renderst du dort das Video."
+            : m.mode === "aufnahme" ? "Die Zeiten sind noch geschätzt. Sprich das Skript ein, wenn dir alles gefällt, und füg die Aufnahme unter „Material“ hinzu." : "Die Zeiten sind noch geschätzt. Wähl unter „Material“ eine ElevenLabs-Stimme, bevor du renderst."}</p>
+      </div>
+      {ready ? <a className="btn primary" href={`#/projekt/${p.id}/studio`}><MonitorPlay size={16} />Vorschau öffnen</a>
+        : <button className="btn primary" disabled={dirty} onClick={onBuild}><Wand2 size={16} />Skript passt, Vorschau bauen</button>}
+    </section>
   );
 }
 

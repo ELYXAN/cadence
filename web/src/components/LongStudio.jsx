@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, AudioLines, Check, ChevronLeft, ChevronRight, CircleAlert, Clapperboard, Combine, Loader2, Pause, Play, RefreshCw, Rocket, Scissors, Undo2 } from "lucide-react";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
+import VideoFeedback from "./Feedback.jsx";
 import { frameUrl } from "./Masks.jsx";
 import { projectRunning } from "./Projects.jsx";
 import { Progress } from "./Status.jsx";
@@ -24,6 +25,7 @@ export default function LongStudio({ projectId, query }) {
   const [sel, setSel] = useState(null);
   const [view, setView] = useState("live");
   const [history, setHistory] = useState([]);
+  const [tool, setTool] = useState("feedback");
   const [busy, setBusy] = useState(false);
   const player = useRef(null);
   const started = useRef(false);
@@ -142,7 +144,7 @@ export default function LongStudio({ projectId, query }) {
         <button className="btn primary sm" disabled={running || !canProduce} title={canProduce ? "Nur geänderte Szenen werden neu gerendert" : "Erst im Projekt eine Aufnahme oder Stimme wählen"}
           onClick={() => act(() => api.produceProject(projectId), "Rendern gestartet")}>
           {running ? <Loader2 size={14} className="spin" /> : p.output ? <RefreshCw size={14} /> : <Rocket size={14} />}
-          {!p.output ? (m.mode === "probe" ? "Probeschnitt rendern" : "Video rendern") : changed ? `${changed} ${changed === 1 ? "Szene" : "Szenen"} neu rendern` : "Neu rendern"}
+          {!p.output ? (m.mode === "probe" ? "Probeschnitt rendern" : "Passt, Video rendern") : changed ? `${changed} ${changed === 1 ? "Szene" : "Szenen"} neu rendern` : "Neu rendern"}
         </button>
       </header>
 
@@ -165,10 +167,21 @@ export default function LongStudio({ projectId, query }) {
           </div>
           {p.status === "fehler" && p.error && <div className="banner error">{p.error}</div>}
           {view === "fertig" && p.output && <video className="long-stage" controls src={`/api/projects/${projectId}/files/video.mp4?v=${p.output.rendered_at}`} />}
-          <Player ref_={player} st={st} scenes={p.scenes} hidden={view === "fertig"} sel={scene.id} onSelect={(id) => select(id, false)} onLive={() => setView("live")} />
+          <Player ref_={player} st={st} scenes={p.scenes} hidden={view === "fertig"} sel={scene.id} onSelect={(id) => select(id, false)} onLive={() => setView("live")} volume={m.music_volume ?? 0.12} />
         </section>
 
         <aside className="studio-tools">
+          <div className="long-tool-tabs"><div className="segmented wide">
+            <button className={tool === "feedback" ? "active" : ""} onClick={() => setTool("feedback")}>Feedback an die KI</button>
+            <button className={tool === "szene" ? "active" : ""} onClick={() => setTool("szene")}>Selbst ändern</button>
+          </div></div>
+          {tool === "feedback" ? (
+            <div className="studio-tool-body">
+              <VideoFeedback p={p} running={running} music={st.music} onSent={() => { setHistory([]); load(); }}
+                where={() => { const t = player.current?.now() ?? 0; const x = st.scenes[find(st.scenes, t)]; return x ? { t, id: x.id } : null; }}
+                onJump={(id, t) => { setView("live"); setSel(id); const x = st.scenes.find((s) => s.id === id); player.current?.pause(); if (x) player.current?.seek(t >= x.t0 && t < x.t1 ? t : x.t0 + 0.05); }} />
+            </div>
+          ) : <>
           <div className="long-scene-head">
             <button className="icon-btn sm" onClick={() => step(-1)} title="Vorige Szene (←)"><ChevronLeft size={15} /></button>
             <strong>Szene {idx + 1} von {p.scenes.length}</strong>
@@ -181,6 +194,7 @@ export default function LongStudio({ projectId, query }) {
               onSplit={async (word, offset) => { const r = await change(() => api.splitScene(projectId, scene.id, word, offset), "Szene geteilt"); if (r) setSel(r[idx + 1].id); }}
               onMerge={() => change(() => api.mergeScene(projectId, scene.id), "Szenen verbunden")} />
           </div>
+          </>}
         </aside>
       </div>
     </div>
@@ -242,7 +256,7 @@ function Trim({ s, max, len, disabled, onSave }) {
 
 // ---------------------------------------------------------------- Player und Zeitachse
 
-function Player({ ref_, st, scenes, hidden, sel, onSelect, onLive }) {
+function Player({ ref_, st, scenes, hidden, sel, onSelect, onLive, volume }) {
   const [playing, setPlaying] = useState(false);
   const [t, setT] = useState(0);
   const audio = useRef(null);
@@ -263,7 +277,7 @@ function Player({ ref_, st, scenes, hidden, sel, onSelect, onLive }) {
     if (audio.current) audio.current.play().catch(() => setPlaying(false));
     setPlaying(true);
   };
-  ref_.current = { seek, pause, toggle: () => (hidden ? null : playing ? pause() : play()) };
+  ref_.current = { seek, pause, now: () => clock.current.t, toggle: () => (hidden ? null : playing ? pause() : play()) };
 
   // neuer Ton oder andere Länge: Stelle behalten
   useEffect(() => { pause(); seek(clock.current.t); }, [st.audio, total]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -281,6 +295,21 @@ function Player({ ref_, st, scenes, hidden, sel, onSelect, onLive }) {
     return () => cancelAnimationFrame(raf);
   }, [playing, total]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Musik läuft als zweite Spur mit: gleiche Stelle, gleiche Blenden wie beim Rendern. Ohne Stimme lauter, damit man sie beurteilen kann
+  const music = useRef(null);
+  const song = st.music?.find((x) => t >= x.t0 && t < x.t1);
+  useEffect(() => {
+    const el = music.current;
+    if (playing && el) el.play().catch(() => {});
+    return () => el?.pause(); // auch beim Wechsel: Ein entferntes Audio-Element spielt sonst weiter
+  }, [playing, song?.url]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const el = music.current;
+    if (!el || !song) return;
+    if (Math.abs(el.currentTime - (t - song.t0)) > 0.3) el.currentTime = t - song.t0;
+    el.volume = Math.min(1, volume * (st.audio ? 1 : 3)) * Math.max(0, Math.min(1, (t - song.t0) / 0.8, (song.t1 - t) / 1.6));
+  }, [t, song?.url, volume]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const byId = useMemo(() => Object.fromEntries(scenes.map((s) => [s.id, s])), [scenes]);
   const here = st.scenes[find(st.scenes, audioT)];
   const pick = (x) => { onLive(); seek(x); onSelect(st.scenes[find(st.scenes, x)].id); };
@@ -288,11 +317,12 @@ function Player({ ref_, st, scenes, hidden, sel, onSelect, onLive }) {
   return (
     <>
       {st.audio && <audio ref={audio} src={st.audio} preload="auto" />}
+      {song && <audio key={song.url} ref={music} src={song.url} preload="auto" />}
       {!hidden && <Stage st={st} t={audioT} playing={playing} scene={byId[here?.id]} nr={scenes.findIndex((s) => s.id === here?.id) + 1} onToggle={() => (playing ? pause() : play())} />}
       <div className="long-controls">
         <button className="icon-btn" disabled={hidden} onClick={() => (playing ? pause() : play())} title="Abspielen (Leertaste)">{playing ? <Pause size={16} /> : <Play size={16} />}</button>
         <span className="long-time">{fmt(t)} / {fmt(total)}</span>
-        <span className="muted small ellipsis">Musik und Clip-Ton hörst du erst im gerenderten Video. Untertitel sind vereinfacht.</span>
+        <span className="muted small ellipsis">{st.music?.length ? "Clip-Ton hörst" : "Musik und Clip-Ton hörst"} du erst im gerenderten Video. Untertitel sind vereinfacht.</span>
       </div>
       <Timeline st={st} byId={byId} t={t} sel={sel} playing={playing} onPick={pick} onScene={(s) => { onLive(); seek(s.t0 + 0.05); onSelect(s.id); }} />
     </>

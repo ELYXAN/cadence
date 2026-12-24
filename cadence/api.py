@@ -1205,6 +1205,8 @@ class ProjectIn(BaseModel):
     target_minutes: float = 8
     style_id: str | None = None
     title: str | None = None
+    mode: str = "aufnahme"          # "aufnahme" = selbst einsprechen, "stimme" = ElevenLabs
+    voice_id: str | None = None
 
 
 class ShortsIn(BaseModel):
@@ -1239,7 +1241,7 @@ def list_projects():
 @app.post("/api/projects")
 def create_project(body: ProjectIn):
     try:
-        return projects().create(body.idea, body.target_minutes, body.style_id, body.title)
+        return projects().create(body.idea, body.target_minutes, body.style_id, body.title, body.mode, body.voice_id)
     except ProjectError as exc:
         raise _proj_err(exc)
 
@@ -1308,7 +1310,7 @@ class AutoIn(BaseModel):
 
 @app.post("/api/projects/{pid}/auto")
 def auto_project(pid: str, body: AutoIn):
-    """KI sucht das Material für alle offenen Szenen und rendert das Video."""
+    """KI baut die Vorschau: Szenen, Material, Selbstkontrolle, Ton."""
     if not body.freigabe:
         raise HTTPException(400, "Fremdes Material wird nur nach deiner Freigabe geladen.")
     try:
@@ -1316,6 +1318,29 @@ def auto_project(pid: str, body: AutoIn):
         return {"ok": True}
     except ProjectError as exc:
         raise HTTPException(400, str(exc))
+
+
+class FeedbackIn(BaseModel):
+    bereich: str = "video"   # oder "skript"
+    punkte: list[dict]       # [{text, szene (id), sekunde}]
+
+
+@app.post("/api/projects/{pid}/feedback")
+def project_feedback(pid: str, body: FeedbackIn):
+    """Anmerkungen umsetzen lassen (lädt bei Bedarf neue YouTube-Abschnitte, darauf weist die Oberfläche hin)."""
+    try:
+        projects().give_feedback(pid, "skript" if body.bereich == "skript" else "video", body.punkte)
+        return {"ok": True}
+    except ProjectError as exc:
+        raise _proj_err(exc)
+
+
+@app.post("/api/projects/{pid}/feedback/undo")
+def undo_project_feedback(pid: str):
+    try:
+        return projects().undo_feedback(pid)
+    except ProjectError as exc:
+        raise _proj_err(exc)
 
 
 @app.post("/api/projects/{pid}/scenes/match")
@@ -1383,6 +1408,25 @@ def project_studio_audio(pid: str):
     if not f.is_file():
         raise HTTPException(404, "Ton nicht gefunden")
     return FileResponse(f, media_type="audio/wav")
+
+
+@app.get("/api/projects/{pid}/musik/{cid}")
+def project_music(pid: str, cid: str):
+    try:
+        f = projects().music_file(pid, cid)
+    except ProjectError as exc:
+        raise _proj_err(exc)
+    if not f:
+        raise HTTPException(404, "Musik nicht gefunden")
+    return FileResponse(f, media_type="audio/mp4")
+
+
+@app.delete("/api/projects/{pid}/musik/{cid}")
+def remove_project_music(pid: str, cid: str):
+    try:
+        return projects().remove_music(pid, cid)
+    except ProjectError as exc:
+        raise _proj_err(exc)
 
 
 @app.post("/api/projects/{pid}/cut")

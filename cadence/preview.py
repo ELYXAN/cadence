@@ -40,20 +40,21 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
     audio = _audio(str(video), start, end, meta.get("render_track")) \
         if opts.get("jumpcuts") and cut.get("jumpcuts") != "aus" else None
     pieces = render.edit_list(clip, words, opts, audio=audio, sr=render.AUDIO_SR)
-    plan = render.zoom_plan(pieces, float(cut.get("zoom_alle") or 0), render.FPS)
+    fps = render.clip_fps(video)
+    plan = render.zoom_plan(pieces, float(cut.get("zoom_alle") or 0), fps)
 
     # Zeitachse wie im Renderer (Bildanzahl je Stück, Überblendung Einstieg → Clip)
     out_pieces, out_words, pmap, t, xfade_at = [], [], [], 0.0, None
     for i, p in enumerate(pieces):
         frames = sum(n for n, _ in plan[i])
-        dur = frames / render.FPS
+        dur = frames / fps
         if i == 1 and pieces[0]["src"] == "teaser" and dur > render.XFADE * 2 and t > render.XFADE * 2:
             t -= render.XFADE
             xfade_at = t
         zooms, off = [], 0
         for n, zoomed in plan[i]:
             if zoomed:
-                zooms.append([round(t + off / render.FPS, 3), round(t + (off + n) / render.FPS, 3)])
+                zooms.append([round(t + off / fps, 3), round(t + (off + n) / fps, 3)])
             off += n
         out_pieces.append({"src": p["src"], "start": round(p["start"], 3), "end": round(p["start"] + dur, 3),
                            "o0": round(t, 3), "o1": round(t + dur, 3), "zooms": zooms})
@@ -109,7 +110,7 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
         "caption": caption.for_preview(clip, eff["caption"], total, sub_y),
         "socials": soc,
         "progress_bar": bool(opts.get("progress_bar")),
-        "broll": [{**{k: e[k] for k in ("id", "file", "src_start", "t0", "t1", "box", "fit", "volume")}, "bild": broll.is_image(e["file"])} for e in entries],
+        "broll": [{**{k: e[k] for k in ("id", "file", "src_start", "t0", "t1", "box", "fit", "volume", "spur", "szene", "spiel", "quelle_titel")}, "bild": broll.is_image(e["file"])} for e in entries],
         "look": {
             "mask": {k: v for k, v in (mask or {}).items() if k != "dir"} if mask else None,
             "mask_dir": Path(mask["dir"]).name if mask else None,

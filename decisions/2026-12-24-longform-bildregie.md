@@ -18,4 +18,8 @@ nur nach Klick geladen. KI-Zuordnungen sind Vorschläge und werden erst nach „
 rendert das Video. Eine Bestätigung gilt für alle YouTube-Abschnitte, die Auswahl ist sofort aktiv und bleibt pro Szene änderbar.
 Die Freigabe des fertigen Videos bleibt beim Menschen.
 
+**Phase 4 (2026-12-24):** Ablauf mit zwei Stopps vor dem Rendern: Skript freigeben, Vorschau freigeben, beide mit Feedback an die KI.
+Stimme wahlweise selbst eingesprochen oder ElevenLabs. „KI wählt alles aus“ rendert deshalb nicht mehr sofort, sondern endet in der Vorschau.
+Noch offen: Themenvorschläge, mehrere Videos nacheinander, Übergabe an die Planung.
+
 **Betrifft:** [[projects/cadence-app]], [[content/playbooks/longform]]

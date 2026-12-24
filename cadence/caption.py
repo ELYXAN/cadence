@@ -23,8 +23,8 @@ EMOJI_FONTS = (Path("C:/Windows/Fonts/seguiemj.ttf"), Path("/usr/share/fonts/tru
 EMOJI_FONT = next((f for f in EMOJI_FONTS if f.exists()), EMOJI_FONTS[0])
 NOTO_PX = 109  # Noto Color Emoji besteht aus Bildern in genau dieser Größe
 STYLES = ("farbig", "kasten")
-DEFAULTS = {"on": True, "style": "farbig", "size": "mittel", "y": 0.05, "seconds": 0, "scale": 0,
-            "color1": "#F0A060", "color2": "#FFE100"}  # seconds 0 = ganzer Clip; scale 0 = automatisch
+DEFAULTS = {"on": True, "style": "farbig", "size": "mittel", "y": 0.05, "start": 0, "seconds": 0, "scale": 0,
+            "color1": "#F0A060", "color2": "#FFE100"}  # start = Beginn im Short; seconds 0 = bis zum Ende; scale 0 = automatisch
 SIZES = {"farbig": {"klein": 62, "mittel": 78, "gross": 96}, "kasten": {"klein": 42, "mittel": 50, "gross": 60}}
 MAX_CHARS = 160
 SS = 2  # doppelt so groß zeichnen, dann verkleinern (glatte Kanten)
@@ -220,7 +220,9 @@ def build(clip: dict, cfg: dict | None, total: float) -> dict | None:
     if not res:
         return None
     img, x, y, scale = res
-    return {"img": img, "scale": scale, "x": x, "y": y, "until": round(min(float(cfg["seconds"]) or total, total), 3)}
+    start = min(float(cfg["start"] or 0), max(0.0, total - 0.5))
+    until = min(start + float(cfg["seconds"]), total) if cfg["seconds"] else total
+    return {"img": img, "scale": scale, "x": x, "y": y, "from": round(start, 3), "until": round(until, 3)}
 
 
 def for_preview(clip: dict, cfg: dict | None, total: float, sub_y: float | None) -> dict | None:
@@ -231,7 +233,7 @@ def for_preview(clip: dict, cfg: dict | None, total: float, sub_y: float | None)
     img.save(buf, "PNG")
     overlap = sub_y is not None and c["y"] - 70 < sub_y * OUT_H < c["y"] + img.height + 70
     return {"src": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode(), "x": c["x"], "y": c["y"],
-            "w": img.width, "h": img.height, "until": c["until"], "scale": c["scale"], "ueber_untertiteln": bool(overlap)}
+            "w": img.width, "h": img.height, "from": c["from"], "until": c["until"], "scale": c["scale"], "ueber_untertiteln": bool(overlap)}
 
 
 # ---------------------------------------------------------------- KI-Vorschläge

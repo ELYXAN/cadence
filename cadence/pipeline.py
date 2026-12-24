@@ -138,7 +138,8 @@ def render_clips(job: Path, video: Path, clips: list[dict], transcript: dict, la
         opts["cut"] = cut_style  # Schnitt/Tempo aus dem Stil
     if opts.get("socials", shorts["socials_on"]):
         opts["socials_cfg"] = {"handles": shorts["socials"], "mode": opts.get("socials_mode") or shorts["socials_mode"],
-                               "text": shorts["socials_text"], "seconds": opts.get("socials_seconds") or 0}
+                               "text": shorts["socials_text"], "seconds": opts.get("socials_seconds") or 0,
+                               "start": opts.get("socials_start")}
     # Ohne Stilprofil: Standard-Animation/Schrift/Betonungsfarbe aus den Einstellungen
     sub_style = {"animation": shorts["animation"], "font": shorts["font"], "emphasis_color": shorts["emphasis_color"],
                  **(sub_style or {})}

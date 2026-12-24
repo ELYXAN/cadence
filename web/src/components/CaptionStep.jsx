@@ -122,9 +122,9 @@ export default function CaptionStep({ job, clip, pv, save, saveLook, reload, sco
             <ColorField key={k} label={l} value={cfg[k]} onSave={(v) => set({ [k]: v })} />
           ))}
         </div>
-        <div className="field"><span>Dauer <em>{cfg.seconds ? `${String(cfg.seconds).replace(".", ",")} s` : "ganzer Clip"} – oder unten in der Zeitleiste ziehen</em></span>
+        <div className="field"><span>Dauer <em>{cfg.seconds ? `${String(cfg.seconds).replace(".", ",")} s` : cfg.start ? "bis zum Ende" : "ganzer Clip"}{cfg.start ? `, ab ${String(cfg.start).replace(".", ",")} s` : ""} – oder unten in der Zeitleiste ziehen</em></span>
           <div className="segmented wide">
-            {[[0, "Ganzer Clip"], [3, "3 s"], [5, "5 s"], [10, "10 s"]].map(([v, l]) => (
+            {[[0, cfg.start ? "Bis zum Ende" : "Ganzer Clip"], [3, "3 s"], [5, "5 s"], [10, "10 s"]].map(([v, l]) => (
               <button key={v} className={cfg.seconds === v ? "active" : ""} onClick={() => set({ seconds: v })}>{l}</button>
             ))}
           </div></div>

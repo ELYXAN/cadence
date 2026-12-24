@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { api, fileUrl, formatTime, mediaUrl, parseTime, sourceUrl } from "../api.js";
 import { go } from "../router.js";
+import { anchorAt, applyChange, entries, placeAt, r2 } from "../timeline.js";
 import { toast } from "../toast.js";
 import BrollPanel from "./BrollPanel.jsx";
 import Fuellwoerter from "./Fuellwoerter.jsx";
@@ -156,17 +157,133 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
   // Vorschau-Daten neu holen, sobald sich etwas Sichtbares ändert (Schnitt, Texte, Look, Maske, Korrekturen)
   const sig = JSON.stringify([clip.start, clip.end, clip.teaser, clip.teaser_aus, clip.teaser_manuell, clip.hook_text,
     clip.broll, clip.fueller, clip.emphasis, clip.look, job.look, job.mask, job.style_id, corrV]);
+  const pending = useRef(0); // laufende Speichervorgänge: solange gilt der Stand auf dem Bildschirm
+  const edits = useRef(0); // zählt Änderungen: eine Vorschau, die vor der letzten angefragt wurde, ist veraltet
+  const [rev, setRev] = useState(0);
   useEffect(() => {
     let alive = true;
     setPvBusy(true);
     const t = setTimeout(() => {
+      if (pending.current) return; // nach dem Speichern kommt ohnehin eine neue Anfrage
+      const at = edits.current;
       api.preview(job.id, clip.id)
-        .then((d) => { if (alive) { setPv(d); setPvError(null); } })
+        .then((d) => { if (alive && at === edits.current) { setPv(d); setPvError(null); } })
         .catch((e) => alive && setPvError(e.message))
         .finally(() => alive && setPvBusy(false));
     }, 150);
     return () => { alive = false; clearTimeout(t); };
-  }, [sig]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sig, rev]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Zeitleiste: Änderungen gelten sofort (setPv), gespeichert wird der Reihe nach im Hintergrund
+  const latest = useRef({});
+  latest.current = { job, clip };
+  const chain = useRef(Promise.resolve());
+  const enqueue = (fn) => {
+    pending.current += 1;
+    edits.current += 1;
+    f.setSaveState("saving");
+    chain.current = chain.current.then(async () => {
+      let ok = true;
+      try { await fn(); } catch (e) { ok = false; toast(e.message, "bad"); }
+      pending.current -= 1;
+      if (ok) f.flash(); else f.setSaveState(null);
+      await reload();
+      await new Promise((res) => { setTimeout(res, 0); }); // nächster Schritt sieht den neuen Stand
+      if (!pending.current) setRev((n) => n + 1);
+      return ok;
+    });
+    return chain.current;
+  };
+  const hist = useRef({ undo: [], redo: [] });
+  const [, setHistV] = useState(0);
+  const remember = (undo, redo) => { hist.current.undo = [...hist.current.undo.slice(-49), { undo, redo }]; hist.current.redo = []; setHistV((n) => n + 1); };
+  const timeTravel = (from, to) => {
+    const h = hist.current[from].pop();
+    if (!h) return;
+    hist.current[to].push(h);
+    h[from]();
+    setHistV((n) => n + 1);
+  };
+
+  const brollRef = useRef(clip.broll || []);
+  const brollSig = JSON.stringify(clip.broll || []);
+  useEffect(() => { if (!pending.current) brollRef.current = clip.broll || []; }, [brollSig, rev]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Einblendungen speichern (Zeitleiste, Bild, Liste rechts): sofort sichtbar, mit Strg+Z zurück. */
+  const saveBroll = (next, ok, record = true) => {
+    const before = brollRef.current;
+    const put = (items) => {
+      brollRef.current = items;
+      setPv((d) => (d ? { ...d, broll: entries(items, d.pieces, d.total) } : d));
+      return enqueue(() => api.updateClip(job.id, clip.id, { broll: items }));
+    };
+    if (record) remember(() => put(before), () => put(next));
+    return put(next).then((good) => { if (good && ok) toast(ok); return good; });
+  };
+
+  const [sel, setSel] = useState(null); // gewähltes Element der Zeitleiste {kind, id}
+  const timeRef = useRef(0);
+  const [dock, setDock] = useState(null);
+
+  /** Ergebnis eines Ziehens in Zeitleiste oder Bild speichern. */
+  const applyTimeline = (c) => {
+    if (c.kind === "broll" || c.kind === "box") {
+      const shown = applyChange(pv, c.kind === "broll" ? c : null).broll;
+      const lane = Object.fromEntries(shown.map((b) => [b.id, b.spur]));
+      return saveBroll(brollRef.current.map((b) => {
+        const n = b.id in lane ? { ...b, spur: lane[b.id] } : b;
+        if (b.id !== c.id) return n;
+        if (c.kind === "box") return { ...n, box: c.box };
+        const pos = placeAt(c.t0, pv.pieces);
+        return { ...n, ...pos, anchor: anchorAt(pos.at, pv.words) || b.anchor, dur: r2(c.t1 - c.t0), src_start: c.src_start };
+      }));
+    }
+    setPv((d) => applyChange(d, { ...c, keepOutro: false }));
+    // Verschieben gilt nur für diesen Clip (jeder Clip ist anders lang), reine Länge wie im Schritt eingestellt
+    const atEnd = c.t1 >= pv.total - 0.05;
+    if (c.kind === "caption") {
+      const moved = c.t0 > 0 || pv.caption.from > 0;
+      return saveLook(moved ? "clip" : capScope, "caption", { ...(moved ? { start: c.t0 } : {}), seconds: atEnd ? 0 : r2(c.t1 - c.t0) },
+        moved || capScope === "clip" ? null : "Caption-Dauer für alle Clips gesetzt");
+    }
+    const o = pv.look.opts;
+    const patch = { socials_seconds: r2(c.t1 - c.t0) };
+    const mode = c.mode !== o.socials_mode && (c.mode === "outro" || o.socials_mode === "outro");
+    if (mode) patch.socials_mode = c.mode;
+    const start = c.mode === "outro" || atEnd ? null : c.t0;
+    const own = mode || start !== null || o.socials_start != null;
+    if (own) patch.socials_start = start;
+    return saveLook(own ? "clip" : optScope, "opts", patch, mode ? "Socials liegen jetzt über dem Clip statt im Abspann" : own || optScope === "clip" ? null : "Socials-Dauer für alle Clips gesetzt");
+  };
+  const removeElement = (x) => {
+    setSel(null);
+    if (x.kind === "broll") return saveBroll(brollRef.current.filter((b) => b.id !== x.id), "Entfernt. Strg+Z holt es zurück.");
+    setPv((d) => ({ ...d, ...(x.kind === "caption" ? { caption: null } : { socials: null, outro: 0 }) }));
+    return x.kind === "caption" ? saveLook("clip", "caption", { on: false }, "Caption in diesem Clip ausgeblendet. Strg+Z holt sie zurück.")
+      : saveLook("clip", "opts", { socials: false }, "Socials in diesem Clip ausgeblendet. Strg+Z holt sie zurück.");
+  };
+  const openElement = (b) => setStep(b.kind === "broll" ? "broll" : b.kind === "caption" ? "caption" : "feinschliff");
+  const newItem = (t, more) => {
+    const pos = placeAt(Math.max(0, Math.min(t, pv.total - 0.6)), pv.pieces);
+    return { id: Math.random().toString(36).slice(2, 10), file: null, src_start: 0, dur: 4, ...pos, anchor: anchorAt(pos.at, pv.words),
+      spur: null, box: [0, 0, 1, 1], fit: "cover", volume: 0.2, status: "vorschlag", spiel: "", szene: "", suche: "", grund: "", ...more };
+  };
+  const addImage = async (file, t = timeRef.current) => {
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return toast("Hier gehen PNG, JPG und WebP. Videos fügst du über „Footage“ hinzu.", "bad");
+    try {
+      const { path } = await api.uploadBrollImage(file);
+      const item = newItem(t, { file: path, status: "aktiv", box: [0.1, 0.1, 0.8, 0.36], fit: "contain", volume: 0, szene: file.name.replace(/\.[^.]+$/, "") });
+      setSel({ kind: "broll", id: item.id });
+      return saveBroll([...brollRef.current, item]);
+    } catch (e) {
+      return toast(e.message, "bad");
+    }
+  };
+  const addFootage = (t = timeRef.current) => {
+    const item = newItem(t);
+    setSel({ kind: "broll", id: item.id });
+    setStep("broll");
+    return saveBroll([...brollRef.current, item]);
+  };
 
   const idx = clips.findIndex((c) => c.id === clip.id);
   const prev = clips[idx - 1];
@@ -189,23 +306,21 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
   const render = () => act(async () => { await md.flush(); await api.render(job.id, [clip.id]); }, clip.datei ? "Clip wird neu gerendert" : "Clip wird gerendert – die KI prüft vorher noch die Untertitel, falls nötig");
 
   /** Look speichern: fürs ganze Video (Abweichung dieses Clips für dieselben Werte wird entfernt) oder nur für den Clip. */
-  const saveLook = async (scope, part, patch, ok) => {
-    f.setSaveState("saving");
-    try {
-      if (scope === "clip") await api.setClipLook(job.id, clip.id, { [part]: patch });
-      else {
-        await api.setJobLook(job.id, { [part]: patch });
-        const own = (clip.look?.[part]) || {};
-        const clear = Object.fromEntries(Object.keys(patch).filter((k) => k in own).map((k) => [k, null]));
-        if (Object.keys(clear).length) await api.setClipLook(job.id, clip.id, { [part]: clear });
-      }
-      f.flash();
+  const saveLook = (scope, part, patch, ok) => {
+    const write = async (video, own) => {
+      if (video) await api.setJobLook(job.id, { [part]: video });
+      if (own && Object.keys(own).length) await api.setClipLook(job.id, clip.id, { [part]: own });
+    };
+    return enqueue(async () => {
+      const keys = Object.keys(patch), old = latest.current;
+      const was = (look) => Object.fromEntries(keys.map((k) => [k, look?.[part]?.[k] ?? null]));
+      const ownBefore = was(old.clip.look), videoBefore = scope === "clip" ? null : was(old.job.look);
+      const clear = Object.fromEntries(keys.filter((k) => ownBefore[k] !== null).map((k) => [k, null]));
+      const video = scope === "clip" ? null : patch, own = scope === "clip" ? patch : clear;
+      await write(video, own);
+      remember(() => enqueue(() => write(videoBefore, ownBefore)), () => enqueue(() => write(video, own)));
       if (ok) toast(ok);
-      await reload();
-    } catch (e) {
-      f.setSaveState(null);
-      toast(e.message, "bad");
-    }
+    });
   };
 
   /** Untertitelzeile aus der Vorschau speichern (kleine Korrekturen an genau dieser Stelle). */
@@ -264,6 +379,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
         </aside>
 
         <section className="studio-center">
+          <div className="studio-main">
           <div className="studio-title-row">
             <div className="studio-title">
               <h1 title={clip.title}>{clip.title}</h1>
@@ -298,14 +414,16 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
               <LivePreview jobId={job.id} data={pv} sourceUrl={sourceUrl(job.id)} mediaUrl={mediaUrl} onEditLine={running ? undefined : editLine}
                 edit={running ? null : step === "layout" ? "mask" : step === "untertitel" || step === "caption" ? "text" : null}
                 md={md} source={source} onTextFrame={(part, patch) => saveLook(part === "caption" ? capScope : subScope, part, patch)}
-                onSocialsDuration={(sec) => saveLook(optScope, "opts", { socials_seconds: sec }, `Socials-Dauer ${optScope === "clip" ? "für diesen Clip" : "für alle Clips"} gesetzt`)}
-                onCaptionDuration={(seconds) => saveLook(capScope, "caption", { seconds }, `Caption-Dauer ${capScope === "clip" ? "für diesen Clip" : "für alle Clips"} gesetzt`)}>
-                {pvBusy && <div className="lp-busy"><Loader2 size={12} className="spin" />aktualisiert …</div>}
-              </LivePreview>
+                dock={dock} sel={sel} setSel={setSel} locked={running} busy={pvBusy} initialTime={timeRef.current} timeRef={timeRef}
+                onChange={applyTimeline} onOpen={openElement} onRemove={removeElement} onAddImage={addImage} onAddFootage={addFootage}
+                onUndo={() => timeTravel("undo", "redo")} onRedo={() => timeTravel("redo", "undo")}
+                canUndo={hist.current.undo.length > 0} canRedo={hist.current.redo.length > 0} />
             ) : !pvError && (
               <div className="sb-loading"><Loader2 size={18} className="spin" />Vorschau wird vorbereitet …</div>
             )}
           </div>
+          </div>
+          <div className="studio-dock" ref={setDock} />
         </section>
 
         <aside className="studio-tools">
@@ -368,7 +486,8 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
             )}
 
             {step === "broll" && pv && (
-              <BrollPanel job={job} clip={clip} pieces={pv.pieces} total={pv.total} locked={running} onSaved={reload} />
+              <BrollPanel job={job} clip={clip} pieces={pv.pieces} total={pv.total} locked={running} onSaved={reload}
+                saveItems={saveBroll} onAddImage={addImage} onAddFootage={addFootage} sel={sel} setSel={setSel} />
             )}
 
             {step === "feinschliff" && pv && <FinishStep pv={pv} clip={clip} saveLook={saveLook} scope={optScope} setScope={setOptScope} />}
@@ -584,18 +703,18 @@ function FinishStep({ pv, clip, saveLook, scope, setScope }) {
       </label>
       <label className="switch-row compact">
         <input type="checkbox" className="switch" checked={!!opts.socials} onChange={(e) => saveLook(scope, "opts", { socials: e.target.checked })} />
-        <span><strong>Socials am Ende</strong><span className="muted small block">Kanäle unter <a className="link inline" href="#/einstellungen?bereich=shorts">Einstellungen → Shorts-Standards</a></span></span>
+        <span><strong>Socials</strong><span className="muted small block">Kanäle unter <a className="link inline" href="#/einstellungen?bereich=shorts">Einstellungen → Shorts-Standards</a></span></span>
       </label>
       {opts.socials && (
         <div className="segmented wide">
-          <button className={opts.socials_mode !== "outro" ? "active" : ""} onClick={() => saveLook(scope, "opts", { socials_mode: "overlay", socials_seconds: null })}>Über die letzten Sekunden</button>
-          <button className={opts.socials_mode === "outro" ? "active" : ""} onClick={() => saveLook(scope, "opts", { socials_mode: "outro", socials_seconds: null })}>Kurzer Abspann danach</button>
+          <button className={opts.socials_mode !== "outro" ? "active" : ""} onClick={() => saveLook(scope, "opts", { socials_mode: "overlay", socials_seconds: null, socials_start: null })}>Über dem Clip</button>
+          <button className={opts.socials_mode === "outro" ? "active" : ""} onClick={() => saveLook(scope, "opts", { socials_mode: "outro", socials_seconds: null, socials_start: null })}>Kurzer Abspann danach</button>
         </div>
       )}
       {pv.socials && (
         <div className="row-between">
-          <span className="muted small">Dauer {opts.socials_seconds ? `${String(opts.socials_seconds).replace(".", ",")} s` : "automatisch"} – in der Zeitleiste am grünen Balken ziehen.</span>
-          {!!opts.socials_seconds && <button className="btn sm ghost" onClick={() => saveLook(scope, "opts", { socials_seconds: 0 })}><Undo2 size={13} />Automatisch</button>}
+          <span className="muted small">Dauer {opts.socials_seconds ? `${String(opts.socials_seconds).replace(".", ",")} s` : "automatisch"} – den grünen Balken in der Zeitleiste kannst du ziehen, auch mitten in den Clip.</span>
+          {(!!opts.socials_seconds || opts.socials_start != null) && <button className="btn sm ghost" onClick={() => saveLook(scope, "opts", { socials_seconds: 0, socials_start: null })}><Undo2 size={13} />Automatisch</button>}
         </div>
       )}
       {opts.socials && !pv.socials && <p className="muted small warn-text">Noch keine Kanäle eingetragen – deshalb erscheint nichts.</p>}

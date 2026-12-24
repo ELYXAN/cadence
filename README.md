@@ -86,7 +86,10 @@ zuletzt geöffneter Clip, sonst der nächste offene).
 - **Beschreibung für alle Videos** (Schritt „Posten & Rendern“ oder Einstellungen → Shorts-Standards, `texte.description`): ein Text für
   alle Shorts, auch künftige; „Nur dieser Clip“ (`description_own`) weicht ab. Aufgelöst erst beim Hochladen
   (`accounts.with_description`), die Clip-Texte der KI bleiben erhalten. TikTok hat nur Titel + Hashtags.
-- **Dauer in der Zeitleiste ziehen:** Caption (rechter Rand) und Socials (linker Rand, `opts.socials_seconds`, 0 = automatisch).
+- **Zeitleiste** (`Timeline.jsx`, Rechenteil `timeline.js`, spiegelt `broll.lanes/timeline`): Spuren für Caption, Socials, Untertitel, Bild & Footage
+  (Ebenen, `broll.spur`, obere verdeckt die untere) und Video. Blöcke frei ziehen, Ränder = Länge, Einrasten (Alt = aus), Strg+Mausrad = Zoom,
+  Strg+Z, Entf, Pfeiltasten. Gespeichert als `look.caption.start/seconds`, `opts.socials_start/socials_seconds` (0/ohne Wert = automatisch),
+  `broll.at` (Quellzeit) bzw. `broll.vorab` (Beginn im Einstieg). Verschieben gilt immer nur für den Clip.
 - **Look pro Video, Clip kann abweichen:** Maske, Untertitel-Look, Schnitt/Tempo und Extras gelten für alle Clips
   („Für alle Clips“), „Nur dieser Clip“ speichert eine Abweichung, „Wie das Video“ entfernt sie. Reihenfolge:
   Einstellungen → Shorts-Standards ← Stil des Jobs ← `job.look` ← `clip.look` (`cadence/look.py`, genutzt von
@@ -226,7 +229,7 @@ der Oberfläche lässt sich die Wahl beim Anlegen überschreiben, auf der Komman
 - **Caption** (Schritt „Caption & Titel“): Aufhänger-Text ab dem ersten Bild, zusätzlich zu den Untertiteln, standardmäßig an.
   Startwert ist der KI-Vorschlag aus der Clip-Suche (`clip.hook_text`); `*Wort*` = farbig (in der Oberfläche per Klick).
   Looks „Farbige Wörter“ (Rubik) und „Weißer Kasten“ (Inter), Größe, Position, Farben, Dauer – pro Video oder Clip
-  (`look.caption`). Die Dauer lässt sich auch am rechten Rand des Caption-Balkens in der Zeitleiste ziehen. Lange Texte schrumpfen automatisch. „KI-Ideen“ liefert je mehrere Captions und Titel
+  (`look.caption`). Beginn und Dauer lassen sich in der Zeitleiste ziehen. Lange Texte schrumpfen automatisch. „KI-Ideen“ liefert je mehrere Captions und Titel
   (`POST /api/jobs/<id>/clips/<n>/texte/suggest`, gespeichert als `text_ideen`). `cadence/caption.py` zeichnet ein PNG
   (Pillow, Emojis aus Segoe UI Emoji), das Vorschau und Renderer gemeinsam nutzen. Leerer Text = keine Caption.
 - **Einstieg (Bait-Hook)** ist standardmäßig aus (kein automatischer Teaser). Im Clip-Studio (Schritt „Zuschnitt“) pro Clip:
@@ -288,6 +291,15 @@ Unter **Neu erstellen → Long-Form-Video** eine Video-Idee eingeben (Projekte d
      Standbild). Material pro Szene: „Eigenes Material zuordnen“ (KI sichtet Kontaktbögen der eigenen Videos, Ergebnis ist ein
      Vorschlag), YouTube-Abschnitt (nur nach Klick) oder Datei. Beim Produzieren werden die Szenen über den Wortlaut auf den Ton
      gelegt. Unveränderte Einstellungen kommen aus `work/szenen/`. Ohne Szenenplan laufen die Videos reihum.
+   - **Vorschau bauen lassen** („Skript passt, Vorschau bauen“ / „KI wählt alles aus“, `material.py`): Szenenplan, YouTube-Material, Selbstkontrolle
+     und Ton in einem Zug, ohne zu rendern. Bei der Selbstkontrolle sieht sich Claude Bilder aus jedem Abschnitt an, tauscht Unpassendes
+     einmal aus und markiert, wo es unsicher bleibt. Kamera-Szenen bekommen ohne Aufnahme ein Ersatzbild.
+   - **Feedback-Schleife** (`feedback.py`, `Feedback.jsx`): beim Skript und im Studio, jeweils vor dem Rendern. Anmerkungen an der Stelle
+     sammeln, abschicken, die KI ändert Material, Ausschnitt, Text, Grafiken oder Szenen und antwortet, was nicht geht. Die letzte Runde
+     lässt sich zurücknehmen. ElevenLabs spricht nach Textänderungen nur die geänderten Abschnitte neu.
+   - **Musik** (`musik.py`): Beim Bauen der Vorschau teilt die KI das Video in kurze Musikstellen (höchstens 45 s), sucht dazu auf YouTube und lädt
+     nur die gewählten Tonspuren. Freigegebene Musik wird bevorzugt, unklare Fälle sind im Studio markiert, Quellen und verlangte Nennungen
+     landen in der Videobeschreibung. Leiser unter Sprache, lauter in Pausen. Eine eigene Musikdatei ersetzt die Suche.
    - **Grafiken** (`cadence/grafik/`, `GrafikEditor.jsx`): Kapitelkarte, Zähler, Fortschritt, Liste, Spiel, Platin-Trophäe. Die KI schlägt sie
      sparsam im Szenenplan vor; Grafiken mit Zahlen, die nicht im Skript stehen, werden verworfen. Live-Vorschau und Render nutzen dasselbe
      HTML. Rendern über HyperFrames, **einmalig einrichten:** `cd cadence/grafik && npm ci` (Node 22+, Chrome). Ohne das (auch in der
@@ -347,7 +359,10 @@ Alles landet in `data\jobs\<videoname>\`:
 | `projects.py` | Long-Form-Pipeline: Skript, Abgleich mit der Aufnahme, Schnitt, Export |
 | `szenen.py` | Long-Form-Bildregie: Szenenplan, Material zuordnen, Bildschnitt, Musik unter der Stimme, Probeschnitt |
 | `schnitt.py` | Long-Form-Studio: gemerkter Tonschnitt, Vorschau-Daten, Szenen teilen/verbinden, Endmontage in Teilen |
-| `material.py` | „KI wählt alles aus“: YouTube-Suche je Szene, Stelle per Vorschaubilder wählen (Claude), Abschnitt laden, danach rendern |
+| `material.py` | YouTube-Suche je Szene, Stelle per Vorschaubilder wählen (Claude), Abschnitt laden |
+| `submotion.py` | Bewegung der Untertitel (Federkurven je Wort); gleiche Formeln in `web/src/subMotion.js` für die Live-Vorschau |
+| `musik.py` | Long-Form: Musikstellen planen, YouTube-Suche, Ausschnitt, Freigabe und Nennung |
+| `feedback.py` | Long-Form: Selbstkontrolle der Bilder, Feedback zu Skript und Vorschau umsetzen |
 | `grafik/` | Grafik-Einblendungen: Vorlagen (HTML + GSAP), Rendern mit HyperFrames, Zeitplan, Overlay |
 | `voices.py` / `elevenlabs.py` | KI-Stimme und Stimmklon über ElevenLabs |
 | `audio_events.py` | Audio-Modell (MIT AST, AudioSet) für Lachen und Ausrufe, optional, braucht PyTorch |

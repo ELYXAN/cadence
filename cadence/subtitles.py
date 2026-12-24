@@ -1,18 +1,18 @@
 """Untertitel im Short-Stil (ASS, von ffmpeg/libass eingebrannt).
 
 Wenige Wörter pro Einblendung, aktives Wort hervorgehoben, dazu Animationen:
-  jump       – jede Zeile springt von unten mit Überschwinger herein, aktives Wort poppt (Standard)
-  pop        – Zeile springt federnd auf, aktives Wort wird größer und farbig
-  bounce     – Zeile gleitet von unten herein, aktives Wort springt
-  typewriter – Wörter erscheinen nacheinander mit kleinem Pop
+  jump       – jede Zeile federt von unten herein, aktives Wort wächst (Standard)
+  pop        – Zeile federt auf, aktives Wort wird größer und farbig
+  bounce     – Zeile gleitet federnd von unten herein, aktives Wort wächst
+  typewriter – Wörter erscheinen nacheinander an ihrem festen Platz
   karaoke    – ruhig, aktives Wort wird eingefärbt
-  minimal    – schlicht, ohne Animation
+  minimal    – schlicht, ohne Bewegung
   clean      – modern/clean (Referenz „Shorts – Untertitel“): 1–2 Wörter, fette Grotesk, Großbuchstaben, weiß mit
                feiner Kontur + weichem Schatten; Schlüsselwort steht allein und farbig (kein Balken mehr)
-  bunt       – Standard: 2–4 Wörter, Montserrat Black in Großbuchstaben, starke schwarze Kontur. Das aktive Wort
-               ploppt elastisch auf (85 % → 124 % → 110 %), wölbt sich kurz (Kippen/Scheren) und bekommt eine
-               Farbe, die von Wort zu Wort wechselt; die anderen Wörter sind leicht gedimmt. Jedes Wort steht
-               einzeln positioniert, damit das große aktive Wort die Nachbarn nicht verschiebt.
+  bunt       – Standard: 2–4 Wörter, Montserrat Black in Großbuchstaben, starke schwarze Kontur. Das aktive Wort federt auf,
+               kippt dabei kurz und bekommt eine Farbe, die von Wort zu Wort wechselt; die anderen sind leicht gedimmt.
+In allen Stilen steht jedes Wort einzeln an festem Platz, damit das aktive Wort die Nachbarn nicht verschiebt.
+Die Bewegung selbst steht in submotion.py (Vorschau: web/src/subMotion.js).
 Betonte Wörter (Schlüsselwörter, laute Stellen) bekommen eine zweite Farbe, werden größer und wackeln kurz.
 Keine farbigen Kästen/Balken hinter Text (User mag sie nicht).
 """
@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from . import submotion
 from .config import OUT_H, OUT_W
 
 MAX_WORDS = 3
@@ -170,8 +171,6 @@ def write_ass(words: list[dict], clip_start: float, clip_end: float, out: Path, 
     # eigene Maske: Position aus der Maske hat Vorrang vor oben/mitte/unten des Stils
     y = int(sub_y * height) if sub_y is not None else _y_for(layout, style.get("position", "mitte"), height)
     x = width // 2
-    hl = hex_to_ass(style.get("highlight", ""))
-    em = hex_to_ass(style.get("emphasis_color", "#FF3B5C"), "&H005C3BFF&")
     size = int(_base_size(style) * min(width, height) / OUT_W)
     font = style.get("font") if style.get("font") in FONTS else FONT
     upper = bool(style.get("uppercase"))
@@ -205,46 +204,22 @@ Style: Title,{font},{int(size * 1.15)},&H00FFFFFF,&H00FFFFFF,&H00000000,&HA00000
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
-    def word_text(w: dict, active: bool) -> str:
-        txt = _escape(w["word"].upper() if upper else w["word"])
-        if _is_emphasis(w, emph):
-            if active and anim != "minimal":
-                return (f"{{\\c{em}\\fscx125\\fscy125\\t(0,60,\\frz4)\\t(60,120,\\frz-3)\\t(120,180,\\frz0)}}"
-                        f"{txt}{{\\r}}")
-            return f"{{\\c{em}}}{txt}{{\\r}}"
-        if active:
-            if anim in ("jump", "pop", "bounce", "typewriter"):
-                return f"{{\\c{hl}\\fscx100\\fscy100\\t(0,80,\\fscx118\\fscy118)}}{txt}{{\\r}}"
-            return f"{{\\c{hl}}}{txt}{{\\r}}"
-        return txt
-
     if anim == "clean":
         return _write_clean(words, out, header, style, x, y, width, height, emph, extra_events)
     if anim == "bunt":
         return _write_bunt(words, out, header, style, x, y, width, height, emph, extra_events)
 
-    lines = list(extra_events or [])
-    for chunk in chunk_words(words, max_words):
-        chunk_end = chunk[-1]["end"]
-        for i, w in enumerate(chunk):
-            start = w["start"]
-            end = chunk[i + 1]["start"] if i + 1 < len(chunk) else chunk_end
-            if end <= start:
-                end = start + 0.05
-            visible = chunk[: i + 1] if anim == "typewriter" else chunk
-            parts = [word_text(o, j == i) for j, o in enumerate(visible)]
-            # Einstiegsanimation der Zeile läuft auch über die Folge-Events weiter (Zeitversatz o),
-            # sonst bricht sie ab, wenn das erste Wort sehr kurz ist.
-            o = int(round((start - chunk[0]["start"]) * 1000))
-            pos, intro = _line_intro(anim, x, y, size, o)
-            text = f"{{{pos}{intro}}}" + " ".join(parts)
-            lines.append(f"Dialogue: 1,{_ts(start)},{_ts(end)},Short,,0,0,0,,{text}")
+    for w in words:
+        w["_t"] = _escape(w["word"].strip().upper() if upper else w["word"].strip())
+    chunks = [[w for w in c if w["_t"]] for c in chunk_words(words, max_words)]
+    lines = [*(extra_events or []), *_place([c for c in chunks if c], anim, font, size, x, y, width, emph, "Short", 0x64,
+                                            text_width(" ", font, size) * 1.9, width - 120, style)]
     out.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
     return out
 
 
 def _clean_chunks(words: list[dict], emph: set[str], max_words: int) -> list[list[dict]]:
-    """1–2 Wörter pro Einblendung; Schlüsselwörter stehen immer allein (sie bekommen den Farbbalken)."""
+    """1–2 Wörter pro Einblendung; Schlüsselwörter stehen immer allein (sie werden farbig)."""
     out = []
     for chunk in chunk_words(words, max_words):
         cur = []
@@ -265,34 +240,20 @@ def _write_clean(words, out: Path, header: str, style: dict, x: int, y: int, wid
                  emph: set[str], extra_events) -> Path:
     size = int(_base_size(style) * 1.3 * min(width, height) / OUT_W)  # groß wie in den Referenzen
     font = style.get("font") if style.get("font") in CLEAN_FONTS else CLEAN_FONTS[0]
-    box = hex_to_ass(style.get("highlight") or "#FFD21F", "&H001FD2FF&").rstrip("&")
     max_words = max(1, min(2, int(style.get("words") or 2)))
     styles = (
         # weiß, feine dunkle Kontur, weicher halbtransparenter Schatten
         f"Style: Clean,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00141414,&H90000000,-1,0,0,0,100,100,0,0,1,"
         f"{max(2, size // 30)},{max(3, size // 14)},5,60,60,0,1\n"
-        # Schlüsselwort: farbige Schrift mit derselben Kontur (früher Farbbalken – User mag keine Kästen)
-        f"Style: CleanKey,{font},{size},{box},{box},&H00141414,&H90000000,-1,0,0,0,100,100,0,0,1,"
-        f"{max(2, size // 30)},{max(3, size // 14)},5,60,60,0,1\n"
     )
     header = header.replace("[Events]", styles.replace("\\n", "\n") + "\n[Events]")
-    lines = list(extra_events or [])
-    chunks = _clean_chunks(words, emph, max_words)
-    for ci, chunk in enumerate(chunks):
-        start, end = chunk[0]["start"], chunk[-1]["end"]
-        nxt = chunks[ci + 1][0]["start"] if ci + 1 < len(chunks) else end + 0.3
-        # wie in den Referenzen: ohne Kommas/Punkte (Frage- und Ausrufezeichen bleiben)
+    chunks = []
+    for chunk in _clean_chunks(words, emph, max_words):
+        # wie in den Referenzen: ohne Kommas/Punkte (Frage- und Ausrufezeichen bleiben); die Einblendung bewegt sich als Ganzes
         text = " ".join(re.sub(r"[,.;:]+$", "", _escape(w["word"]).strip()).upper() for w in chunk).strip()
-        if not text:
-            continue
-        key = len(chunk) == 1 and _is_emphasis(chunk[0], emph)
-        if key:  # Balken ploppt auf: 80 % → 106 % → 100 %
-            fx = "\\fscx80\\fscy80\\t(0,90,\\fscx106\\fscy106)\\t(90,160,\\fscx100\\fscy100)"
-        else:    # dezent: kurz einblenden und von 92 % auf 100 %
-            fx = "\\fad(70,0)\\fscx92\\fscy92\\t(0,110,\\fscx100\\fscy100)"
-        stop = min(nxt, max(end + 0.12, start + 0.25))  # nie mit der nächsten Einblendung überlappen
-        lines.append(f"Dialogue: 1,{_ts(start)},{_ts(max(stop, start + 0.08))},"
-                     f"{'CleanKey' if key else 'Clean'},,0,0,0,,{{\\pos({x},{y}){fx}}}{text}")
+        if text:
+            chunks.append([{"_t": text, "start": chunk[0]["start"], "end": chunk[-1]["end"], "_em": len(chunk) == 1 and _is_emphasis(chunk[0], emph)}])
+    lines = [*(extra_events or []), *_place(chunks, "clean", font, size, x, y, width, emph, "Clean", 0x90, 0, width * 9, style)]
     out.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
     return out
 
@@ -308,7 +269,7 @@ def _bunt_chunks(words: list[dict], max_words: int, font: str, size: int, max_w:
                 out.append(cur)
                 cur, cur_w = [], 0.0
             cur.append(w)
-            cur_w += ww + text_width(" ", font, size) * 1.6
+            cur_w += ww + text_width(" ", font, size) * 1.9
         if cur:
             out.append(cur)
     return out
@@ -327,65 +288,82 @@ def _write_bunt(words, out: Path, header: str, style: dict, x: int, y: int, widt
         w["_t"] = _escape(re.sub(r"[,.;:]+$", "", w["word"].strip()).upper())
     words = [w for w in words if w["_t"]]
     max_words = max(2, min(4, int(style.get("words") or 3)))
-    space = text_width(" ", font, size) * 1.6  # etwas Luft, damit das große aktive Wort die Nachbarn kaum berührt
-    dim, white = "&H00D2D2D2&", "&H00FFFFFF&"
-    lines, color_i = list(extra_events or []), 0
+    space = text_width(" ", font, size) * 1.9  # etwas Luft, damit das große aktive Wort die Nachbarn kaum berührt
     chunks = _bunt_chunks(words, max_words, font, size, width - 140)
-    for ci, chunk in enumerate(chunks):
-        start = chunk[0]["start"]
-        nxt = chunks[ci + 1][0]["start"] if ci + 1 < len(chunks) else chunk[-1]["end"] + 0.3
-        stop = min(nxt, max(chunk[-1]["end"] + 0.15, start + 0.3))
-        widths = [text_width(w["_t"], font, size) for w in chunk]
-        cx = x - (sum(widths) + space * (len(chunk) - 1)) / 2
-        for i, w in enumerate(chunk):
-            px, cx = int(cx + widths[i] / 2), cx + widths[i] + space
-            a = max(start, w["start"])
-            b = min(stop, chunk[i + 1]["start"] if i + 1 < len(chunk) else stop)
-            if b - a < 0.06:
-                b = min(stop, a + 0.06)
-            pos = f"\\an5\\pos({px},{y})"
-            intro = f"\\fad(60,0)\\fscx92\\fscy92\\t(0,110,\\fscx100\\fscy100)"
-            if a > start:  # vor dem Sprechen: gedimmt (die ganze Zeile erscheint zusammen)
-                lines.append(f"Dialogue: 1,{_ts(start)},{_ts(a)},Bunt,,0,0,0,,{{{pos}\\1c{dim}{intro}}}{w['_t']}")
-                intro = ""
-            col = hex_to_ass(BUNT_COLORS[color_i % len(BUNT_COLORS)])
-            color_i += 1
-            rot = (-1 if color_i % 2 else 1) * (1.5 + (color_i % 3) * 0.6)  # 1,5–2,7°, abwechselnd
-            big = _is_emphasis(w, emph)
-            peak, hold = (134, 118) if big else (124, 110)
-            # lange Wörter nur so weit wachsen lassen, wie Platz zu den Nachbarn (bzw. zum Bildrand) ist
-            room = space * 1.1 if len(chunk) > 1 else (width - 80 - widths[i]) / 2
-            limit = 100 + 200 * max(room, 0) / max(widths[i], 1)
-            peak, hold = int(min(peak, max(106, limit))), int(min(hold, max(103, limit * 0.9)))
-            # Reinhüpfen: 85 % → Überschwinger → federt auf ~110 %; dabei kurz gekippt/geschert (Wölbung)
-            fx = (f"\\fscx85\\fscy85\\frz{rot:.1f}\\frx14\\fax{0.06 if rot > 0 else -0.06}"
-                  f"\\t(0,90,\\fscx{peak}\\fscy{peak}\\frx0\\fax0)"
-                  f"\\t(90,220,\\fscx{hold}\\fscy{hold}\\frz{rot / 3:.1f})")
-            if big:  # Schlüsselwort: kurzes Wackeln
-                fx += "\\t(220,300,\\frz3)\\t(300,380,\\frz-2)\\t(380,440,\\frz0)"
-            lines.append(f"Dialogue: 2,{_ts(a)},{_ts(b)},Bunt,,0,0,0,,{{{pos}\\1c{col}{intro}{fx}}}{w['_t']}")
-            if b < stop - 0.02:  # danach: zurück auf 100 % und gedimmt
-                lines.append(f"Dialogue: 1,{_ts(b)},{_ts(stop)},Bunt,,0,0,0,,"
-                             f"{{{pos}\\1c{white}\\fscx{hold}\\fscy{hold}\\t(0,90,\\fscx100\\fscy100\\1c{dim})}}{w['_t']}")
+    lines = [*(extra_events or []), *_place(chunks, "bunt", font, size, x, y, width, emph, "Bunt", 0x96, space, width * 9, style)]
     out.write_text(header + "\n".join(lines) + "\n", encoding="utf-8")
     return out
 
 
-def _line_intro(anim: str, x: int, y: int, size: int, o: int) -> tuple[str, str]:
-    """Position und Einstiegs-Animation einer Untertitelzeile; o = ms seit Beginn der Zeile."""
-    pos = f"\\pos({x},{y})"
-    if anim == "jump" and o < 260:
-        # Springt von unten rein: klein → Überschwinger → normal, mit kurzer Drehung
-        pos = f"\\move({x},{y + int(size * 0.9)},{x},{y},{-o},{150 - o})"
-        return pos, (f"\\fscx40\\fscy40\\frz-6\\t({-o},{150 - o},\\fscx118\\fscy118\\frz2)"
-                     f"\\t({150 - o},{250 - o},\\fscx100\\fscy100\\frz0)")
-    if anim == "pop" and o < 160:
-        return pos, f"\\fscx70\\fscy70\\t({-o},{90 - o},\\fscx106\\fscy106)\\t({90 - o},{150 - o},\\fscx100\\fscy100)"
-    if anim == "bounce" and o < 130:
-        return f"\\move({x},{y + int(size * 0.6)},{x},{y},{-o},{120 - o})", ""
-    if anim in ("bounce", "karaoke") and o == 0:
-        return pos, "\\fad(60,0)"
-    return pos, ""
+def _wrap(widths: list[float], space: float, max_w: float) -> list[list[int]]:
+    """Wortbreiten → Zeilen (Listen von Wortnummern), möglichst gleich lang."""
+    def greedy(limit: float) -> list[list[int]]:
+        rows, cur = [[]], 0.0
+        for j, w in enumerate(widths):
+            if rows[-1] and cur + space + w > limit:
+                rows.append([j])
+                cur = w
+            else:
+                cur += (space if rows[-1] else 0) + w
+                rows[-1].append(j)
+        return rows
+    rows = greedy(max_w)
+    if len(rows) > 1:
+        for k in range(50, 100, 5):
+            tight = greedy(max_w * k / 100)
+            if len(tight) == len(rows):
+                return tight
+    return rows
+
+
+LINE_FX = {"jump": "jump", "pop": "pop", "bounce": "bounce", "typewriter": "none", "karaoke": "none", "minimal": "none"}
+
+
+def _hex(color, fallback: str) -> str:
+    return color if re.fullmatch(r"#[0-9a-fA-F]{6}", color or "") else fallback
+
+
+def items(chunks: list[list[dict]], anim: str, font: str, size: float, width: int, emph: set[str], space: float, max_w: float, style: dict) -> list[dict]:
+    """Einblendungen → bewegte Wörter für submotion (gleich wie `place` in web/src/subMotion.js)."""
+    highlight = _hex(style.get("highlight"), "#FFD21F" if anim == "clean" else "#FFE500")
+    emphasis = _hex(style.get("emphasis_color"), "#FF3B5C")
+    bunt, clean = anim == "bunt", anim == "clean"
+    calm = anim in ("clean", "karaoke", "minimal")
+    out, ci, prev = [], 0, -1.0
+    for n, chunk in enumerate(chunks):
+        nxt = chunks[n + 1][0]["start"] if n + 1 < len(chunks) else float("inf")
+        t0 = chunk[0]["start"]
+        t1 = min(nxt, max(chunk[-1]["end"] + 0.15, t0 + 0.3))
+        widths = [text_width(w["_t"], font, size) for w in chunk]
+        rows = _wrap(widths, space, max_w)
+        for r, row in enumerate(rows):
+            total = sum(widths[j] for j in row) + space * (len(row) - 1)
+            cx = -total / 2
+            for j in row:
+                w = chunk[j]
+                em = w["_em"] if "_em" in w else _is_emphasis(w, emph)
+                a = min(t1, max(t0, w["start"]))
+                b = max(a, min(t1, max(chunk[j + 1]["start"], a + 0.06) if j + 1 < len(chunk) else t1 + 1))
+                # nur so weit wachsen, wie Platz zu den Nachbarn (bzw. zum Bildrand) ist
+                room = space * 0.35 if len(row) > 1 else (width * 0.93 - total) * 0.35
+                limit = 1 + 2 * max(room, 0) / max(widths[j], 1)
+                out.append({
+                    "text": w["_t"], "dx": cx + widths[j] / 2, "dy": (r - (len(rows) - 1) / 2) * size * 1.1, "size": size,
+                    "line": "soft" if bunt else ("pop" if em else "soft") if clean else LINE_FX[anim], "t0": t0, "t1": t1,
+                    "fresh": anim != "minimal" and t0 - prev > 0.02, "last": anim != "minimal" and nxt - t1 > 0.02,
+                    "show": a if anim == "typewriter" else t0, "a": a, "b": b, "hold": 1.0 if calm else min(1.2 if em else 1.13, max(1.03, limit)),
+                    "tilt": (1 if ci % 2 else -1) * (2 + ci % 3 * 0.6) if bunt else 0.0, "wiggle": bool(em) and not calm,
+                    "idle": (highlight if em else "#FFFFFF") if clean else "#D2D2D2" if bunt else emphasis if em else "#FFFFFF",
+                    "on": (highlight if em else "#FFFFFF") if clean else BUNT_COLORS[ci % len(BUNT_COLORS)] if bunt else emphasis if em else highlight,
+                })
+                ci += 1
+                cx += widths[j] + space
+        prev = t1
+    return out
+
+
+def _place(chunks, anim, font, size, x, y, width, emph, name, shadow_alpha, space, max_w, style) -> list[str]:
+    return [e for i in items(chunks, anim, font, size, width, emph, space, max_w, style) for e in submotion.events(i, x, y, name, shadow_alpha)]
 
 
 def title_event(text: str, start: float, end: float, width: int, height: int) -> str:
@@ -452,11 +430,16 @@ SOCIALS = {
 
 def socials_times(cfg: dict, total: float) -> tuple[float, float, float]:
     """(Abspann-Länge, Beginn, Ende) der Socials – gemeinsam für Vorschau und Renderer.
-    cfg["seconds"] = selbst gezogene Dauer, 0 = automatisch (letzte 3 s bzw. 2,5 s Abspann)."""
+    cfg["seconds"] = selbst gezogene Dauer, 0 = automatisch (letzte 3 s bzw. 2,5 s Abspann).
+    cfg["start"] = selbst gewählter Beginn über dem Clip (nur ohne Abspann), None = am Ende."""
     sec = float(cfg.get("seconds") or 0)
     if cfg.get("mode") == "outro":
         outro = min(sec, 15.0) or 2.5
         return outro, total, total + outro
+    if cfg.get("start") is not None:
+        s0 = min(max(0.0, float(cfg["start"])), max(0.0, total - 1.0))
+        s1 = s0 + (sec or 3.0)
+        return 0.0, s0, s1 if s1 < total - 0.05 else total + 0.1
     return 0.0, (max(0.0, total - sec) if sec else max(total * 0.75, total - 3.0)), total + 0.1
 
 

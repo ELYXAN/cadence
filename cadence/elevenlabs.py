@@ -213,8 +213,8 @@ def synthesize(items: list[dict], voice_id: str, settings: dict, log=print, prog
             if model != "eleven_multilingual_v2":
                 body["language_code"] = "de"
             # Kontext davor/danach für einen natürlichen Übergang zwischen Abschnitten
-            prev = parts[j - 1] if j else (all_texts[i - 1] if i else None)
-            nxt = parts[j + 1] if j + 1 < len(parts) else (all_texts[i + 1] if i + 1 < len(items) else None)
+            prev = parts[j - 1] if j else it.get("prev") or (all_texts[i - 1] if i else None)
+            nxt = parts[j + 1] if j + 1 < len(parts) else it.get("next") or (all_texts[i + 1] if i + 1 < len(items) else None)
             if prev:
                 body["previous_text"] = prev[-500:]
             if nxt:
