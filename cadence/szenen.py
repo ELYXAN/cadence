@@ -8,6 +8,7 @@ Ein Projekt hat eine Liste `scenes`. Die Szenen decken das Skript lückenlos und
   file, src_start, volume – Material auf der Platte (wird nicht kopiert), Startpunkt, Ton 0..1
   status                  – "vorschlag" (KI hat eigenes Material zugeordnet, noch prüfen) oder "aktiv"
   grafik                  – optionale Einblendung über dem Bild (siehe grafik/__init__.py)
+  hinweis                 – Zweifel der KI an ihrem eigenen Bild (feedback.check), im Studio sichtbar
   quelle_*                – Herkunft, wenn der Abschnitt über die YouTube-Suche geladen wurde
 
 Wann eine Szene im fertigen Video beginnt, ergibt sich erst beim Produzieren: Der Szenentext wird mit den Wortzeiten
@@ -64,7 +65,7 @@ def clean_scene(s: dict) -> dict:
         "volume": round(min(max(float(0.0 if vol is None else vol), 0.0), 1.0), 2),
         "status": "vorschlag" if file and s.get("status") == "vorschlag" else "aktiv",
         **{k: _s(s.get(k), 300) for k in ("beschreibung", "spiel", "suche", "grund",
-                                          "quelle_url", "quelle_titel", "quelle_kanal")},
+                                          "quelle_url", "quelle_titel", "quelle_kanal", "hinweis")},
         "quelle_start": round(max(0.0, float(s.get("quelle_start") or 0)), 2),
         "grafik": grafik.clean(s.get("grafik")),
     }
@@ -529,8 +530,12 @@ def add_music(voice: np.ndarray, file: str, volume: float, sr: int, log=print) -
     body[:x] = body[:x] * ramp + music[-x:] * (1 - ramp)
     body = body[:-x]
     n = len(voice)
-    bed = np.concatenate([music[:-x], np.tile(body, (max(0, n - len(music) + x) // len(body) + 1, 1))])[:n].copy()
+    return duck(voice, np.concatenate([music[:-x], np.tile(body, (max(0, n - len(music) + x) // len(body) + 1, 1))])[:n].copy(), volume, sr)
 
+
+def duck(voice: np.ndarray, bed: np.ndarray, volume: float, sr: int) -> np.ndarray:
+    """Musikspur unter die Stimme mischen: unter Sprache leise, in Pausen lauter, am Anfang und Ende weich."""
+    n = len(voice)
     win = sr // 20  # 50 ms
     k = -(-n // win)
     mono = np.pad(np.abs(voice).max(axis=1), (0, k * win - n)).reshape(k, win).max(axis=1)

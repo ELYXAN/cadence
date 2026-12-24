@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import shutil
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -124,9 +125,11 @@ def _free(start: float, need: float, length: float, taken: list[tuple[float, flo
     return None
 
 
-def fill(scenes: list[dict], work: Path, seconds, camera: bool, log=print, progress=None, save=None) -> int:
+def fill(scenes: list[dict], work: Path, seconds, camera: bool, log=print, progress=None, save=None, only: set[int] | None = None) -> list[int]:
     """Offene Szenen mit YouTube-Abschnitten füllen (direkt in `scenes`). seconds(text) schätzt die Sprechdauer,
-    camera: es gibt eine Aufnahme mit Bild, Kamera-Szenen brauchen also nichts. Liefert die Anzahl gefüllter Szenen."""
+    camera: es gibt eine Aufnahme mit Bild, Kamera-Szenen brauchen also nichts.
+    only: nur diese Szenen neu besetzen, auch wenn sie schon Material haben; findet sich nichts Besseres, bleibt das alte.
+    Liefert die Nummern der gefüllten Szenen."""
     progress = progress or (lambda f: None)
     games = Counter(s["spiel"] for s in scenes if s["spiel"])
     main = games.most_common(1)[0][0] if games else ""
@@ -134,10 +137,15 @@ def fill(scenes: list[dict], work: Path, seconds, camera: bool, log=print, progr
     manager = downloader.DownloadManager()
     taken: dict[str, list[tuple[float, float]]] = {}
     sheets: dict[str, bool] = {}
-    total = 0
+    total: list[int] = []
+    for s in scenes:  # schon benutzte Stellen nicht noch einmal nehmen
+        if s["quelle_url"] and s["file"]:
+            taken.setdefault(s["quelle_url"].split("v=")[-1][:11], []).append((s["quelle_start"], s["quelle_start"] + seconds(s["text"])))
 
     def is_open(i: int) -> bool:
         s = scenes[i]
+        if only is not None:
+            return i in only and i not in total
         return not (s["file"] and Path(s["file"]).is_file()) and (s["typ"] != "kamera" or not camera)
 
     def boards(videos: list[dict]) -> list[dict]:
@@ -153,7 +161,7 @@ def fill(scenes: list[dict], work: Path, seconds, camera: bool, log=print, progr
                 sheets[v["id"]] = ok
         return [{**v, "sheet": f"{v['id']}.jpg"} for v in videos if sheets.get(v["id"])]
 
-    def load(picks: list[dict]) -> int:
+    def load(picks: list[dict]) -> list[int]:
         plan = []
         for t in picks:
             v, need = t["video"], max(4.0, seconds(scenes[t["i"]]["text"]) * 1.25)
@@ -165,19 +173,24 @@ def fill(scenes: list[dict], work: Path, seconds, camera: bool, log=print, progr
         def one(x):
             t, at, need = x
             a = max(0.0, at - PRE)
-            item = manager.section(t["video"]["url"], a, min(t["video"]["duration"], at + need + POST))
+            for attempt in range(2):  # YouTube bricht einzelne Abrufe ab; nach kurzer Pause klappt es meist
+                item = manager.section(t["video"]["url"], a, min(t["video"]["duration"], at + need + POST))
+                if item["status"] == "fertig" or item["error"] == downloader.BLOCKED:
+                    break
+                if not attempt:
+                    time.sleep(8)
             return t, at, at - a, item
-        done = 0
+        done = []
         with ThreadPoolExecutor(3) as ex:
             for k, (t, at, off, item) in enumerate(ex.map(one, plan)):
                 i = t["i"]
                 if item["status"] != "fertig":
                     log(f"  Szene {i + 1}: nicht geladen ({item['error']})")
                     continue
-                scenes[i] = clean_scene({**scenes[i], "file": item["path"], "src_start": off, "volume": 0, "status": "aktiv", "grund": t["grund"],
+                scenes[i] = clean_scene({**scenes[i], "file": item["path"], "src_start": off, "volume": 0, "status": "aktiv", "grund": t["grund"], "hinweis": "",
                                          "typ": "kamera" if scenes[i]["typ"] == "kamera" else "gameplay", "quelle_url": item["url"],
                                          "quelle_titel": item["title"], "quelle_kanal": item["channel"], "quelle_start": at})
-                done += 1
+                done.append(i)
                 step((k + 1) / len(plan))
         if save:
             save()
@@ -188,7 +201,7 @@ def fill(scenes: list[dict], work: Path, seconds, camera: bool, log=print, progr
     try:
         # 1) Szenen mit eigenem Suchbegriff
         step = lambda f: progress(0.3 + 0.4 * f)  # noqa: E731
-        first = [i for i, s in enumerate(scenes) if is_open(i) and s["typ"] != "kamera" and s["suche"]]
+        first = [i for i, s in enumerate(scenes) if is_open(i) and (s["typ"] != "kamera" or only is not None) and s["suche"]]
         if first:
             log(f"Suche Videos für {len(first)} Szenen …")
             queries = list({scenes[i]["suche"] for i in first})
@@ -222,7 +235,7 @@ def fill(scenes: list[dict], work: Path, seconds, camera: bool, log=print, progr
 
         # 2) Rest: allgemeines Gameplay, auch als Ersatz für Kamera-Szenen ohne Aufnahme
         step = lambda f: progress(0.78 + 0.2 * f)  # noqa: E731
-        rest = [i for i in range(len(scenes)) if is_open(i)]
+        rest = [i for i in range(len(scenes)) if is_open(i) and (only is None or not scenes[i]["file"] or scenes[i]["typ"] == "kamera")]
         if rest:
             log(f"Allgemeines Gameplay für {len(rest)} weitere Szenen …")
             names = [n for n, _ in Counter(scenes[i]["spiel"] or main for i in rest).most_common(4) if n]

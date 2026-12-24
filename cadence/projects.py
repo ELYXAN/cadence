@@ -34,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import accounts, broll, config, grafik, llm, material, schnitt, styles, szenen, voices
+from . import accounts, broll, config, feedback, grafik, musik, llm, material, schnitt, styles, szenen, voices
 from .render import AUDIO_SR, level_audio, read_audio, write_wav
 from .transcribe import transcribe
 
@@ -302,7 +302,8 @@ class ProjectManager:
         return p
 
     # ---------------- Aktionen
-    def create(self, idea: str, target_minutes: float = 8, style_id: str | None = None, title: str | None = None) -> dict:
+    def create(self, idea: str, target_minutes: float = 8, style_id: str | None = None, title: str | None = None,
+               mode: str = "aufnahme", voice_id: str | None = None) -> dict:
         idea = (idea or "").strip()
         if len(idea) < 10:
             raise ProjectError("Bitte die Video-Idee etwas genauer beschreiben (mindestens ein Satz).")
@@ -313,9 +314,9 @@ class ProjectManager:
             "target_minutes": max(1.0, min(float(target_minutes), 60.0)), "style_id": styles.fix_choice(style_id, "long"),
             "status": "wartet", "stage": "Skript wird vorbereitet", "progress": 0.0, "error": None, "notes": "",
             "created": datetime.now().isoformat(timespec="seconds"), "script": None, "scenes": [],
-            "material": {"mode": "aufnahme", "recordings": [], "broll": [], "voice_id": None, "subtitles": True,
+            "material": {"mode": mode if mode in ("aufnahme", "stimme") else "aufnahme", "recordings": [], "broll": [], "voice_id": voice_id or None, "subtitles": True,
                          "chapter_titles": True, "cut_mode": "skript", "analysis_track": None, "render_track": None,
-                         "zooms": True, "graphics": True, "music": None, "music_volume": 0.12},
+                         "zooms": True, "graphics": True, "music": None, "music_volume": 0.12, "auto_music": True},
             "output": None, "log": [],
         }
         self._write(p)
@@ -345,10 +346,39 @@ class ProjectManager:
         p = self.get(pid)
         if not p.get("script"):
             raise ProjectError("Es gibt noch kein Skript.")
-        if p["material"]["mode"] == "aufnahme" and not p["material"]["recordings"]:
-            self.update(pid, {"material": {"mode": "probe"}})
-        self._check_material(pid)
-        self._start(pid, "auto", "KI sucht das Material")
+        self._check_files(p["material"])
+        self._start(pid, "auto", "KI baut die Vorschau")
+
+    def give_feedback(self, pid: str, area: str, notes: list[dict]) -> None:
+        """Anmerkungen zum Skript oder zur Vorschau umsetzen lassen."""
+        p = self.get(pid)
+        notes = [{"text": str(n.get("text") or "").strip()[:1500], "szene": n.get("szene"), "sekunde": n.get("sekunde")} for n in notes or []]
+        notes = [n for n in notes if n["text"]][:40]
+        if not notes:
+            raise ProjectError("Bitte erst eine Anmerkung schreiben.")
+        if not p.get("script") or (area == "video" and not p["scenes"]):
+            raise ProjectError("Dafür gibt es noch keine Vorschau.")
+        if area == "video" and p["scenes_stale"]:
+            raise ProjectError("Das Skript wurde seit dem Szenenplan geändert. Bitte zuerst die Vorschau neu bauen lassen.")
+        with self.lock:
+            if self._read(pid)["status"] in RUNNING:
+                raise ProjectError("Das Projekt arbeitet gerade. Bitte warten.")
+            self._set(pid, feedback_offen={"area": area, "notes": notes})  # vor dem Einreihen, der Worker liest es
+            self._start(pid, "feedback", "KI liest dein Feedback")
+
+    def undo_feedback(self, pid: str) -> dict:
+        """Letzte Feedback-Runde zurücknehmen."""
+        with self.lock:
+            p = self._read(pid)
+            old = p.get("vor_feedback")
+            if p["status"] in RUNNING:
+                raise ProjectError("Das Projekt arbeitet gerade. Bitte warten.")
+            if not old:
+                raise ProjectError("Es gibt keine Feedback-Runde, die sich zurücknehmen lässt.")
+            runs = p.get("feedback") or []
+            if runs:
+                runs[-1]["zurueck"] = True
+            return self._set(pid, script=old["script"], scenes=old["scenes"], musik=old.get("musik", p.get("musik") or []), material={**p["material"], **old["settings"]}, vor_feedback=None, feedback=runs)
 
     def _start(self, pid: str, kind: str, stage: str) -> None:
         """Aufgabe einreihen; ein zweiter Klick während der Arbeit wird abgelehnt."""
@@ -370,6 +400,8 @@ class ProjectManager:
             if i is None:
                 raise ProjectError("Szene nicht gefunden")
             fixed = {k: scenes[i][k] for k in ("id", "text", "kapitel")}
+            if "file" in patch or "src_start" in patch:
+                fixed["hinweis"] = ""  # selbst gewählt, der Zweifel der KI ist erledigt
             scenes[i] = szenen.clean_scene({**scenes[i], **patch, **fixed})
             p["scenes"] = scenes
             self._write(p)
@@ -385,7 +417,7 @@ class ProjectManager:
                 p["tts_hash"] = None  # Text geändert → Stimme neu erzeugen
             if "material" in patch and isinstance(patch["material"], dict):
                 allowed = {"mode", "recordings", "broll", "voice_id", "subtitles", "chapter_titles", "cut_mode",
-                           "analysis_track", "render_track", "zooms", "graphics", "music", "music_volume"}
+                           "analysis_track", "render_track", "zooms", "graphics", "music", "music_volume", "auto_music"}
                 for k, v in patch["material"].items():
                     if k in allowed:
                         p["material"][k] = v
@@ -436,6 +468,17 @@ class ProjectManager:
             return new
         return self._edit_scenes(pid, fn)
 
+    def remove_music(self, pid: str, cid: str) -> dict:
+        with self.lock:
+            p = self._read(pid)
+            if p["status"] in RUNNING:
+                raise ProjectError("Das Projekt arbeitet gerade. Bitte warten.")
+            return self._set(pid, musik=[c for c in p.get("musik") or [] if c["id"] != cid])
+
+    def music_file(self, pid: str, cid: str) -> Path | None:
+        c = next((c for c in self._read(pid).get("musik") or [] if c["id"] == cid), None)
+        return Path(c["file"]) if c and Path(c["file"]).is_file() else None
+
     def cut(self, pid: str) -> None:
         """Nur den Ton schneiden, damit das Studio echte Zeiten zeigt."""
         self._check_material(pid)
@@ -444,6 +487,12 @@ class ProjectManager:
     def produce(self, pid: str) -> None:
         self._check_material(pid)
         self._start(pid, "produce", "In der Warteschlange")
+
+    @staticmethod
+    def _check_files(m: dict) -> None:
+        for f in m["recordings"] + m["broll"] + ([m["music"]] if m.get("music") else []):
+            if not Path(f).is_file():
+                raise ProjectError(f"Datei nicht gefunden: {f}")
 
     def _check_material(self, pid: str) -> None:
         p = self.get(pid)
@@ -457,9 +506,7 @@ class ProjectManager:
                 raise ProjectError(str(exc))
         if m["mode"] == "aufnahme" and not m["recordings"]:
             raise ProjectError("Bitte mindestens eine Aufnahme auswählen – oder auf „KI-Stimme“ umstellen.")
-        for f in m["recordings"] + m["broll"] + ([m["music"]] if m.get("music") else []):
-            if not Path(f).is_file():
-                raise ProjectError(f"Datei nicht gefunden: {f}")
+        self._check_files(m)
 
     def delete(self, pid: str) -> None:
         if self.current == pid:
@@ -480,6 +527,8 @@ class ProjectManager:
                     self._run_match(pid)
                 elif kind == "auto":
                     self._run_auto(pid)
+                elif kind == "feedback":
+                    self._run_feedback(pid)
                 elif kind == "cut":
                     self._run_cut(pid)
                 elif kind == "produce":
@@ -530,7 +579,7 @@ class ProjectManager:
         scenes = szenen.plan(p["script"], script_sentences(p["script"]), camera, styles.prompt_block(style, "long"))
         # schon gewähltes Material behalten, wo der Text gleich geblieben ist
         old = {s["text"]: s for s in szenen.clean(p.get("scenes")) if s["file"]}
-        keep = ("id", "typ", "file", "src_start", "volume", "status", "quelle_url", "quelle_titel", "quelle_kanal", "quelle_start")
+        keep = ("id", "typ", "file", "src_start", "volume", "status", "quelle_url", "quelle_titel", "quelle_kanal", "quelle_start", "hinweis")
         scenes = [szenen.clean_scene({**s, **{k: old[s["text"]][k] for k in keep}}) if s["text"] in old else s for s in scenes]
         self._log(pid, f"Szenenplan fertig: {len(scenes)} Szenen")
         self._set(pid, scenes=scenes, status="szenen", stage="Szenen prüfen und Material wählen", progress=1.0)
@@ -544,26 +593,155 @@ class ProjectManager:
         self._set(pid, scenes=scenes, status="szenen", progress=1.0,
                   stage=f"{n} Vorschläge aus deinen Aufnahmen prüfen" if n else "Keine passende Stelle in deinen Aufnahmen gefunden")
 
+    def _seconds(self, text: str) -> float:
+        return max(2.0, len(text.split()) / WORDS_PER_MIN * 60)
+
+    def _has_camera(self, m: dict) -> bool:
+        return m["mode"] == "aufnahme" and bool(m["recordings"]) and all(_probe(r)["has_video"] for r in m["recordings"])
+
     def _run_auto(self, pid: str) -> None:
+        """Alles bis zur Vorschau: Szenenplan, Material, Selbstkontrolle, Ton. Gerendert wird erst nach dem Okay des Users."""
         log = lambda msg: self._log(pid, msg)  # noqa: E731
-        if not self._read(pid).get("scenes"):
+        p = self.get(pid)
+        fresh = not p.get("scenes") or p["scenes_stale"]
+        if fresh:
             self._run_scenes(pid)
         p = self._read(pid)
         m, work = p["material"], self._dir(pid) / "work"
         work.mkdir(exist_ok=True)
         scenes = szenen.clean(p["scenes"])
+        save = lambda: self._set(pid, scenes=scenes)  # noqa: E731
         self._set(pid, status="bildregie", stage="KI sucht passendes Material", progress=0.02)
         if m["broll"] and any(s["typ"] == "gameplay" and not s["file"] for s in scenes):  # eigenes Material zuerst
             before = {s["id"] for s in scenes if s["file"]}
             szenen.match(scenes, m["broll"], work, log=log)
             scenes = [{**s, "status": "aktiv"} if s["file"] and s["id"] not in before else s for s in scenes]
-            self._set(pid, scenes=scenes)
-        camera = m["mode"] == "aufnahme" and all(_probe(r)["has_video"] for r in m["recordings"])
-        n = material.fill(scenes, work, lambda text: max(2.0, len(text.split()) / WORDS_PER_MIN * 60), camera, log=log,
-                          progress=self._progress(pid, 0.0, 1.0), save=lambda: self._set(pid, scenes=scenes))
+            save()
+        camera = self._has_camera(m)
+        filled = material.fill(scenes, work, self._seconds, camera, log=log, progress=self._progress(pid, 0.0, 0.7), save=save)
+        if filled:
+            self._set(pid, stage="KI prüft ihre Auswahl", progress=0.72)
+            self._review(scenes, filled, camera, work, log, self._progress(pid, 0.75, 0.2))
+            save()
         missing = sum(1 for s in scenes if not s["file"] and (s["typ"] != "kamera" or not camera))
-        log(f"Material fertig: {n} Szenen gefüllt" + (f", {missing} noch offen" if missing else ""))
-        self._run_produce(pid)
+        log(f"Material fertig: {len(filled)} Szenen gefüllt" + (f", {missing} noch offen" if missing else ""))
+        self._find_music(pid, log, fresh)
+        self._prepare_sound(pid, "Vorschau fertig")
+
+    def _times(self, p: dict) -> dict[str, tuple[float, float]]:
+        return {s["id"]: (s["t0"], s["t1"]) for s in schnitt.state(p, self._dir(p["id"]), self._estimate)["scenes"]}
+
+    def _find_music(self, pid: str, log, fresh: bool = False) -> None:
+        """Musikstellen planen und füllen, wenn es noch keine gibt. Ohne Musik geht es auch weiter."""
+        p = self._read(pid)
+        m, ids = p["material"], {s["id"] for s in p["scenes"]}
+        if m.get("music") or not m.get("auto_music", True) or (not fresh and any(ids & set(c["szenen"]) for c in musik.active(p))):
+            return
+        self._set(pid, status="bildregie", stage="KI sucht Musik", progress=0.95)
+        try:
+            times = self._times(p)
+            self._set(pid, musik=musik.fetch(musik.plan(szenen.clean(p["scenes"]), times), times, set(), log=log))
+        except Exception as exc:
+            log(f"Musiksuche fehlgeschlagen: {str(exc)[:200]}")
+
+    def _review(self, scenes: list[dict], ids: list[int], camera: bool, work: Path, log, progress=None) -> None:
+        """Selbstkontrolle: unpassende Bilder einmal ersetzen; was danach noch zweifelhaft ist, bekommt einen Hinweis."""
+        bad = feedback.check(scenes, ids, self._seconds, work, log=log)
+        log(f"Selbstkontrolle: {len(ids) - len(bad)} von {len(ids)} Szenen passen" + (f", {len(bad)} werden ausgetauscht" if bad else ""))
+        if not bad:
+            return
+        for b in bad:
+            s = scenes[b["szene"]]
+            log(f"  Szene {b['szene'] + 1}: {b['problem']}")
+            scenes[b["szene"]] = {**s, "suche": b["suche"] or s["suche"], "hinweis": b["problem"]}
+        new = material.fill(scenes, work, self._seconds, camera, log=log, progress=progress, only={b["szene"] for b in bad})
+        for b in feedback.check(scenes, new, self._seconds, work, log=log):
+            scenes[b["szene"]] = {**scenes[b["szene"]], "hinweis": b["problem"]}
+        left = sum(1 for b in bad if scenes[b["szene"]]["hinweis"])
+        log(f"Ausgetauscht: {len(new)}" + (f", bei {left} Szenen ist die KI noch unsicher" if left else ""))
+
+    def _prepare_sound(self, pid: str, done: str) -> None:
+        """Ton für die Vorschau, wenn schon möglich. Sonst bleiben die Zeiten geschätzt und die Meldung sagt, was fehlt."""
+        d, p = self._dir(pid), self._read(pid)
+        m, stage = p["material"], f"{done}: ansehen, Feedback geben oder rendern"
+        try:
+            if m["mode"] == "stimme":
+                voices.resolve(m.get("voice_id"))
+            ready = m["mode"] == "stimme" or (m["mode"] == "aufnahme" and m["recordings"])
+        except voices.VoiceError:
+            ready, stage = False, f"{done}, noch ohne Ton. Es fehlt die KI-Stimme"
+        if m["mode"] == "aufnahme" and not m["recordings"]:
+            stage = f"{done}, noch ohne Ton. Es fehlt deine Aufnahme"
+        cut = schnitt.load_cut(d / "work", p)
+        if ready and (not cut or cut["stale"]):
+            try:
+                self._cut(p, d, d / "work", lambda msg: self._log(pid, msg))
+            except Exception as exc:  # Material und Szenen sind fertig, also Vorschau trotzdem zeigen
+                self._log(pid, f"Ton fehlgeschlagen: {exc}")
+                self._set(pid, status="vorschau", stage=f"{done}, aber der Ton fehlt", error=str(exc), progress=1.0)
+                return
+        self._set(pid, status="vorschau", stage=stage, progress=1.0)
+
+    def _run_feedback(self, pid: str) -> None:
+        log = lambda msg: self._log(pid, msg)  # noqa: E731
+        p = self.get(pid)
+        job, m, work = p["feedback_offen"], p["material"], self._dir(pid) / "work"
+        work.mkdir(exist_ok=True)
+        texts = [n["text"] for n in job["notes"]]
+        backup = {"script": json.loads(json.dumps(p["script"])), "scenes": p["scenes"], "musik": p.get("musik") or [],
+                  "settings": {**{k: m.get(k, True) for k in feedback.SETTINGS.values()}, "music_volume": m.get("music_volume", 0.12)}}
+        entry = {"zeit": datetime.now().isoformat(timespec="seconds"), "bereich": job["area"], "punkte": texts}
+        log("Feedback: " + " | ".join(t[:120] for t in texts))
+        if job["area"] == "skript":
+            self._set(pid, status="skript wird geschrieben", stage="Claude überarbeitet das Skript", progress=0.2)
+            style = styles.prompt_block(styles.resolve(p.get("style_id"), "long"), "long")
+            script = feedback.revise_script(p["script"], texts, SCRIPT_SCHEMA, style)
+            log("Skript überarbeitet")
+            self._set(pid, script=script, title=script.get("titel") or p["title"], status="skript", stage="Skript überarbeitet, bitte noch einmal ansehen", progress=1.0,
+                      vor_feedback=backup, feedback=[*(p.get("feedback") or []), entry][-30:], feedback_offen=None)
+            return
+        self._set(pid, status="bildregie", stage="KI plant die Änderungen", progress=0.1)
+        text_ok = not (m["mode"] == "aufnahme" and m["recordings"])
+        times = self._times(p)
+        res = feedback.interpret(p["scenes"], {k: v[0] for k, v in times.items()}, job["notes"], text_ok, p)
+        script = json.loads(json.dumps(p["script"]))
+        scenes, want, changed = feedback.apply(res, p["scenes"], script, text_ok)
+        settings = {feedback.SETTINGS[e["name"]]: bool(e["an"]) for e in res.get("einstellungen") or [] if e["name"] in feedback.SETTINGS}
+        if res.get("musik_lautstaerke"):
+            settings["music_volume"] = round(max(0.02, min(0.5, float(res["musik_lautstaerke"]))), 3)
+        answer = (res.get("antwort") or "").strip()
+        cues, songs = (p.get("musik") or [], []) if m.get("music") else feedback.apply_music(res, p["scenes"], p.get("musik") or [])
+        before = {c["id"]: c["file"] for c in p.get("musik") or []}
+        if want:
+            self._set(pid, stage=f"Neues Material für {len(want)} {'Szene' if len(want) == 1 else 'Szenen'}", progress=0.25)
+            ids = {i for i, s in enumerate(scenes) if s["id"] in want}
+            camera = self._has_camera(m)
+            new = material.fill(scenes, work, self._seconds, camera, log=log, progress=self._progress(pid, 0.25, 0.45), only=ids)
+            self._set(pid, stage="KI prüft ihre Auswahl", progress=0.75)
+            for b in feedback.check(scenes, new, self._seconds, work, log=log):
+                scenes[b["szene"]] = {**scenes[b["szene"]], "hinweis": b["problem"]}
+            failed = sorted(i + 1 for i in ids - set(new))
+            if failed:
+                answer += f" Für Szene {', '.join(map(str, failed))} habe ich kein besseres Material gefunden, dort bleibt alles wie es war."
+        if songs:
+            self._set(pid, stage="KI sucht andere Musik", progress=0.8)
+            new = []
+            try:
+                new = musik.fetch(songs, times, {c["quelle_url"].split("v=")[-1][:11] for c in p.get("musik") or []}, log=log)
+            except Exception as exc:
+                log(f"Musiksuche fehlgeschlagen: {str(exc)[:200]}")
+            got = {c["id"] for c in new}
+            cues = [c for c in cues if c["id"] not in got] + new
+            if len(new) < len(songs):
+                answer += f" Bei {len(songs) - len(new)} Musikstelle{'n' if len(songs) - len(new) > 1 else ''} habe ich nichts Passendes gefunden, dort bleibt es wie bisher."
+        entry["musik"] = before != {c["id"]: c["file"] for c in cues} or "music_volume" in settings or "auto_music" in settings
+        entry.update(antwort=answer, szenen=[i + 1 for i, s in enumerate(scenes) if s["id"] in changed])
+        log(f"Feedback umgesetzt: {len(changed)} Szenen geändert")
+        self._set(pid, scenes=scenes, script=script, musik=cues, material={**m, **settings}, vor_feedback=backup, feedback=[*(p.get("feedback") or []), entry][-30:],
+                  feedback_offen=None)
+        if settings.get("auto_music"):
+            self._find_music(pid, log)
+        self._prepare_sound(pid, "Feedback umgesetzt")
 
     # ---------------- 2+3+4) Produktion
     def _cut(self, p: dict, d: Path, work: Path, log):
@@ -589,7 +767,7 @@ class ProjectManager:
         work.mkdir(exist_ok=True)
         _, _, _, audio, _ = self._cut(p, d, work, lambda msg: self._log(pid, msg))
         self._log(pid, f"Ton geschnitten: {_fmt_ts(len(audio) / AUDIO_SR)}")
-        self._set(pid, status="fertig" if p.get("output") else "szenen", stage="Ton geschnitten, Bild im Studio prüfen", progress=1.0)
+        self._set(pid, status="vorschau", stage="Ton fertig, Vorschau im Studio ansehen", progress=1.0)
 
     def _run_produce(self, pid: str) -> None:
         d = self._dir(pid)
@@ -612,6 +790,10 @@ class ProjectManager:
         audio = broll.mix_audio(audio, szenen.sound_entries(placed), AUDIO_SR, log=log)
         if m.get("music"):
             audio = szenen.add_music(audio, m["music"], float(m.get("music_volume") or 0), AUDIO_SR, log=log)
+        songs = musik.schedule(musik.active(p), placed)
+        if songs:
+            audio = szenen.duck(audio, musik.bed(songs, len(audio), AUDIO_SR, log=log), float(m.get("music_volume") or 0), AUDIO_SR)
+            log(f"Musik: {len(songs)} Stücke")
         write_wav(audio_wav, audio)
 
         # Bild
@@ -657,6 +839,8 @@ class ProjectManager:
         description = script.get("beschreibung", "").strip()
         if len(chapters) >= 3:
             description += "\n\nKapitel:\n" + "\n".join(chap_lines)
+        if songs:
+            description += "\n\nMusik:\n" + "\n".join(musik.credits(songs))
         description += "\n\n" + " ".join(f"#{t.replace(' ', '')}" for t in tags[:3])
         thumb = d / "thumbnail.jpg"
         _ffmpeg(["-ss", f"{min(total * 0.15, 30):.1f}", "-i", str(out), "-frames:v", "1", "-q:v", "3", str(thumb)])
@@ -665,7 +849,8 @@ class ProjectManager:
                   "tags": tags, "thumbnail_text": script.get("thumbnail_text"), "rendered_at": int(time.time()),
                   "missing": p.get("missing_sentences", []) if m["mode"] == "aufnahme" else [],
                   "missing_visuals": missing_visuals, "probe": m["mode"] == "probe",
-                  "sources": sorted({f"{s['quelle_kanal']} – {s['quelle_url']}" for s in placed if s["quelle_url"] and szenen.has_material(s)})}
+                  "sources": sorted({f"{s['quelle_kanal']} – {s['quelle_url']}" for s in placed if s["quelle_url"] and szenen.has_material(s)}
+                                    | {f"Musik: {c['quelle_titel']} – {c['quelle_kanal']} – {c['quelle_url']}{'' if c['frei'] else ' (Freigabe unklar)'}" for c in songs})}
         accounts.write_json(d / "metadaten.json", output)
         schnitt.save_rendered(work, p, scenes)
         log(f"Fertig: {_fmt_ts(total)} Video, {len(chapters)} Kapitel")
@@ -692,16 +877,20 @@ class ProjectManager:
         blocks = [b for b in blocks if b["text"].strip()]
         tts_dir = work / "stimme"
         voices.resolve(m.get("voice_id"))  # fehlende/ungültige Stimme gleich melden
-        key = json.dumps([m.get("voice_id"), accounts.load_settings()["elevenlabs"], [b["text"] for b in blocks]],
-                         ensure_ascii=False)
-        items = [{"id": f"b{i:03d}", "text": b["text"], "out": str(tts_dir / f"b{i:03d}.wav")} for i, b in enumerate(blocks)]
-        digest = hashlib.sha1(key.encode("utf-8")).hexdigest()
-        if p.get("tts_hash") != digest or not all(Path(it["out"]).exists() for it in items):
-            shutil.rmtree(tts_dir, ignore_errors=True)
+        # Jeder Abschnitt hat eine eigene Datei nach Stimme + Text: Nach einer Textänderung wird nur er neu gesprochen (spart Guthaben)
+        base = json.dumps([m.get("voice_id"), accounts.load_settings()["elevenlabs"]], ensure_ascii=False)
+        items = []
+        for i, b in enumerate(blocks):
+            name = hashlib.sha1(f"{base}{b['text']}".encode()).hexdigest()[:16]
+            items.append({"id": f"b{i:03d}", "text": b["text"], "out": str(tts_dir / f"{name}.wav"),
+                          "prev": blocks[i - 1]["text"] if i else None, "next": blocks[i + 1]["text"] if i + 1 < len(blocks) else None})
+        digest = hashlib.sha1("".join(it["out"] for it in items).encode()).hexdigest()
+        todo = list({it["out"]: it for it in items if not Path(it["out"]).exists()}.values())
+        if todo:
+            self._set(p["id"], status="stimme", progress=0.05, stage="ElevenLabs spricht das Skript")
+            voices.synthesize(todo, m.get("voice_id"), tts_dir, log=log, progress=self._progress(p["id"], 0.05, 0.4))
+        if p.get("tts_hash") != digest or todo:
             (work / "stimme_transkript.json").unlink(missing_ok=True)  # gehört zur alten Stimme
-            self._set(p["id"], status="stimme", progress=0.05,
-                      stage="ElevenLabs spricht das Skript")
-            voices.synthesize(items, m.get("voice_id"), tts_dir, log=log, progress=self._progress(p["id"], 0.05, 0.4))
             self._set(p["id"], tts_hash=digest)
         # Zusammensetzen mit Pausen
         parts, timeline, chapters, t = [], [], [], 0.0

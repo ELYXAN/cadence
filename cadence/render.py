@@ -81,7 +81,6 @@ def write_wav(path: Path, audio: np.ndarray, sr: int = AUDIO_SR) -> Path:
 
 
 DEFAULT_OPTS = {"teaser": True, "jumpcuts": True, "progress_bar": False}
-FPS = 30
 JUMP_GAP = 0.6    # nur Pausen ab dieser Länge (laut Wortzeiten) kommen infrage
 JUMP_PAD = 0.16   # so viel Ruhe bleibt vor und nach jedem Schnitt stehen
 JUMP_MIN_CUT = 0.25
@@ -171,6 +170,11 @@ def _pause_list(clip: dict, words: list[dict], opts: dict, audio, sr: int) -> li
     return [p for p in pieces if p["end"] - p["start"] > 0.1]
 
 
+def clip_fps(video: str | Path) -> int:
+    """Bildrate des Shorts: 60, wenn die Quelle so flüssig ist (Spiel und Untertitel bewegen sich dann weicher), sonst 30."""
+    return 60 if reframe.video_info(str(video)).fps >= 49 else 30
+
+
 def zoom_plan(pieces: list[dict], every: float, fps: int = 30) -> list[list[tuple[int, bool]]]:
     """Punch-in-Zooms: pro Stück eine Liste (Frames, gezoomt?) – nur Bild, der Ton bleibt durchgehend.
 
@@ -224,6 +228,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     work = out_dir / f"_{stem}"
     work.mkdir(exist_ok=True)
     start, end = float(clip["start"]), float(clip["end"])
+    FPS = clip_fps(video)
     enc_hq = [x if x != "21" else "18" for x in config.video_encoder()]  # Zwischenstufe in höherer Qualität
 
     # 1) Bild für Clip (und Teaser) im Hochformat rendern
@@ -349,7 +354,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     if cap:
         cap["img"].save(work / "caption.png")
         chain += (f"[ohnecap];movie=caption.png,format=rgba[cap];"
-                  f"[ohnecap][cap]overlay=x={cap['x']}:y={cap['y']}:enable='lt(t,{cap['until']:.3f})'")
+                  f"[ohnecap][cap]overlay=x={cap['x']}:y={cap['y']}:enable='gte(t,{cap['from']:.3f})*lt(t,{cap['until']:.3f})'")
     # Bild-Ebenen der Maske (Logos, Rahmen) erst hier: stehen bei Zooms ruhig, Untertitel liegen darüber
     src, pre = "0:v", reframe.mask_image_chain(mask if used_layout == "mask" else None, "0:v", "mimg")
     if pre:

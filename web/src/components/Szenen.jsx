@@ -14,12 +14,20 @@ const NO_SOURCE = { quelle_url: "", quelle_titel: "", quelle_kanal: "", quelle_s
 const fname = (p) => (p || "").split(/[\\/]/).pop();
 const seconds = (text) => Math.max(2, Math.round((text.split(/\s+/).filter(Boolean).length / 140) * 60)); // wie WORDS_PER_MIN im Backend
 
+/** KI baut die Vorschau: Szenen, Material, Selbstkontrolle, Ton. Gerendert wird erst danach im Studio. */
+export function buildPreview(p, act) {
+  const open = (p.scenes || []).filter((s) => !s.file).length;
+  const chars = [p.script.hook, ...p.script.kapitel.flatMap((c) => c.abschnitte.map((a) => a.text))].join(" ").length;
+  return act(() => api.autoProject(p.id), "Die KI baut die Vorschau",
+    `Die KI ${p.scenes?.length && !p.scenes_stale ? `sucht für ${open} offene Szenen` : "plant die Szenen, sucht"} passende YouTube-Abschnitte, lädt sie und prüft ihre Auswahl.${!p.material.music && (p.material.auto_music ?? true) ? " Dazu sucht sie kurze Musikstücke auf YouTube." : ""} Selbst gewähltes Material bleibt. Danach siehst du die Vorschau und kannst Feedback geben, gerendert wird noch nichts. Das dauert etwa 10 Minuten.\n\n`
+    + (p.material.mode === "stimme" && p.material.voice_id ? `ElevenLabs spricht das Skript, das verbraucht bis zu ${chars.toLocaleString("de-DE")} Zeichen deines Guthabens.\n\n` : "")
+    + "Bild und Musik gehören anderen Kanälen: Prüf sie, bevor du das Video veröffentlichst.");
+}
+
 export default function Szenen({ p, running, dirty, act, onChange }) {
   const scenes = p.scenes || [];
   const plan = () => act(() => api.planScenes(p.id), "Claude plant die Szenen", scenes.length ? "Szenenplan neu erstellen? Gewähltes Material bleibt nur bei Szenen, deren Text gleich bleibt." : null);
-  const open = scenes.filter((s) => !s.file).length;
-  const auto = () => act(() => api.autoProject(p.id), scenes.length && !open ? "Das Video wird gerendert" : "Die KI sucht das Material und rendert danach das Video",
-    scenes.length && !open ? null : `${scenes.length ? `Die KI sucht für ${open} offene Szenen passende YouTube-Abschnitte, lädt sie und rendert das Video.` : "Die KI plant die Szenen, sucht passende YouTube-Abschnitte, lädt sie und rendert das Video."} Schon gewähltes Material bleibt. Das dauert etwa 10 bis 15 Minuten.\n\nOhne Aufnahme entsteht ein Probeschnitt ohne Stimme. Die Abschnitte gehören anderen Kanälen: Prüf sie, bevor du das Video veröffentlichst.`);
+  const auto = () => buildPreview(p, act);
   const patch = async (sid, data, msg) => {
     try {
       await api.updateScene(p.id, sid, data);
@@ -34,8 +42,8 @@ export default function Szenen({ p, running, dirty, act, onChange }) {
     return (
       <section className="card empty">
         <Clapperboard size={26} />
-        <div>Claude legt zu jeder Stelle im Skript fest, was zu sehen ist. Danach wählst du das Material, oder die KI macht alles und du siehst gleich das fertige Video.</div>
-        <button className="btn primary" disabled={running || dirty} onClick={auto}><Wand2 size={15} />KI macht alles</button>
+        <div>Claude legt zu jeder Stelle im Skript fest, was zu sehen ist. Danach wählst du das Material, oder die KI baut gleich die ganze Vorschau.</div>
+        <button className="btn primary" disabled={running || dirty} onClick={auto}><Wand2 size={15} />Vorschau bauen lassen</button>
         <button className="btn" disabled={running || dirty} onClick={plan}>{running ? <Loader2 size={15} className="spin" /> : <Clapperboard size={15} />}Szenenplan erstellen</button>
       </section>
     );
@@ -49,7 +57,7 @@ export default function Szenen({ p, running, dirty, act, onChange }) {
       <div className="form-section-head">
         <h2>Szenen</h2>
         <span className="muted small">{done} von {needs.length} mit Material{proposals > 0 && ` · ${proposals} Vorschläge prüfen`}</span>
-        <button className="btn primary sm push" disabled={running || dirty} title="Material für alle offenen Szenen suchen, laden und das Video rendern" onClick={auto}><Wand2 size={14} />{open ? "KI wählt alles aus" : "Video rendern"}</button>
+        <button className="btn primary sm push" disabled={running || dirty} title="Material für alle offenen Szenen suchen, laden und prüfen" onClick={auto}><Wand2 size={14} />{scenes.some((s) => !s.file) ? "KI wählt alles aus" : "Vorschau aktualisieren"}</button>
         <button className="btn sm" disabled={running || !p.material.broll.length} title={p.material.broll.length ? "Die KI sichtet deine Gameplay-Videos" : "Erst rechts unter „Gameplay / B-Roll“ eigene Videos hinzufügen"}
           onClick={() => act(() => api.matchScenes(p.id), "Deine Videos werden gesichtet")}><ScanSearch size={14} />Eigenes Material zuordnen</button>
         <a className="btn sm" href={`#/projekt/${p.id}/studio`}><MonitorPlay size={14} />Im Studio öffnen</a>
@@ -81,6 +89,7 @@ export function Scene({ s, nr, running, onPatch, seconds_ }) {
       </div>
       <div className="scene-body">
         <p className="scene-text">{s.text}</p>
+        {s.hinweis && <div className="hint warn-hint small">KI unsicher: {s.hinweis}</div>}
         <div className="scene-row">
           <select value={s.typ} disabled={running} aria-label="Art der Szene" onChange={(e) => onPatch({ typ: e.target.value, ...(s.file ? { file: null, ...NO_SOURCE } : {}) })}>
             {Object.entries(TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}

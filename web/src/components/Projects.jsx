@@ -12,6 +12,7 @@ export const PROJECT_STATUS = {
   skript: { label: "Skript bereit", tone: "info" },
   bildregie: { label: "Bildregie", tone: "busy" },
   szenen: { label: "Szenen bereit", tone: "info" },
+  vorschau: { label: "Vorschau bereit", tone: "info" },
   stimme: { label: "KI-Stimme spricht", tone: "busy" },
   transkribiert: { label: "Transkribiert", tone: "busy" },
   schneidet: { label: "Schneidet", tone: "busy" },
@@ -34,12 +35,16 @@ export function LongFormIdea() {
   const [minutes, setMinutes] = useState(8);
   const [styleId, setStyleId] = useState("standard");
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api.styles().then(setStyles).catch(() => {}); }, []);
+  const [mode, setMode] = useState("aufnahme");
+  const [voiceId, setVoiceId] = useState("");
+  const [voices, setVoices] = useState({ voices: [] });
+  useEffect(() => { api.styles().then(setStyles).catch(() => {}); api.voices().then(setVoices).catch(() => {}); }, []);
+  const { elOwn, elAcc } = voiceOptions(voices);
 
   const create = async () => {
     setBusy(true);
     try {
-      const p = await api.createProject({ idea, target_minutes: Number(minutes), style_id: styleId });
+      const p = await api.createProject({ idea, target_minutes: Number(minutes), style_id: styleId, mode, voice_id: mode === "stimme" ? voiceId || null : null });
       go(`/projekt/${p.id}`);
     } catch (e) {
       toast(e.message, "bad");
@@ -52,6 +57,21 @@ export function LongFormIdea() {
     <section className="card idea-card">
       <div className="form-section-head"><span className="step-num"><Lightbulb size={14} /></span><h2>Worum geht es?</h2></div>
       <textarea rows={3} placeholder="z. B. „Diese PS3-Platins musst du vor der Server-Abschaltung noch holen“" value={idea} onChange={(e) => setIdea(e.target.value)} />
+      <div className="field"><span>Wer spricht?</span>
+        <div className="segmented wide">
+          <button className={mode === "aufnahme" ? "active" : ""} onClick={() => setMode("aufnahme")}><Mic size={15} />Ich spreche selbst</button>
+          <button className={mode === "stimme" ? "active" : ""} onClick={() => setMode("stimme")}><AudioLines size={15} />KI-Stimme (ElevenLabs)</button>
+        </div>
+      </div>
+      {mode === "aufnahme" ? <p className="muted small">Du siehst zuerst Skript und Bildvorschau und sprichst danach ein.</p>
+        : elOwn.length + elAcc.length > 0 ? (
+          <label className="field"><span>Stimme</span>
+            <select value={voiceId} onChange={(e) => setVoiceId(e.target.value)}>
+              <option value="">Später wählen</option>
+              {elOwn.map((v) => <option key={v.id} value={v.id}>{v.name} (Klon)</option>)}
+              {elAcc.map((v) => <option key={v.voice_id} value={`el:${v.voice_id}`}>{v.name}</option>)}
+            </select></label>
+        ) : <p className="muted small">Noch keine Stimme verfügbar. Du kannst trotzdem anfangen und <a className="link small inline" href="#/einstellungen?bereich=ki-stimme">ElevenLabs verbinden</a>, bevor du renderst.</p>}
       <div className="idea-row">
         <label className="field"><span>Ziellänge</span>
           <div className="range"><input type="range" min="2" max="30" value={minutes} onChange={(e) => setMinutes(e.target.value)} /><strong className="range-value">{minutes}′</strong></div>

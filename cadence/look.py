@@ -17,7 +17,7 @@ from pathlib import Path
 from . import accounts, caption, styles
 
 SUB_KEYS = ("animation", "font", "size", "words", "highlight", "emphasis_color", "uppercase", "y", "scale")
-OPT_KEYS = ("teaser", "jumpcuts", "progress_bar", "socials", "socials_mode", "socials_seconds")
+OPT_KEYS = ("teaser", "jumpcuts", "progress_bar", "socials", "socials_mode", "socials_seconds", "socials_start")
 SIZES = ("klein", "mittel", "gross")
 PRESETS = {
     "auto": "Facecam oben, Spiel unten (automatisch erkannt)",
@@ -76,7 +76,9 @@ def clean_patch(patch: dict | None) -> dict:
             elif k == "socials_mode":
                 o[k] = v if v in ("overlay", "outro") else "overlay"
             elif k == "socials_seconds":  # 0 = automatisch
-                o[k] = round(max(1.0, min(600.0, float(v))), 1) if float(v) else 0
+                o[k] = round(max(1.0, min(600.0, float(v))), 2) if float(v) else 0
+            elif k == "socials_start":  # Beginn im Short; ohne Wert: am Ende
+                o[k] = round(max(0.0, min(600.0, float(v))), 2)
             else:
                 o[k] = bool(v)
         out["opts"] = o
@@ -98,8 +100,10 @@ def clean_patch(patch: dict | None) -> dict:
                 c[k] = round(min(max(float(v), 0.0), 0.95), 4)
             elif k == "scale":
                 c[k] = round(min(max(float(v), 0.3), 3.0), 3)
+            elif k == "start":
+                c[k] = round(max(0.0, min(600.0, float(v))), 2)
             elif k == "seconds":
-                c[k] = round(max(0.0, min(600.0, float(v))), 1)  # 0 = ganzer Clip
+                c[k] = round(max(0.0, min(600.0, float(v))), 2)  # 0 = bis zum Ende
             elif k in ("color1", "color2") and _HEX.fullmatch(str(v)):
                 c[k] = str(v)
         out["caption"] = c
@@ -160,7 +164,7 @@ def effective(job_dir: Path, meta: dict, clip: dict | None = None) -> dict:
     socials_cfg = None
     if opts.get("socials") and any((v or "").strip() for v in shorts["socials"].values()):
         socials_cfg = {"handles": shorts["socials"], "mode": opts.get("socials_mode") or "overlay",
-                       "text": shorts["socials_text"], "seconds": opts.get("socials_seconds") or 0}
+                       "text": shorts["socials_text"], "seconds": opts.get("socials_seconds") or 0, "start": opts.get("socials_start")}
     return {
         "layout": "mask" if mask else meta.get("layout", "face"),
         "mask": mask,

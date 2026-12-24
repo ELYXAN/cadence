@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ExternalLink, Film, FolderOpen, ImagePlus, Loader2, Plus, Search, Sparkles, Trash2, Volume2, VolumeX, X } from "lucide-react";
 import { api, mediaUrl } from "../api.js";
+import { outTime } from "../timeline.js";
 import { toast } from "../toast.js";
 import BrollYouTube, { MAX_DUR } from "./BrollYouTube.jsx";
 import FileBrowser from "./FileBrowser.jsx";
@@ -12,7 +13,6 @@ import { Box, frameUrl, snapper } from "./Masks.jsx";
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const fname = (p) => (p || "").split(/[\\/]/).pop();
 const isImage = (p) => /\.(png|jpe?g|webp)$/i.test(p || "");
-const IMAGE_BOX = [0.1, 0.1, 0.8, 0.36]; // oben im Bild, über den Untertiteln
 const PRESETS = [
   ["Vollbild", [0, 0, 1, 1], "cover"],
   ["Obere Hälfte", [0, 0, 1, 0.5], "cover"],
@@ -20,35 +20,18 @@ const PRESETS = [
   ["Bild-in-Bild", [0.05, 0.56, 0.9, 0.28], "contain"],
 ];
 
-// Quellzeit → Zeit im fertigen Short (wie broll.out_time im Backend), aus der Zeitachse der Live-Vorschau
-export function outTime(at, pieces) {
-  const main = (pieces || []).filter((s) => s.src === "main");
-  for (const s of main) {
-    if (at >= s.start - 0.05 && at < s.end) return s.o0 + Math.max(0, at - s.start);
-    if (at < s.start) return s.o0;
-  }
-  return null;
-}
-
-export default function BrollPanel({ job, clip, pieces, total, locked, onSaved }) {
+export default function BrollPanel({ job, clip, pieces, total, locked, onSaved, saveItems, onAddImage, onAddFootage, sel, setSel }) {
   const [items, setItems] = useState(clip.broll || []);
-  const [open, setOpen] = useState(null);
+  const [open, setOpenId] = useState(sel?.kind === "broll" ? sel.id : null);
+  const setOpen = (id) => { setOpenId(id); setSel(id ? { kind: "broll", id } : null); };
+  useEffect(() => { if (sel?.kind === "broll") setOpenId(sel.id); }, [sel]); // in der Zeitleiste gewählt → hier aufklappen
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const imageInput = useRef(null);
   const [words, setWords] = useState(null);
-  useEffect(() => setItems(clip.broll || []), [clip.broll]);
+  useEffect(() => setItems(clip.broll || []), [JSON.stringify(clip.broll)]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const save = async (next, ok) => {
-    setItems(next);
-    try {
-      await api.updateClip(job.id, clip.id, { broll: next });
-      if (ok) toast(ok);
-      onSaved();
-    } catch (e) {
-      toast(e.message, "bad");
-    }
-  };
+  const save = (next, ok) => { setItems(next); return saveItems(next, ok); };
   const patch = (id, p, persist = true, ok) => {
     const next = items.map((b) => (b.id === id ? { ...b, ...p } : b));
     if (persist) save(next, ok);
@@ -66,29 +49,10 @@ export default function BrollPanel({ job, clip, pieces, total, locked, onSaved }
     }
   };
 
-  const add = async () => {
-    const w = await loadWords();
-    const first = w[Math.min(5, Math.max(0, w.length - 1))];
-    const id = Math.random().toString(36).slice(2, 10);
-    const item = { id, file: null, src_start: 0, dur: 3, at: first?.start ?? clip.start, anchor: anchorFrom(w, first), box: [0, 0, 1, 1], fit: "cover", volume: 0.2, status: "vorschlag", spiel: "", szene: "", suche: "", grund: "" };
-    setItems([...items, item]);
-    setOpen(id);
-  };
-
   const addImage = async (file) => {
     if (!file) return;
     setUploading(true);
-    try {
-      const [{ path }, w] = await Promise.all([api.uploadBrollImage(file), loadWords()]);
-      const first = w[Math.min(5, Math.max(0, w.length - 1))];
-      const id = Math.random().toString(36).slice(2, 10);
-      await save([...items, { id, file: path, src_start: 0, dur: 4, at: first?.start ?? clip.start, anchor: anchorFrom(w, first), box: IMAGE_BOX, fit: "contain", volume: 0, status: "aktiv", szene: file.name.replace(/\.[^.]+$/, ""), spiel: "", suche: "", grund: "" }], "Bild eingeblendet. Unten Stelle und Platz wählen.");
-      setOpen(id);
-    } catch (e) {
-      toast(e.message, "bad");
-    } finally {
-      setUploading(false);
-    }
+    try { await onAddImage(file); } finally { setUploading(false); }
   };
 
   const suggest = async () => {
@@ -112,18 +76,18 @@ export default function BrollPanel({ job, clip, pieces, total, locked, onSaved }
           <button className="btn sm" disabled={busy || locked} onClick={suggest} title="KI sucht Stellen, an denen eine Gameplay-Szene das Gesagte zeigt">
             {busy ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}{busy ? "KI sucht …" : "KI: Stellen finden"}
           </button>
-          <button className="btn sm" disabled={locked || uploading} onClick={() => imageInput.current.click()} title="PNG, JPG oder WebP hochladen und einblenden">
+          <button className="btn sm" disabled={locked || uploading} onClick={() => imageInput.current.click()} title="PNG, JPG oder WebP an der Abspielposition einblenden">
             {uploading ? <Loader2 size={13} className="spin" /> : <ImagePlus size={13} />}Bild hochladen</button>
           <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { addImage(e.target.files[0]); e.target.value = ""; }} />
-          <button className="btn sm" disabled={locked} onClick={add}><Plus size={13} />Einblendung</button>
+          <button className="btn sm" disabled={locked} onClick={() => onAddFootage()}><Plus size={13} />Footage</button>
         </div>
       </div>
-      <p className="muted small">Kurze Szenen oder Bilder über dem Short, z. B. Gameplay, ein Screenshot oder ein Cover zu dem, worüber gerade gesprochen wird. Startet an einer Textstelle (bleibt bei Jump-Cuts richtig), Untertitel bleiben darüber. Wirkt beim nächsten Rendern.</p>
+      <p className="muted small">Kurze Szenen oder Bilder über dem Short, z. B. Gameplay, ein Screenshot oder ein Cover zu dem, worüber gerade gesprochen wird. Neue Einblendungen starten an der Abspielposition. In der Zeitleiste kannst du sie frei verschieben, kürzen und übereinanderlegen; die obere Ebene verdeckt die untere. Untertitel bleiben immer darüber.</p>
       {items.length === 0 && <div className="empty-small">Keine Einblendungen.</div>}
       <div className="broll-list">
         {items.map((b) => (
           <BrollItem key={b.id} b={b} open={open === b.id} onToggle={() => setOpen(open === b.id ? null : b.id)}
-            t0={outTime(b.at, pieces)} total={total} loadWords={loadWords} words={words}
+            t0={outTime(b, pieces)} total={total} loadWords={loadWords} words={words}
             onPatch={(p, persist, ok) => patch(b.id, p, persist, ok)} onSave={() => save(items)}
             onDelete={() => save(items.filter((x) => x.id !== b.id), "Einblendung entfernt")} />
         ))}
@@ -235,7 +199,7 @@ function BrollItem({ b, open, onToggle, t0, total, loadWords, words, onPatch, on
                   {!words && <Loader2 size={14} className="spin muted" />}
                   {(words || []).map((w, i) => (
                     <button key={i} className={`broll-word ${Math.abs(w.start - b.at) < 0.02 ? "on" : ""} ${w.start > b.at && w.start < b.at + b.dur ? "in" : ""}`}
-                      onClick={() => onPatch({ at: w.start, anchor: anchorFrom(words, w) })}>{w.word}</button>
+                      onClick={() => onPatch({ at: w.start, vorab: null, anchor: anchorFrom(words, w) })}>{w.word}</button>
                   ))}
                 </div>
               </div>
