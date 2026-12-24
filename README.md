@@ -2,9 +2,8 @@
 
 *Content im Takt.*
 
-> **Content OS:** Dieser Ordner ist zugleich das Content-Betriebssystem. Agenten starten bei
-> [AGENTS.md](AGENTS.md), die Karte steht in [INDEX.md](INDEX.md), der Projektstand in
-> [projects/cadence-app.md](projects/cadence-app.md). Diese README beschreibt nur die Technik der App.
+> Der Projektstand steht in [projects/cadence-app.md](projects/cadence-app.md), Kanal und Content-Regeln in
+> [content/](content/index.md). Diese README beschreibt nur die Technik der App.
 
 Langform-Videos rein, fertige Shorts raus. Läuft lokal auf dem eigenen PC (GPU für Whisper und Rendering).
 
