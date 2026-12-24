@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AudioLines, Check, KeyRound, Loader2, Unplug } from "lucide-react";
+import { AudioLines, KeyRound, Loader2, Unplug } from "lucide-react";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
 import { Badge, Progress } from "./Status.jsx";
@@ -14,12 +14,6 @@ function Slider({ label, hint, value, min, max, step, onChange }) {
       {hint && <span className="muted small">{hint}</span>}
     </label>
   );
-}
-
-function Lexicon({ value, onSave }) {
-  const [v, setV] = useState(value);
-  useEffect(() => setV(value), [value]);
-  return <textarea className="lexicon" rows={8} value={v} onChange={(e) => setV(e.target.value)} onBlur={() => v !== value && onSave(v)} spellCheck={false} />;
 }
 
 // Karte „KI-Stimme“ auf der Kontoseite: ElevenLabs-Schlüssel, Guthaben, Modell, Klang-Regler
@@ -52,7 +46,7 @@ export default function VoiceSettings({ data, onReload }) {
         <span className="voice-icon big"><AudioLines size={20} /></span>
         <div>
           <h2>KI-Stimme</h2>
-          <div className="muted small">Lokal mit Chatterbox (kostenlos) oder mit ElevenLabs (natürlicher, kostenpflichtig) – pro Stimme wählbar.</div>
+          <div className="muted small">Optional über ElevenLabs (kostenpflichtig). Eigene Aufnahmen brauchen das nicht.</div>
         </div>
       </div>
 
@@ -105,24 +99,6 @@ export default function VoiceSettings({ data, onReload }) {
         )}
       </div>
 
-      <div className="provider-box">
-        <div className="row-between"><strong>Chatterbox (lokal)</strong><Badge tone="ok"><Check size={11} />kostenlos</Badge></div>
-        <div className="slider-grid">
-          <Slider label="Ausdruck" hint="höher = emotionaler" value={s.chatterbox.exaggeration} min={0.25} max={1} step={0.05} onChange={(v) => save("chatterbox", "exaggeration", v)} />
-          <Slider label="Tempo-Steuerung" hint="niedriger = ruhiger und oft natürlicher" value={s.chatterbox.cfg_weight} min={0.1} max={1} step={0.05} onChange={(v) => save("chatterbox", "cfg_weight", v)} />
-          <Slider label="Variation" hint="niedriger = weniger Versprecher und Störgeräusche" value={s.chatterbox.temperature} min={0.4} max={1} step={0.05} onChange={(v) => save("chatterbox", "temperature", v)} />
-        </div>
-        <label className="switch-row">
-          <input type="checkbox" className="switch" checked={!!s.chatterbox.qc} onChange={(e) => save("chatterbox", "qc", e.target.checked)} />
-          <span><strong>Selbstkontrolle</strong><span className="muted small block">Jeder Satz wird mit Whisper abgehört; weicht er vom Skript ab (Versprecher, Einschübe, Aussetzer), wird er bis zu zweimal neu gesprochen. Dauert etwas länger.</span></span>
-        </label>
-      </div>
-
-      <div className="provider-box">
-        <div className="row-between"><strong>Aussprache-Wörterbuch</strong><span className="muted small">gilt für die lokale Stimme</span></div>
-        <p className="muted small">Eine Zeile pro Begriff: <code>Wort = so wird es gesprochen</code>. Hilft bei englischen Begriffen, Namen und Abkürzungen. Zahlen werden automatisch ausgeschrieben.</p>
-        <Lexicon value={s.aussprache.eintraege} onSave={(v) => save("aussprache", "eintraege", v)} />
-      </div>
     </section>
   );
 }

@@ -1,0 +1,39 @@
+"""Rauchtest der installierten Version (läuft im Installer-Workflow mit deren Python): Module laden, einen Short mit Bild,
+Socials und herausgeschnittenem Ähm rendern. Braucht weder Grafikkarte noch Internet."""
+import importlib
+import io
+import os
+import pkgutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+tmp = Path(tempfile.mkdtemp(prefix="cadence-prüfung "))
+os.environ["CF_DATA_DIR"] = str(tmp / "data")
+
+import cadence  # noqa: E402
+from PIL import Image  # noqa: E402
+
+for m in pkgutil.iter_modules(cadence.__path__):
+    if m.name != "__main__":
+        importlib.import_module(f"cadence.{m.name}")
+import faster_whisper  # noqa: E402,F401
+
+from cadence import broll, config, render  # noqa: E402
+
+video = tmp / "quelle.mp4"
+subprocess.run([config.ffmpeg_bin(), "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=8", "-f", "lavfi", "-i", "sine=f=300:d=8",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(video)], check=True)
+buf = io.BytesIO()
+Image.new("RGBA", (400, 300), (255, 0, 0, 255)).save(buf, "PNG")
+bild = broll.save_image("Grün & Rot.png", buf.getvalue())
+words = [{"word": w, "start": 1 + i * 0.8, "end": 1.6 + i * 0.8} for i, w in enumerate("Das hier ähm ist ein Test".split())]
+clip = {"id": 1, "title": "Prüfung", "start": 0.5, "end": 7.0, "hook_text": "Läuft das?",
+        "broll": [{"id": "b", "file": str(bild), "at": 3.4, "dur": 2, "box": [0.1, 0.1, 0.8, 0.3], "status": "aktiv"}],
+        "fueller": {"items": [{"id": "f", "text": "ähm", "art": "laut", "start": 2.55, "end": 3.35, "aktiv": True}]}}
+out = render.render_clip(video, clip, words, tmp / "clips", layout="fit", opts={"jumpcuts": False, "caption_cfg": None, "socials_cfg": {
+    "handles": {"spotify": "Test", "applepodcasts": "Test"}, "mode": "outro", "text": "Folg mir", "seconds": 0}})
+assert out.stat().st_size > 50_000, out
+assert clip["cuts"] == 1 and clip["broll_count"] == 1, clip
+assert abs(clip["rendered_duration"] - (6.5 - 0.8 + 2.5)) < 0.2, clip["rendered_duration"]
+print("Prüfung bestanden:", cadence.__version__, out.name, clip["rendered_duration"], "s", config.video_encoder()[1])

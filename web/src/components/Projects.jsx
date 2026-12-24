@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AudioLines, Clapperboard, Cloud, Cpu, Headphones, Lightbulb, Loader2, Mic, Play, Plus, ShieldCheck, Sparkles, Square, Trash2 } from "lucide-react";
+import { AudioLines, Clapperboard, Headphones, Lightbulb, Loader2, Mic, Play, Plus, ShieldCheck, Sparkles, Square, Trash2 } from "lucide-react";
 import { api } from "../api.js";
 import { go } from "../router.js";
 import { toast } from "../toast.js";
@@ -10,6 +10,8 @@ export const PROJECT_STATUS = {
   wartet: { label: "Wartet", tone: "muted" },
   "skript wird geschrieben": { label: "Skript entsteht", tone: "busy" },
   skript: { label: "Skript bereit", tone: "info" },
+  bildregie: { label: "Bildregie", tone: "busy" },
+  szenen: { label: "Szenen bereit", tone: "info" },
   stimme: { label: "KI-Stimme spricht", tone: "busy" },
   transkribiert: { label: "Transkribiert", tone: "busy" },
   schneidet: { label: "Schneidet", tone: "busy" },
@@ -18,7 +20,7 @@ export const PROJECT_STATUS = {
   fehler: { label: "Fehler", tone: "bad" },
   unterbrochen: { label: "Unterbrochen", tone: "warn" },
 };
-export const projectRunning = (s) => ["wartet", "skript wird geschrieben", "stimme", "transkribiert", "schneidet", "rendert"].includes(s);
+export const projectRunning = (s) => ["wartet", "skript wird geschrieben", "bildregie", "stimme", "transkribiert", "schneidet", "rendert"].includes(s);
 
 export function ProjectBadge({ status }) {
   const s = PROJECT_STATUS[status] || { label: status, tone: "muted" };
@@ -101,7 +103,7 @@ export function ProjectList({ query = "" }) {
           </span>
           <span className="project-meta">
             <ProjectBadge status={p.status} />
-            <span className="muted small">{p.output ? `${Math.round(p.output.duration / 60)} min` : `Ziel ${p.target_minutes} min`} · {p.material?.mode === "stimme" ? "KI-Stimme" : "Aufnahme"}</span>
+            <span className="muted small">{p.output ? `${Math.round(p.output.duration / 60)} min` : `Ziel ${p.target_minutes} min`} · {{ stimme: "KI-Stimme", probe: "Probeschnitt" }[p.material?.mode] || "Aufnahme"}</span>
           </span>
         </a>
       ))}
@@ -110,11 +112,9 @@ export function ProjectList({ query = "" }) {
 }
 
 export function voiceOptions(data) {
-  // Gruppierte Auswahl für Projekte: Chatterbox lokal / ElevenLabs
-  const local = (data?.voices || []).filter((v) => (v.provider || "chatterbox") === "chatterbox");
-  const elOwn = (data?.voices || []).filter((v) => v.provider === "elevenlabs");
+  const elOwn = (data?.voices || []).filter((v) => v.remote_id);
   const elAcc = data?.elevenlabs_voices || [];
-  return { local, elOwn, elAcc };
+  return { elOwn, elAcc };
 }
 
 function PreviewButton({ voice, text }) {
@@ -142,15 +142,11 @@ function PreviewButton({ voice, text }) {
   );
 }
 
-function ProviderBadge({ provider }) {
-  return provider === "elevenlabs" ? <Badge tone="info">ElevenLabs</Badge> : <Badge>Chatterbox · lokal</Badge>;
-}
-
 /** Eigene Stimmen (Klone) – unter „Einstellungen → Eigene Stimmen“. */
 export function Voices() {
   const [data, setData] = useState(null);
   const [adding, setAdding] = useState(false);
-  const empty = { name: "Meine Stimme", source: "", start: 0, duration: 30, consent: false, provider: "chatterbox" };
+  const empty = { name: "Meine Stimme", source: "", start: 0, duration: 60, consent: false };
   const [form, setForm] = useState(empty);
   const [busy, setBusy] = useState(false);
   const [sample, setSample] = useState("Hey Leute, willkommen zurück! Heute habe ich etwas richtig Spannendes für euch vorbereitet.");
@@ -165,7 +161,7 @@ export function Voices() {
     setBusy(true);
     try {
       await api.createVoice({ ...form, start: Number(form.start), duration: Number(form.duration) });
-      toast(form.provider === "elevenlabs" ? "Stimme bei ElevenLabs geklont" : "Stimme angelegt");
+      toast("Stimme bei ElevenLabs geklont");
       setAdding(false);
       setForm(empty);
       load();
@@ -176,7 +172,7 @@ export function Voices() {
     }
   };
 
-  const { local, elOwn, elAcc } = voiceOptions(data);
+  const { elOwn, elAcc } = voiceOptions(data);
 
   return (
     <section className="section">
@@ -184,26 +180,20 @@ export function Voices() {
         <h2>Eigene Stimmen</h2>
         {!adding && <button className="btn sm" onClick={() => setAdding(true)}><Plus size={14} />Stimme klonen</button>}
       </div>
-      {data && !data.available && <div className="banner error">Die lokale Sprachausgabe ist nicht installiert (.venv-tts fehlt). Siehe README → KI-Stimme.</div>}
 
       {adding && (
         <div className="card form-section">
-          <div className="segmented wide">
-            <button className={form.provider === "chatterbox" ? "active" : ""} onClick={() => setForm({ ...form, provider: "chatterbox", duration: Math.min(form.duration, 30) })}><Cpu size={15} />Lokal (Chatterbox, kostenlos)</button>
-            <button className={form.provider === "elevenlabs" ? "active" : ""} disabled={!elReady} title={elReady ? "" : "Erst unter Einstellungen → KI-Stimme mit ElevenLabs verbinden"}
-              onClick={() => setForm({ ...form, provider: "elevenlabs", duration: Math.max(form.duration, 60) })}><Cloud size={15} />ElevenLabs</button>
-          </div>
           {!elReady && <p className="muted small">ElevenLabs ist noch nicht verbunden – <a className="link inline" href="#/einstellungen?bereich=ki-stimme">unter Einstellungen → KI-Stimme den API-Schlüssel eintragen</a>.</p>}
-          {form.provider === "elevenlabs" && el.can_clone === false && <div className="hint warn-hint">Dein ElevenLabs-Abo ({el.tier}) enthält keinen Stimmklon. Mindestens das Starter-Abo ist nötig.</div>}
+          {el.can_clone === false && <div className="hint warn-hint">Dein ElevenLabs-Abo ({el.tier}) enthält keinen Stimmklon. Mindestens das Starter-Abo ist nötig.</div>}
           <p className="muted small">
             Wähle eine Aufnahme, in der du <strong>allein und ohne Musik</strong> sprichst – ruhig und natürlich, so wie in deinen Videos.
-            {form.provider === "elevenlabs" ? " Für ElevenLabs sind 1–2 Minuten ideal." : " Für Chatterbox reichen 15–30 Sekunden."}
+            {" "}Ideal sind 1–2 Minuten.
           </p>
           <FileBrowser selected={form.source} audio onSelect={(path) => setForm({ ...form, source: path })} />
           <div className="form-grid">
             <label className="field"><span>Name</span><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
             <label className="field"><span>Start (Sekunde)</span><input type="number" min="0" value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} /></label>
-            <label className="field"><span>Länge (Sekunden)</span><input type="number" min="6" max={form.provider === "elevenlabs" ? 180 : 40} value={form.duration} onChange={(e) => setForm({ ...form, duration: e.target.value })} /></label>
+            <label className="field"><span>Länge (Sekunden)</span><input type="number" min="6" max="180" value={form.duration} onChange={(e) => setForm({ ...form, duration: e.target.value })} /></label>
           </div>
           <label className="switch-row consent">
             <input type="checkbox" className="switch" checked={form.consent} onChange={(e) => setForm({ ...form, consent: e.target.checked })} />
@@ -211,7 +201,7 @@ export function Voices() {
           </label>
           <div className="actions-end">
             <button className="btn ghost" onClick={() => setAdding(false)}>Abbrechen</button>
-            <button className="btn primary" disabled={!form.source || !form.consent || busy || (form.provider === "elevenlabs" && !elReady)} onClick={create}>
+            <button className="btn primary" disabled={!form.source || !form.consent || busy || !elReady} onClick={create}>
               {busy ? <Loader2 size={16} className="spin" /> : <Mic size={16} />}Stimme anlegen
             </button>
           </div>
@@ -223,12 +213,11 @@ export function Voices() {
           <span className="muted small push">Gleicher Satz, verschiedene Stimmen – einfach nacheinander anhören.</span></div>
         <input value={sample} onChange={(e) => setSample(e.target.value)} />
         <div className="compare-row">
-          <span className="compare-item"><span className="ellipsis">Neutrale Chatterbox-Stimme</span><ProviderBadge provider="chatterbox" /><PreviewButton voice="" text={sample} /></span>
-          {[...local, ...elOwn].map((v) => (
-            <span key={v.id} className="compare-item"><span className="ellipsis">{v.name}</span><ProviderBadge provider={v.provider || "chatterbox"} /><PreviewButton voice={v.id} text={sample} /></span>
+          {elOwn.map((v) => (
+            <span key={v.id} className="compare-item"><span className="ellipsis">{v.name}</span><PreviewButton voice={v.id} text={sample} /></span>
           ))}
         </div>
-        <p className="muted small">Hörproben mit ElevenLabs verbrauchen Zeichen deines Kontingents (ca. {sample.length} pro Probe). Die erste lokale Probe dauert ~20 s (Modell lädt).</p>
+        <p className="muted small">Hörproben mit ElevenLabs verbrauchen Zeichen deines Kontingents (ca. {sample.length} pro Probe).</p>
       </div>
 
       <div className="voice-grid">
@@ -236,18 +225,18 @@ export function Voices() {
           <div key={v.id} className="voice-card card">
             <span className="voice-icon"><AudioLines size={18} /></span>
             <div className="voice-text">
-              <div className="row-between"><strong className="ellipsis">{v.name}</strong><ProviderBadge provider={v.provider || "chatterbox"} /></div>
+              <div className="row-between"><strong className="ellipsis">{v.name}</strong>{!v.remote_id && <Badge tone="warn">Nicht mehr nutzbar</Badge>}</div>
               <span className="muted small">Sprachprobe: {Math.round(v.duration)} s · angelegt {new Date(v.created).toLocaleDateString("de-DE")}</span>
               <audio controls preload="none" src={`/api/voices/${v.id}/sample`} />
             </div>
             <button className="icon-btn sm danger" title="Stimme löschen" onClick={async () => {
-              const extra = v.provider === "elevenlabs" ? " Der Klon wird auch in deinem ElevenLabs-Konto gelöscht." : "";
+              const extra = v.remote_id ? " Der Klon wird auch in deinem ElevenLabs-Konto gelöscht." : "";
               if (!window.confirm(`Stimme „${v.name}“ löschen?${extra}`)) return;
               await api.deleteVoice(v.id); load();
             }}><Trash2 size={14} /></button>
           </div>
         ))}
-        {data && data.voices.length === 0 && !adding && <div className="empty-inline"><Mic size={18} /><span>Noch keine eigene Stimme. Ohne Klon spricht eine neutrale KI-Stimme.</span></div>}
+        {data && data.voices.length === 0 && !adding && <div className="empty-inline"><Mic size={18} /><span>Noch keine eigene Stimme geklont.</span></div>}
       </div>
 
       {elAcc.length > 0 && (

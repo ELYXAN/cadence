@@ -10,7 +10,7 @@ export const thumbUrl = (jobId, clipId) =>
 // Produktion oben, Gestaltung (Look-Bausteine) darunter, Einstellungen unten.
 const MAIN = [
   { view: "home", href: "#/", label: "Übersicht", icon: LayoutDashboard },
-  { view: "videos", href: "#/videos", label: "Videos", icon: Clapperboard, also: ["job", "project"] },
+  { view: "videos", href: "#/videos", label: "Videos", icon: Clapperboard, also: ["job", "project", "long-studio"] },
   { view: "studio", href: "#/studio", label: "Clip-Studio", icon: PanelsTopLeft, also: ["studio-entry"] },
   { view: "plan", href: "#/plan", label: "Planung", icon: CalendarClock },
   { view: "lernen", href: "#/analyse", label: "Analyse", icon: ChartLine },

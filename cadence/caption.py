@@ -19,7 +19,9 @@ from pathlib import Path
 from .config import OUT_H, OUT_W
 
 FONT_DIR = Path(__file__).resolve().parent / "fonts" / "caption"  # eigener Ordner: libass soll sie nicht sehen
-EMOJI_FONT = Path("C:/Windows/Fonts/seguiemj.ttf")
+EMOJI_FONTS = (Path("C:/Windows/Fonts/seguiemj.ttf"), Path("/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"))
+EMOJI_FONT = next((f for f in EMOJI_FONTS if f.exists()), EMOJI_FONTS[0])
+NOTO_PX = 109  # Noto Color Emoji besteht aus Bildern in genau dieser Größe
 STYLES = ("farbig", "kasten")
 DEFAULTS = {"on": True, "style": "farbig", "size": "mittel", "y": 0.05, "seconds": 0, "scale": 0,
             "color1": "#F0A060", "color2": "#FFE100"}  # seconds 0 = ganzer Clip; scale 0 = automatisch
@@ -54,6 +56,7 @@ def _font(style: str, px: int):
 def _emoji(text: str, px: int):
     """Ein Emoji als RGBA-Bild, auf seine sichtbare Fläche zugeschnitten (None: Schrift fehlt/kennt es nicht)."""
     from PIL import Image, ImageDraw, ImageFont
+    want, px = px, NOTO_PX if EMOJI_FONT.name.startswith("Noto") else px
     try:
         f = ImageFont.truetype(str(EMOJI_FONT), px)
     except OSError:
@@ -62,7 +65,12 @@ def _emoji(text: str, px: int):
     im = Image.new("RGBA", (px * 4, px * 3), (0, 0, 0, 0))
     ImageDraw.Draw(im).text((px, px // 2), text, font=f, embedded_color=True)
     box = im.getbbox()
-    return im.crop(box) if box else None
+    if not box:
+        return None
+    im = im.crop(box)
+    if px != want:
+        im = im.resize((max(1, round(im.width * want / px)), max(1, round(im.height * want / px))), Image.LANCZOS)
+    return im
 
 
 def _words(text: str) -> list[list[tuple[str, bool, int]]]:

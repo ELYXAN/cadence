@@ -70,31 +70,3 @@ def load_audio(video: Path, sr: int = 16000, track=None):
 
 def all_words(transcript: dict) -> list[dict]:
     return [w for s in transcript["segments"] for w in s["words"]]
-
-
-_qc_model = None
-
-
-def quick_text(audio, sr: int = 16000) -> tuple[str, list[dict]]:
-    """Kurzes Audio (numpy, mono) transkribieren – für die Selbstkontrolle der KI-Stimme.
-
-    Liefert (Text, Wörter mit Zeiten). Das Modell bleibt geladen.
-    """
-    import numpy as np
-
-    global _qc_model
-    if _qc_model is None:
-        config.setup_cuda_dlls()
-        from faster_whisper import WhisperModel
-        try:
-            _qc_model = WhisperModel(config.DEFAULT_WHISPER_MODEL, device="cuda", compute_type="float16")
-        except Exception:
-            _qc_model = WhisperModel(config.DEFAULT_WHISPER_MODEL, device="cpu", compute_type="int8")
-    if sr != 16000:
-        idx = np.linspace(0, len(audio) - 1, int(len(audio) * 16000 / sr)).astype(np.int64)
-        audio = audio[idx]
-    segs, _ = _qc_model.transcribe(audio.astype(np.float32), language="de", beam_size=5, word_timestamps=True,
-                                   condition_on_previous_text=False, vad_filter=False)
-    segs = list(segs)
-    words = [{"start": w.start, "end": w.end, "word": w.word.strip()} for s in segs for w in (s.words or [])]
-    return " ".join(s.text.strip() for s in segs), words

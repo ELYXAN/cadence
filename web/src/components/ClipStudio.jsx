@@ -7,6 +7,7 @@ import { api, fileUrl, formatTime, mediaUrl, parseTime, sourceUrl } from "../api
 import { go } from "../router.js";
 import { toast } from "../toast.js";
 import BrollPanel from "./BrollPanel.jsx";
+import Fuellwoerter from "./Fuellwoerter.jsx";
 import DescriptionField from "./DescriptionField.jsx";
 import CaptionStep from "./CaptionStep.jsx";
 import { CorrectionPanel, HookControls } from "./ClipTools.jsx";
@@ -28,11 +29,11 @@ import { rememberClip } from "./StudioEntry.jsx";
 export const studioUrl = (jobId, clipId, step) => `/job/${encodeURIComponent(jobId)}/clip/${clipId}${step ? `?schritt=${step}` : ""}`;
 
 const STEPS = [
-  { id: "zuschnitt", label: "Zuschnitt", icon: Scissors, hint: "Start, Ende und Einstieg" },
+  { id: "zuschnitt", label: "Zuschnitt", icon: Scissors, hint: "Start, Ende, Einstieg, Ähms und Füllwörter" },
   { id: "layout", label: "Layout", icon: LayoutTemplate, hint: "Maske bauen: wie das Bild ins Hochformat kommt" },
   { id: "untertitel", label: "Untertitel", icon: Subtitles, hint: "KI-Prüfung, Look, Schlüsselwörter" },
   { id: "caption", label: "Caption & Titel", icon: Type, hint: "Aufhänger im Bild ab der ersten Sekunde, dazu der Titel" },
-  { id: "broll", label: "B-Roll", icon: Film, hint: "Szenen einblenden" },
+  { id: "broll", label: "B-Roll & Bild", icon: Film, hint: "Szenen und eigene Bilder einblenden" },
   { id: "feinschliff", label: "Feinschliff", icon: SlidersHorizontal, hint: "Jump-Cuts, Zooms, Balken, Socials" },
   { id: "posten", label: "Posten & Rendern", icon: Send, hint: "Texte prüfen, rendern, freigeben" },
 ];
@@ -154,7 +155,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
 
   // Vorschau-Daten neu holen, sobald sich etwas Sichtbares ändert (Schnitt, Texte, Look, Maske, Korrekturen)
   const sig = JSON.stringify([clip.start, clip.end, clip.teaser, clip.teaser_aus, clip.teaser_manuell, clip.hook_text,
-    clip.broll, clip.emphasis, clip.look, job.look, job.mask, job.style_id, corrV]);
+    clip.broll, clip.fueller, clip.emphasis, clip.look, job.look, job.mask, job.style_id, corrV]);
   useEffect(() => {
     let alive = true;
     setPvBusy(true);
@@ -339,6 +340,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
                   </div>
                   <button className="btn sm ghost self-start" onClick={() => setPreview(true)}><Eye size={14} />Im Original ansehen</button>
                 </div>
+                <Fuellwoerter job={job} clip={clip} locked={running} onSaved={reload} />
                 {pv && <HookControls job={job} clip={clip} data={pv} locked={running} save={(patch, ok) => f.save(patch, ok)} />}
                 {(clip.hook || clip.reason) && (
                   <div className="ai-note">
@@ -607,11 +609,11 @@ function Summary({ pv, clip, goto }) {
   const s = pv.look.subtitles || {};
   const anim = (ANIMATIONS.find(([v]) => v === s.animation) || [s.animation, s.animation])[1].split(" – ")[0];
   const rows = [
-    ["zuschnitt", "Zuschnitt", `${Math.round(clip.end - clip.start)} s Original → ${Math.round(pv.total)} s Short${pv.pieces[0]?.src === "teaser" ? " · mit Einstieg" : ""}`],
+    ["zuschnitt", "Zuschnitt", `${Math.round(clip.end - clip.start)} s Original → ${Math.round(pv.total)} s Short${pv.fillers?.count ? ` · ${pv.fillers.count} Füllwörter raus` : ""}${pv.pieces[0]?.src === "teaser" ? " · mit Einstieg" : ""}`],
     ["layout", "Layout", pv.look.mask?.name || "–"],
     ["untertitel", "Untertitel", `${anim}, ${s.font || "Montserrat Black"}`],
     ["caption", "Caption", pv.caption ? (clip.hook_text || "").replace(/\*/g, "") : "keine"],
-    ["broll", "B-Roll", pv.broll.length ? `${pv.broll.length} Einblendung${pv.broll.length > 1 ? "en" : ""}` : "keine"],
+    ["broll", "B-Roll & Bild", pv.broll.length ? `${pv.broll.length} Einblendung${pv.broll.length > 1 ? "en" : ""}` : "keine"],
     ["feinschliff", "Feinschliff", [pv.look.opts.jumpcuts ? `Jump-Cuts ${pv.look.cut.jumpcuts}` : "ohne Jump-Cuts", pv.look.cut.zoom_alle ? `Zoom alle ${pv.look.cut.zoom_alle} s` : null, pv.progress_bar ? "Balken" : null, pv.socials ? "Socials" : null].filter(Boolean).join(" · ")],
   ];
   return (

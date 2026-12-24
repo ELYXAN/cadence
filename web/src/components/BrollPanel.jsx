@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ExternalLink, Film, FolderOpen, Loader2, Plus, Search, Sparkles, Trash2, Volume2, VolumeX, X } from "lucide-react";
-import { api } from "../api.js";
+import { Check, ExternalLink, Film, FolderOpen, ImagePlus, Loader2, Plus, Search, Sparkles, Trash2, Volume2, VolumeX, X } from "lucide-react";
+import { api, mediaUrl } from "../api.js";
 import { toast } from "../toast.js";
 import BrollYouTube, { MAX_DUR } from "./BrollYouTube.jsx";
 import FileBrowser from "./FileBrowser.jsx";
@@ -11,6 +11,8 @@ import { Box, frameUrl, snapper } from "./Masks.jsx";
 
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const fname = (p) => (p || "").split(/[\\/]/).pop();
+const isImage = (p) => /\.(png|jpe?g|webp)$/i.test(p || "");
+const IMAGE_BOX = [0.1, 0.1, 0.8, 0.36]; // oben im Bild, über den Untertiteln
 const PRESETS = [
   ["Vollbild", [0, 0, 1, 1], "cover"],
   ["Obere Hälfte", [0, 0, 1, 0.5], "cover"],
@@ -32,6 +34,8 @@ export default function BrollPanel({ job, clip, pieces, total, locked, onSaved }
   const [items, setItems] = useState(clip.broll || []);
   const [open, setOpen] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const imageInput = useRef(null);
   const [words, setWords] = useState(null);
   useEffect(() => setItems(clip.broll || []), [clip.broll]);
 
@@ -71,6 +75,22 @@ export default function BrollPanel({ job, clip, pieces, total, locked, onSaved }
     setOpen(id);
   };
 
+  const addImage = async (file) => {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const [{ path }, w] = await Promise.all([api.uploadBrollImage(file), loadWords()]);
+      const first = w[Math.min(5, Math.max(0, w.length - 1))];
+      const id = Math.random().toString(36).slice(2, 10);
+      await save([...items, { id, file: path, src_start: 0, dur: 4, at: first?.start ?? clip.start, anchor: anchorFrom(w, first), box: IMAGE_BOX, fit: "contain", volume: 0, status: "aktiv", szene: file.name.replace(/\.[^.]+$/, ""), spiel: "", suche: "", grund: "" }], "Bild eingeblendet. Unten Stelle und Platz wählen.");
+      setOpen(id);
+    } catch (e) {
+      toast(e.message, "bad");
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const suggest = async () => {
     setBusy(true);
     try {
@@ -86,16 +106,19 @@ export default function BrollPanel({ job, clip, pieces, total, locked, onSaved }
 
   return (
     <section className="mg-panel">
-      <div className="row-between">
-        <h3 className="profile-h" style={{ margin: 0 }}>B-Roll / Einblendungen</h3>
+      <div className="row-between broll-top">
+        <h3 className="profile-h" style={{ margin: 0 }}>Einblendungen</h3>
         <div className="sb-actions">
           <button className="btn sm" disabled={busy || locked} onClick={suggest} title="KI sucht Stellen, an denen eine Gameplay-Szene das Gesagte zeigt">
             {busy ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}{busy ? "KI sucht …" : "KI: Stellen finden"}
           </button>
+          <button className="btn sm" disabled={locked || uploading} onClick={() => imageInput.current.click()} title="PNG, JPG oder WebP hochladen und einblenden">
+            {uploading ? <Loader2 size={13} className="spin" /> : <ImagePlus size={13} />}Bild hochladen</button>
+          <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { addImage(e.target.files[0]); e.target.value = ""; }} />
           <button className="btn sm" disabled={locked} onClick={add}><Plus size={13} />Einblendung</button>
         </div>
       </div>
-      <p className="muted small">Kurze Szenen über dem Short, z. B. Gameplay zu dem, worüber gerade gesprochen wird. Startet an einer Textstelle (bleibt bei Jump-Cuts richtig), Untertitel bleiben darüber. Wirkt beim nächsten Rendern.</p>
+      <p className="muted small">Kurze Szenen oder Bilder über dem Short, z. B. Gameplay, ein Screenshot oder ein Cover zu dem, worüber gerade gesprochen wird. Startet an einer Textstelle (bleibt bei Jump-Cuts richtig), Untertitel bleiben darüber. Wirkt beim nächsten Rendern.</p>
       {items.length === 0 && <div className="empty-small">Keine Einblendungen.</div>}
       <div className="broll-list">
         {items.map((b) => (
@@ -125,7 +148,7 @@ function BrollItem({ b, open, onToggle, t0, total, loadWords, words, onPatch, on
   useEffect(() => setSrcT(b.src_start), [b.src_start]);
   useEffect(() => {
     setInfo(null);
-    if (b.file && open) api.maskSourceInfo(b.file).then(setInfo).catch(() => setInfo(null));
+    if (b.file && open && !image) api.maskSourceInfo(b.file).then(setInfo).catch(() => setInfo(null));
   }, [b.file, open]);
   useEffect(() => { if (open) loadWords(); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   // gewähltes Startwort in der Wortliste sichtbar machen (nur die Liste scrollen, nicht das Studio)
@@ -138,16 +161,27 @@ function BrollItem({ b, open, onToggle, t0, total, loadWords, words, onPatch, on
   useEffect(() => { const id = setTimeout(() => setFrameT(srcT), 250); return () => clearTimeout(id); }, [srcT]);
   const snap = useMemo(() => snapper({ x: [0, 0.5, 1], y: [0, 1 / 3, 0.5, 2 / 3, 1] }), []);
   const isSuggestion = b.status !== "aktiv";
-  const thumb = b.file ? frameUrl(b.file, frameT) : null;
+  const image = isImage(b.file);
+  const thumb = !b.file ? null : image ? mediaUrl(b.file) : frameUrl(b.file, frameT);
+  const swap = useRef(null);
+  const replace = async (file) => {
+    if (!file) return;
+    try {
+      const { path } = await api.uploadBrollImage(file);
+      onPatch({ file: path, szene: file.name.replace(/\.[^.]+$/, "") }, true, "Bild getauscht");
+    } catch (e) {
+      toast(e.message, "bad");
+    }
+  };
 
   return (
     <div className={`broll-item ${open ? "open" : ""} ${isSuggestion ? "suggest" : ""}`}>
       <div className="broll-row" onClick={onToggle}>
-        <div className="broll-thumb">{thumb ? <img src={frameUrl(b.file, b.src_start)} alt="" /> : <Film size={16} />}</div>
+        <div className="broll-thumb">{thumb ? <img src={image ? thumb : frameUrl(b.file, b.src_start)} alt="" /> : <Film size={16} />}</div>
         <div className="broll-text">
-          <strong className="ellipsis">{b.spiel ? `${b.spiel}${b.szene ? ` – ${b.szene}` : ""}` : b.quelle_titel || fname(b.file) || "Neue Einblendung"}</strong>
+          <strong className="ellipsis">{b.spiel ? `${b.spiel}${b.szene ? ` – ${b.szene}` : ""}` : b.quelle_titel || (image && b.szene) || fname(b.file) || "Neue Einblendung"}</strong>
           <span className="muted small ellipsis">
-            ab „{b.anchor || "…"}“ · {t0 != null ? `bei ${fmt(t0)} im Short` : "außerhalb des Clips"} · {b.dur.toString().replace(".", ",")} s · {b.volume > 0 ? `Ton ${Math.round(b.volume * 100)} %` : "stumm"}
+            ab „{b.anchor || "…"}“ · {t0 != null ? `bei ${fmt(t0)} im Short` : "außerhalb des Clips"} · {b.dur.toString().replace(".", ",")} s{image ? " · Bild" : b.volume > 0 ? ` · Ton ${Math.round(b.volume * 100)} %` : " · stumm"}
           </span>
         </div>
         {isSuggestion ? <span className="chip-soft warn-text">{b.file ? "noch nicht übernommen" : "KI-Vorschlag · Material fehlt"}</span> : <span className="chip-soft ok-text"><Check size={12} />aktiv</span>}
@@ -161,8 +195,10 @@ function BrollItem({ b, open, onToggle, t0, total, loadWords, words, onPatch, on
             <div className="broll-col">
               <div className="field"><span>Material</span>
                 <div className="broll-material">
+                  {image ? <><button className="btn sm" onClick={() => swap.current.click()}><ImagePlus size={13} />Anderes Bild</button>
+                    <input ref={swap} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { replace(e.target.files[0]); e.target.value = ""; }} /></> : <>
                   <button className="btn sm" onClick={() => setPick(true)}><FolderOpen size={13} />{b.file ? "Andere Datei" : "Video von der Platte"}</button>
-                  <button className="btn sm" onClick={() => setYt(true)} title="Auf YouTube suchen, Stelle wählen, nur diesen Abschnitt laden"><Search size={13} />Auf YouTube suchen</button>
+                  <button className="btn sm" onClick={() => setYt(true)} title="Auf YouTube suchen, Stelle wählen, nur diesen Abschnitt laden"><Search size={13} />Auf YouTube suchen</button></>}
                 </div>
                 {b.quelle_url ? (
                   <span className="muted small ellipsis" title={b.quelle_titel}>
@@ -175,7 +211,7 @@ function BrollItem({ b, open, onToggle, t0, total, loadWords, words, onPatch, on
                   </>
                 )}
               </div>
-              {b.file && (
+              {b.file && !image && (
                 <div className="field"><span>Szene im Video <em>– Startpunkt {fmt(srcT)}{info ? ` / ${fmt(info.duration)}` : ""}</em></span>
                   <div className="broll-scrub">
                     <img src={thumb} alt="" />
@@ -187,12 +223,12 @@ function BrollItem({ b, open, onToggle, t0, total, loadWords, words, onPatch, on
               <div className="broll-fields">
                 <label className="field" style={{ width: 100 }}><span>Länge (s)</span>
                   <input type="number" min="0.5" max={MAX_DUR} step="0.5" value={b.dur} onChange={(e) => onPatch({ dur: +e.target.value }, false)} onBlur={onSave} /></label>
-                <label className="field grow"><span>Ton <em>{b.volume > 0 ? `${Math.round(b.volume * 100)} %` : "stumm"}</em></span>
+                {!image && <label className="field grow"><span>Ton <em>{b.volume > 0 ? `${Math.round(b.volume * 100)} %` : "stumm"}</em></span>
                   <div className="ton-row">
                     <button className="icon-btn sm" onClick={() => onPatch({ volume: b.volume > 0 ? 0 : 0.2 })} title={b.volume > 0 ? "Stumm" : "Ton an"}>{b.volume > 0 ? <Volume2 size={14} /> : <VolumeX size={14} />}</button>
                     <input type="range" min="0" max="1" step="0.05" value={b.volume} className="grow" onChange={(e) => onPatch({ volume: +e.target.value }, false)} onPointerUp={onSave} onKeyUp={onSave} />
                   </div>
-                </label>
+                </label>}
               </div>
               <div className="field"><span>Startet ab <em>– Wort anklicken</em></span>
                 <div className="broll-words" ref={wordBox}>

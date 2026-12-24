@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Palette } from "lucide-react";
 import StyleSwitch, { useStyles, styleLabel } from "./StyleSwitch.jsx";
-import { AudioLines, Check, ChevronDown, ChevronRight, Clapperboard, Copy, Download, FileText, Film, Lightbulb, Loader2, Mic, Plus, RefreshCw, Rocket, Scissors, Smartphone, Trash2, Video, Wand2, X } from "lucide-react";
+import { AudioLines, Check, ChevronDown, ChevronRight, Clapperboard, Copy, Download, FileText, Film, Lightbulb, Loader2, Mic, MonitorPlay, Music, Plus, RefreshCw, Rocket, Scissors, ScanEye, Smartphone, Trash2, Video, Wand2, X } from "lucide-react";
 import { api } from "../api.js";
 import { go } from "../router.js";
 import { toast } from "../toast.js";
 import FileBrowser from "./FileBrowser.jsx";
 import { ProjectBadge, projectRunning, voiceOptions } from "./Projects.jsx";
 import { Progress } from "./Status.jsx";
+import Szenen from "./Szenen.jsx";
 
 const STEPS = [
   { id: "idee", label: "Idee", icon: Lightbulb },
   { id: "skript", label: "Skript", icon: FileText },
-  { id: "material", label: "Material", icon: Mic },
+  { id: "material", label: "Szenen & Material", icon: Mic },
   { id: "schnitt", label: "Schnitt", icon: Scissors },
   { id: "fertig", label: "Fertig", icon: Check },
 ];
@@ -20,20 +21,21 @@ const STEPS = [
 function stepOf(p) {
   if (p.output && p.status === "fertig") return 4;
   if (["stimme", "transkribiert", "schneidet", "rendert"].includes(p.status)) return 3;
-  if (p.script) return p.material?.recordings?.length || p.material?.mode === "stimme" ? 2 : 1;
+  if (p.script) return p.scenes?.length || p.material?.recordings?.length || p.material?.mode !== "aufnahme" ? 2 : 1;
   return 0;
 }
 
 const wordCount = (script) =>
   !script ? 0 : [script.hook || "", ...script.kapitel.flatMap((c) => c.abschnitte.map((a) => a.text))].join(" ").split(/\s+/).filter(Boolean).length;
 
-export default function ProjectView({ projectId }) {
+export default function ProjectView({ projectId, query = {} }) {
   const [p, setP] = useState(null);
   const [script, setScript] = useState(null);
   const [dirty, setDirty] = useState(false);
   const [voices, setVoices] = useState({ voices: [] });
   const [showLog, setShowLog] = useState(false);
   const saveTimer = useRef(null);
+  const [tab, setTab] = useState(query.tab || "skript");
 
   const load = useCallback(async () => {
     try {
@@ -156,12 +158,19 @@ export default function ProjectView({ projectId }) {
         <div className="empty"><Loader2 size={26} className="spin" /><div>Claude schreibt das Skript …</div></div>
       ) : (
         <div className="project-grid">
+          <div className="project-main">
+          <div className="segmented">
+            <button className={tab === "skript" ? "active" : ""} onClick={() => setTab("skript")}><FileText size={15} />Skript</button>
+            <button className={tab === "szenen" ? "active" : ""} onClick={() => setTab("szenen")}><Clapperboard size={15} />Szenen{p.scenes?.length > 0 && <span className="count">{p.scenes.length}</span>}</button>
+          </div>
+          {tab === "szenen" ? <Szenen p={p} running={running} dirty={dirty} act={act} onChange={load} /> : (
           <section className="card script-card">
             <div className="form-section-head">
               <span className="step-num">2</span><h2>Skript</h2>
               <span className="muted small push">{dirty ? "Speichert …" : "Änderungen werden automatisch gespeichert"}</span>
               <button className="btn ghost sm" disabled={running} onClick={() => act(() => api.regenerateScript(projectId), "Skript wird neu geschrieben", "Skript komplett neu schreiben lassen? Deine Änderungen gehen verloren.")}><Wand2 size={14} />Neu schreiben</button>
             </div>
+            <Notes key={p.id} p={p} questions={script.offene_fragen || []} running={running} onSave={(notes) => api.updateProject(projectId, { notes }).then(load).catch((e) => toast(e.message, "bad"))} />
             <label className="field"><span>Titel</span>
               <input className="title-field" value={script.titel} onChange={(e) => editScript((s) => { s.titel = e.target.value; })} /></label>
             <label className="field"><span>Hook – die ersten Sätze</span>
@@ -186,13 +195,16 @@ export default function ProjectView({ projectId }) {
             <button className="btn sm" onClick={() => editScript((s) => { s.kapitel.push({ titel: "Neues Kapitel", abschnitte: [{ text: "", bild: "" }] }); })}><Plus size={14} />Kapitel</button>
             <TeleprompterHint script={script} />
           </section>
+          )}
+          </div>
 
           <aside className="material-col">
             <section className="card form-section">
               <div className="form-section-head"><span className="step-num">3</span><h2>Material</h2></div>
               <div className="segmented wide">
-                <button className={m.mode === "aufnahme" ? "active" : ""} onClick={() => setMaterial({ mode: "aufnahme" })}><Mic size={15} />Eigene Aufnahme</button>
+                <button className={m.mode === "aufnahme" ? "active" : ""} onClick={() => setMaterial({ mode: "aufnahme" })}><Mic size={15} />Aufnahme</button>
                 <button className={m.mode === "stimme" ? "active" : ""} onClick={() => setMaterial({ mode: "stimme" })}><AudioLines size={15} />KI-Stimme</button>
+                <button className={m.mode === "probe" ? "active" : ""} onClick={() => setMaterial({ mode: "probe" })}><ScanEye size={15} />Probe</button>
               </div>
 
               {m.mode === "aufnahme" ? (
@@ -205,15 +217,14 @@ export default function ProjectView({ projectId }) {
                       <option value="frei">Frei – alles Gesprochene, Pausen & Wiederholungen raus</option>
                     </select></label>
                 </>
+              ) : m.mode === "probe" ? (
+                <p className="muted small">Probeschnitt ohne Stimme: Die Zeiten sind geschätzt, fehlendes Material erscheint als Texttafel. So prüfst du Bild und Tempo, bevor etwas aufgenommen ist.</p>
               ) : (
                 <>
                   <p className="muted small">Die KI-Stimme spricht das Skript. Mit einem Stimmklon klingt es wie du.</p>
                   <label className="field"><span>Stimme</span>
                     <select value={m.voice_id || ""} onChange={(e) => setMaterial({ voice_id: e.target.value || null })}>
-                      <optgroup label="Chatterbox (lokal, kostenlos)">
-                        <option value="">Neutrale Stimme</option>
-                        {voiceOptions(voices).local.map((v) => <option key={v.id} value={v.id}>{v.name} (Klon)</option>)}
-                      </optgroup>
+                      <option value="">Stimme wählen …</option>
                       {(voiceOptions(voices).elOwn.length > 0 || voiceOptions(voices).elAcc.length > 0) && (
                         <optgroup label="ElevenLabs">
                           {voiceOptions(voices).elOwn.map((v) => <option key={v.id} value={v.id}>{v.name} (Klon)</option>)}
@@ -224,23 +235,34 @@ export default function ProjectView({ projectId }) {
                   {String(m.voice_id || "").startsWith("el:") || voiceOptions(voices).elOwn.some((v) => v.id === m.voice_id) ? (
                     <p className="muted small">ElevenLabs verbraucht ca. {wordCount(script) * 7} Zeichen für dieses Skript{voices.elevenlabs?.character_limit ? ` (noch ${(voices.elevenlabs.character_limit - voices.elevenlabs.character_count).toLocaleString("de-DE")} frei)` : ""}.</p>
                   ) : null}
-                  {!voices.voices.length && <a className="link small" href="#/einstellungen?bereich=stimmen">Eigene Stimme klonen →</a>}
+                  {voices.elevenlabs && !voices.elevenlabs.configured && <a className="link small" href="#/einstellungen?bereich=ki-stimme">Zuerst ElevenLabs verbinden →</a>}
+                  {voices.elevenlabs?.configured && !voices.voices.length && <a className="link small" href="#/einstellungen?bereich=stimmen">Eigene Stimme klonen →</a>}
                 </>
               )}
 
               <div className="field">
-                <span>B-Roll / Hintergrund {m.mode === "aufnahme" && <em className="muted">· nur genutzt, wenn die Aufnahme kein Bild hat</em>}</span>
+                <span>Gameplay / B-Roll <em className="muted">· eigene Videos, die KI kann sie den Szenen zuordnen</em></span>
                 <FilePicker files={m.broll} onChange={(broll) => setMaterial({ broll })} label="Video hinzufügen" />
               </div>
 
+              <div className="field">
+                <span>Musik <em className="muted">· läuft leise unter der Stimme, in Pausen lauter</em></span>
+                <FilePicker files={m.music ? [m.music] : []} onChange={(f) => setMaterial({ music: f[f.length - 1] || null })} label={m.music ? "Andere Musik" : "Musik wählen"} icon={Music} />
+                {m.music && <MusicVolume key={m.music} value={m.music_volume ?? 0.12} onSave={(music_volume) => setMaterial({ music_volume })} />}
+              </div>
+
+              {m.mode === "aufnahme" && <label className="switch-row"><input type="checkbox" className="switch" checked={m.zooms ?? true} onChange={(e) => setMaterial({ zooms: e.target.checked })} /><span>Leichte Zooms im Kamerabild</span></label>}
               <label className="switch-row"><input type="checkbox" className="switch" checked={m.subtitles} onChange={(e) => setMaterial({ subtitles: e.target.checked })} /><span>Untertitel einbrennen</span></label>
               <label className="switch-row"><input type="checkbox" className="switch" checked={m.chapter_titles} onChange={(e) => setMaterial({ chapter_titles: e.target.checked })} /><span>Kapitel einblenden</span></label>
+              <label className="switch-row"><input type="checkbox" className="switch" checked={m.graphics ?? true} onChange={(e) => setMaterial({ graphics: e.target.checked })} /><span>Animierte Grafiken</span></label>
             </section>
 
-            <button className="btn primary lg block" disabled={running || (m.mode === "aufnahme" && !m.recordings.length)} onClick={() => act(() => api.produceProject(projectId), "Produktion gestartet")}>
+            <button className="btn primary lg block" disabled={running || (m.mode === "aufnahme" && !m.recordings.length) || (m.mode === "stimme" && !m.voice_id)} onClick={() => act(() => api.produceProject(projectId), "Produktion gestartet")}>
               {running ? <Loader2 size={18} className="spin" /> : p.output ? <RefreshCw size={18} /> : <Rocket size={18} />}
-              {p.output ? "Neu produzieren" : "Video produzieren"}
+              {m.mode === "probe" ? "Probeschnitt rendern" : p.output ? "Neu produzieren" : "Video produzieren"}
             </button>
+            {!p.scenes?.length && <p className="muted small">Noch kein Szenenplan: Ohne ihn laufen die Gameplay-Videos einfach der Reihe nach. <button className="link small inline" onClick={() => setTab("szenen")}>Zu den Szenen</button></p>}
+            {p.output?.missing_visuals > 0 && <div className="hint warn-hint"><strong>{p.output.missing_visuals} Szenen ohne Material</strong> im letzten Video.</div>}
             {p.output?.missing?.length > 0 && (
               <div className="hint warn-hint">
                 <strong>{p.output.missing.length} Skriptsätze nicht in der Aufnahme gefunden</strong> (übersprungen):
@@ -254,13 +276,35 @@ export default function ProjectView({ projectId }) {
   );
 }
 
-function FilePicker({ files, onChange, label }) {
+/** Rückfragen der KI + Notizen: echte Erlebnisse fürs nächste Skript. */
+function Notes({ p, questions, running, onSave }) {
+  const [text, setText] = useState(p.notes || "");
+  return (
+    <details className="notes" open={questions.length > 0 && !p.notes}>
+      <summary>Notizen fürs Skript{questions.length > 0 && <span className="muted small"> · {questions.length} Fragen der KI</span>}</summary>
+      {questions.length > 0 && <ul className="small">{questions.map((q) => <li key={q}>{q}</li>)}</ul>}
+      <textarea rows={4} value={text} disabled={running} placeholder="Stichpunkte reichen: Spielstunden, schwerster Boss, wie es sich angefühlt hat …"
+        onChange={(e) => setText(e.target.value)} onBlur={() => text !== (p.notes || "") && onSave(text)} />
+      <span className="muted small">Fließt ein, wenn du „Neu schreiben“ klickst. Die KI erfindet keine Erlebnisse dazu.</span>
+    </details>
+  );
+}
+
+function MusicVolume({ value, onSave }) {
+  const [v, setV] = useState(value);
+  return (
+    <div className="range"><input type="range" min="0.02" max="0.5" step="0.01" value={v} aria-label="Lautstärke der Musik" onChange={(e) => setV(+e.target.value)}
+      onPointerUp={() => onSave(v)} onKeyUp={() => onSave(v)} /><strong className="range-value">{Math.round(v * 100)}%</strong></div>
+  );
+}
+
+function FilePicker({ files, onChange, label, icon: Icon = Film }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="file-picker">
       {files.map((f, i) => (
         <div key={f} className="picked">
-          <Film size={15} />
+          <Icon size={15} />
           <span className="ellipsis" title={f}>{i + 1}. {f.split(/[\\/]/).pop()}</span>
           <button className="icon-btn sm" onClick={() => onChange(files.filter((x) => x !== f))}><X size={13} /></button>
         </div>
@@ -294,16 +338,18 @@ function OutputCard({ p, onShorts }) {
     <section className="card output-card">
       <video src={src} controls preload="metadata" poster={`/api/projects/${p.id}/files/thumbnail.jpg?v=${o.rendered_at}`} />
       <div className="output-info">
-        <div className="eyebrow"><Check size={13} />Fertiges Video · {Math.floor(o.duration / 60)}:{String(Math.round(o.duration % 60)).padStart(2, "0")} min</div>
+        <div className="eyebrow"><Check size={13} />{o.probe ? "Probeschnitt" : "Fertiges Video"} · {Math.floor(o.duration / 60)}:{String(Math.round(o.duration % 60)).padStart(2, "0")} min</div>
         <h2>{o.title}</h2>
         <div className="field"><span>Kapitel (für die YouTube-Beschreibung)</span>
           <pre className="chapters">{o.chapters.join("\n")}</pre></div>
         <div className="field"><span>Beschreibung</span><pre className="chapters desc">{o.description}</pre></div>
         {o.thumbnail_text && <div className="muted small">Vorschaubild-Text: <strong>{o.thumbnail_text}</strong></div>}
+        {o.sources?.length > 0 && <div className="field"><span>Fremdes Material in diesem Video</span><pre className="chapters desc">{o.sources.join("\n")}</pre></div>}
         <div className="job-actions">
+          {p.scenes?.length > 0 && <a className="btn" href={`#/projekt/${p.id}/studio`}><MonitorPlay size={16} />Im Studio öffnen</a>}
           <a className="btn primary" href={`/api/projects/${p.id}/files/video.mp4?download=true`}><Download size={16} />Video herunterladen</a>
           <button className="btn" onClick={() => { navigator.clipboard?.writeText(`${o.title}\n\n${o.description}`); toast("Titel und Beschreibung kopiert"); }}><Copy size={16} />Texte kopieren</button>
-          <button className="btn" onClick={() => onShorts("face")}><Smartphone size={16} />Shorts daraus machen</button>
+          {!o.probe && <button className="btn" onClick={() => onShorts("face")}><Smartphone size={16} />Shorts daraus machen</button>}
         </div>
       </div>
     </section>

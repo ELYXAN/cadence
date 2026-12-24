@@ -10,7 +10,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from . import broll, caption, look, render, subtitles
+from . import broll, caption, fuellwoerter, look, render, subtitles
 
 
 @lru_cache(maxsize=24)
@@ -36,6 +36,7 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
     opts = {**render.DEFAULT_OPTS, **eff["opts"]}
     cut = eff["cut"]
     start, end = float(clip["start"]), float(clip["end"])
+    words = fuellwoerter.words_for(clip, words)
     audio = _audio(str(video), start, end, meta.get("render_track")) \
         if opts.get("jumpcuts") and cut.get("jumpcuts") != "aus" else None
     pieces = render.edit_list(clip, words, opts, audio=audio, sr=render.AUDIO_SR)
@@ -94,6 +95,8 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
     if eff["mask"]:
         sub_y = float((eff["mask"].get("subtitles") or {}).get("y", 0.7))
     mask = eff["mask"]
+    fill = fuellwoerter.cuts(clip)
+    main = [p for p in pieces if p["src"] == "main"]
     return {
         "source": {"start": start, "end": end},
         "pieces": out_pieces,
@@ -101,11 +104,12 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
         "outro": outro,
         "words": out_words,
         "removed": [{"start": round(a["end"], 2), "end": round(b["start"], 2)}
-                    for a, b in zip([p for p in pieces if p["src"] == "main"], [p for p in pieces if p["src"] == "main"][1:])],
+                    for a, b in zip(main, main[1:]) if not any(x < b["start"] and y > a["end"] for x, y in fill)],
+        "fillers": {"count": len(fuellwoerter.active(clip)), "seconds": round(sum(b - a for a, b in fill), 1)},
         "caption": caption.for_preview(clip, eff["caption"], total, sub_y),
         "socials": soc,
         "progress_bar": bool(opts.get("progress_bar")),
-        "broll": [{k: e[k] for k in ("id", "file", "src_start", "t0", "t1", "box", "fit", "volume")} for e in entries],
+        "broll": [{**{k: e[k] for k in ("id", "file", "src_start", "t0", "t1", "box", "fit", "volume")}, "bild": broll.is_image(e["file"])} for e in entries],
         "look": {
             "mask": {k: v for k, v in (mask or {}).items() if k != "dir"} if mask else None,
             "mask_dir": Path(mask["dir"]).name if mask else None,

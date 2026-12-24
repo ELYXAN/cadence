@@ -86,9 +86,24 @@ def video_encoder() -> list[str]:
     return ["-c:v", "libx264", "-preset", "medium", "-crf", "20"]
 
 
+@lru_cache
+def _preload_cuda_libs() -> None:
+    """Linux: cuBLAS/cuDNN (CUDA 12) vorab laden, ctranslate2 findet sie dann über ihren Namen im Prozess."""
+    import ctypes
+
+    for root in site.getsitepackages():
+        for pattern in ("cublas/lib/libcublasLt.so.12", "cublas/lib/libcublas.so.12", "cudnn/lib/libcudnn.so.9", "cudnn/lib/libcudnn_*.so.9"):
+            for lib in sorted((Path(root) / "nvidia").glob(pattern)):
+                try:
+                    ctypes.CDLL(str(lib), mode=ctypes.RTLD_GLOBAL)
+                except OSError:
+                    pass  # fehlt eine Bibliothek, meldet sich ctranslate2 selbst
+
+
 def setup_cuda_dlls() -> None:
-    """Macht die CUDA-DLLs aus den nvidia-*-pip-Paketen für ctranslate2 auffindbar (Windows)."""
+    """Macht die CUDA-Bibliotheken aus den nvidia-*-pip-Paketen für ctranslate2 auffindbar."""
     if sys.platform != "win32":
+        _preload_cuda_libs()
         return
     roots = [Path(p) for p in site.getsitepackages()] + [Path(site.getusersitepackages())]
     for root in roots:

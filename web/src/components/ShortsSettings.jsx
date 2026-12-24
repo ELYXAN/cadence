@@ -11,6 +11,8 @@ const PLATFORMS = [
   ["facebook", "Facebook", "Name deiner Seite"],
   ["x", "X", "@deinname"],
   ["kick", "Kick", "deinname"],
+  ["spotify", "Spotify", "Name deines Podcasts"],
+  ["applepodcasts", "Apple Podcasts", "Name deines Podcasts"],
 ];
 
 export const ANIMATIONS = [

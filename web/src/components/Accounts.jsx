@@ -21,7 +21,7 @@ const NAV = [
     { id: "shorts", label: "Shorts-Standards", icon: Smartphone, hint: "Socials, Animation" },
   ] },
   { group: "Stimmen", items: [
-    { id: "ki-stimme", label: "KI-Stimme", icon: AudioLines, hint: "Chatterbox, ElevenLabs" },
+    { id: "ki-stimme", label: "KI-Stimme", icon: AudioLines, hint: "ElevenLabs" },
     { id: "stimmen", label: "Eigene Stimmen", icon: Mic, hint: "Stimmklon" },
   ] },
 ];

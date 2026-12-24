@@ -355,7 +355,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
   const pause = useCallback(() => {
     st.current.playing = false;
     vids().forEach((v) => v?.pause());
-    Object.values(brollRefs.current).forEach((v) => v?.pause());
+    Object.values(brollRefs.current).forEach((v) => v?.pause?.());
     setPlaying(false);
   }, []);
   const play = useCallback(() => {
@@ -482,7 +482,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
     for (const b of data.broll || []) {
       const el = brollRefs.current[b.id];
       const inside = time >= b.t0 && time < b.t1;
-      if (el) {
+      if (el && !b.bild) {
         if (inside) {
           const want = b.src_start + (time - b.t0);
           if (Math.abs(el.currentTime - want) > 0.3) el.currentTime = want;
@@ -490,14 +490,15 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
           if (!s.playing && !el.paused) el.pause();
         } else if (!el.paused) el.pause();
       }
-      if (!inside || !el?.videoWidth) continue;
+      const [ew, eh] = b.bild ? [el?.naturalWidth, el?.naturalHeight] : [el?.videoWidth, el?.videoHeight];
+      if (!inside || !ew) continue;
       const fade = Math.min(0.2, (b.t1 - b.t0) / 3);
       ctx.save();
       ctx.globalAlpha = Math.min(1, (time - b.t0) / fade, (b.t1 - time) / fade);
       const [dx, dy, dw, dh] = [b.box[0] * W, b.box[1] * H, b.box[2] * W, b.box[3] * H];
       if (b.fit === "contain") {
-        const k = Math.min(dw / el.videoWidth, dh / el.videoHeight);
-        ctx.drawImage(el, dx + (dw - el.videoWidth * k) / 2, dy + (dh - el.videoHeight * k) / 2, el.videoWidth * k, el.videoHeight * k);
+        const k = Math.min(dw / ew, dh / eh);
+        ctx.drawImage(el, dx + (dw - ew * k) / 2, dy + (dh - eh * k) / 2, ew * k, eh * k);
       } else {
         ctx.save(); ctx.beginPath(); ctx.rect(dx, dy, dw, dh); ctx.clip(); drawCover(ctx, el, dx, dy, dw, dh); ctx.restore();
       }
@@ -586,7 +587,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
         {!playing && ready && !line && edit !== "mask" && <span className="lp-bigplay"><Play size={26} fill="currentColor" /></span>}
         <video ref={vA} src={sourceUrl} preload="auto" playsInline hidden onLoadedData={() => { setReady(true); seek(st.current.t); }} />
         <video ref={vB} src={sourceUrl} preload="auto" playsInline hidden muted />
-        {(data?.broll || []).map((b) => (
+        {(data?.broll || []).map((b) => (b.bild ? <img key={b.id} ref={(el) => { brollRefs.current[b.id] = el; }} src={mediaUrl(b.file)} alt="" hidden onLoad={() => seek(st.current.t)} /> :
           <video key={b.id} ref={(el) => { brollRefs.current[b.id] = el; if (el) { el.volume = Math.min(1, b.volume * 2); el.muted = muted || b.volume <= 0; } }}
             src={mediaUrl(b.file)} preload="auto" playsInline hidden />
         ))}
@@ -862,7 +863,7 @@ function Timeline({ data, t, dur, onSeek, capEnd, onCapDrag, onCapDone, soc, out
           {capEnd >= data.total ? "Caption" : `${capEnd > dur * 0.25 ? "Caption " : ""}${capEnd.toFixed(1).replace(".", ",")}${capEnd > dur * 0.1 ? " s" : ""}`}
           {onCapDone && <span className="lp-grip" onPointerDown={capDown} title="Ziehen: wie lange die Caption zu sehen ist" />}
         </div>}
-        {(data.broll || []).map((b) => <div key={b.id} className="lp-mark broll" style={{ left: pct(b.t0), width: pct(b.t1 - b.t0) }}>B-Roll</div>)}
+        {(data.broll || []).map((b) => <div key={b.id} className="lp-mark broll" style={{ left: pct(b.t0), width: pct(b.t1 - b.t0) }}>{b.bild ? "Bild" : "B-Roll"}</div>)}
       </div>
       {soc && <div className="lp-lane">
         <div className="lp-mark soc" style={{ left: pct(soc.s0), width: pct(socEnd - soc.s0) }} title={`Socials: ${(socEnd - soc.s0).toFixed(1).replace(".", ",")} s`}>
