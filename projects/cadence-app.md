@@ -52,7 +52,7 @@
   - Hooks (gesprochener Einstieg): User noch unschlüssig, was zum Format passt – Erfahrungen mit der eigenen Auswahl sammeln; alte
     Bait-Hook-Regeln in `highlights.py` ggf. entfernen (Playbook als einzige Wahrheit).
   - Idee: Statistik-Rückkanal (Plattform-Analytics → `content/pieces/` → Learnings).
-- **Technik:** siehe `README.md`; Fallen und Lehren in [[system/learnings-render]] und [[system/learnings-ui]].
+- **Technik:** siehe `README.md`.
 - **Status:** aktiv
 
 ## Wichtige Entscheidungen

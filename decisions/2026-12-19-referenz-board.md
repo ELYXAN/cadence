@@ -23,4 +23,4 @@ zu viel doppelte Arbeit (Format, Tags, Aspekte jedes Mal neu). Jetzt ist eine Re
 (z. B. pro Creator) mit beliebig vielen Links und Screenshots; Format/Aspekte/Tags gelten für den Ordner,
 pro Video gibt es nur eine Notiz. Weiterhin eine Datei pro Ordner in `content/references/`.
 
-**Betrifft:** [[projects/cadence-app]], [[content/index]], [[skills/referenz-anlegen/SKILL]]
+**Betrifft:** [[projects/cadence-app]], [[content/index]]

@@ -2,7 +2,7 @@
 
 > **Geht wörtlich in jeden KI-Prompt von Cadence** (Clip-Auswahl bzw. Skript) – außer dem Abschnitt „Offene Hypothesen“. Regeln also kurz, eindeutig und umsetzbar formulieren.
 
-Allgemeine Regeln für jeden Short. Wächst aus Feedback (`system/learnings.md`). Die App setzt viele
+Allgemeine Regeln für jeden Short. Wächst aus Feedback. Die App setzt viele
 dieser Regeln automatisch um (Prompt in `cadence/highlights.py`, Renderer in `render.py`/`subtitles.py`) –
 wenn sich hier eine Regel ändert, prüfen, ob der Code nachgezogen werden muss.
 
