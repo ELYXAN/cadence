@@ -1,9 +1,13 @@
 # Installer bauen und veröffentlichen
 
 1. Version in `cadence/__init__.py` erhöhen (`MAJOR.MINOR.PATCH`; nur eine höhere Nummer ersetzt die alte Installation).
-2. `.venv\Scripts\python installer\build.py` → `build\Cadence-<version>.msi`. Danach `--schnell`, wenn sich keine Python-Pakete geändert haben.
-3. Testen (unten), committen, dann mit Okay: `gh release create v<version> build\Cadence-<version>.msi --title … --notes-file …`.
-   GitHub erlaubt höchstens 2 GB pro Datei.
+2. Committen und pushen, dann `gh workflow run installer.yml`. GitHub baut die `.msi` auf Windows, installiert sie über den letzten Release,
+   startet Cadence, rendert einen Test-Short (`installer/pruefung.py`) und legt einen Release-**Entwurf** an.
+3. Mit Okay veröffentlichen: `gh release edit v<version> --draft=false --latest --notes-file …`. GitHub erlaubt höchstens 2 GB pro Datei.
+
+Paketversionen stehen in `installer/versionen.txt` (aus der Entwicklung: `uv pip freeze`, bei Paket-Updates erneuern).
+Von Hand unter Windows: `.venv\Scripts\python installer\build.py` → `build\Cadence-<version>.msi`, danach `--schnell`, wenn sich keine
+Python-Pakete geändert haben.
 
 **Aufbau:** `installer/build.py` stellt `build/Cadence/` zusammen (Python „embeddable“, Pakete in den Versionen der `.venv`,
 NVIDIA-Bibliotheken, ffmpeg, App, Oberfläche), `installer/Cadence.cs` ist das Startprogramm (Symbol neben der Uhr, startet den Server

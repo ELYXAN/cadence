@@ -1,0 +1,70 @@
+name: Windows-Installer
+# Baut die .msi auf Windows, prüft sie dort (Update von der letzten Version, Start, Rendern) und legt einen Release-ENTWURF an.
+# Starten: gh workflow run installer.yml   (docs/INSTALLER.md)
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  msi:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: "1"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13.4" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Pakete und ffmpeg
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"; $PSNativeCommandUseErrorActionPreference = $true
+          Get-Content requirements.txt | Where-Object { $_ -notmatch '^\s*(#|transformers)' } | Set-Content req-ci.txt
+          python -m pip install -q -r req-ci.txt -c installer/versionen.txt
+          npm ci --prefix web
+          $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
+          Invoke-WebRequest https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne "F9A83BE8F97B8989A223A15E4AF234ACCD0842BACF7C126AF5A3AAE759785E48") { throw "ffmpeg: Prüfsumme passt nicht" }
+          Expand-Archive $zip "$env:RUNNER_TEMP\ffmpeg"
+          $bin = (Get-ChildItem "$env:RUNNER_TEMP\ffmpeg\*\bin\ffmpeg.exe").FullName
+          "CF_FFMPEG=$bin" >> $env:GITHUB_ENV
+          "CF_FFPROBE=$($bin -replace 'ffmpeg.exe$', 'ffprobe.exe')" >> $env:GITHUB_ENV
+      - name: Installer bauen
+        run: python installer/build.py
+      - name: Installieren und prüfen
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = python -c "import cadence; print(cadence.__version__)"
+          $exe = "$env:LOCALAPPDATA\Programs\Cadence\Cadence.exe"
+          function Install($f) {
+            $p = Start-Process msiexec -ArgumentList "/i `"$f`" /qn /l*v `"$env:RUNNER_TEMP\msi.log`"" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\msi.log" -Tail 60; throw "msiexec $($p.ExitCode)" }
+          }
+          gh release download --pattern "Cadence-*.msi" --dir "$env:RUNNER_TEMP\alt"   # letzter veröffentlichter Release
+          if ($LASTEXITCODE -eq 0) { Install (Get-ChildItem "$env:RUNNER_TEMP\alt\*.msi").FullName; "Alte Version installiert" }
+          Install (Resolve-Path "build\Cadence-$ver.msi").Path
+          $app = "$env:LOCALAPPDATA\Programs\Cadence"
+          if (Test-Path "$app\app\cadence\tts_worker.py") { throw "Reste der alten Version" }
+          # Wie beim Nutzer: ohne die Umgebung des Workflows
+          Remove-Item Env:PYTHONUTF8, Env:CF_FFMPEG, Env:CF_FFPROBE -ErrorAction SilentlyContinue
+          $env:CADENCE_PORT = "8011"; $env:CADENCE_QUIET = "1"; $env:CADENCE_HOME = "$env:RUNNER_TEMP\home"
+          Start-Process $exe
+          $ok = $false
+          foreach ($i in 1..60) { try { Invoke-RestMethod http://127.0.0.1:8011/api/config | Out-Null; $ok = $true; break } catch { Start-Sleep 2 } }
+          if (-not $ok) { Get-Content "$env:CADENCE_HOME\cadence.log" -ErrorAction SilentlyContinue; throw "Cadence antwortet nicht" }
+          $html = (Invoke-WebRequest http://127.0.0.1:8011/).Content
+          if ($html -notmatch "assets/") { throw "Oberfläche fehlt" }
+          "Cadence $ver läuft"
+          $env:CF_FFMPEG = "$app\ffmpeg\ffmpeg.exe"; $env:CF_FFPROBE = "$app\ffmpeg\ffprobe.exe"; $env:PYTHONIOENCODING = "utf-8"
+          & "$app\python\python.exe" installer\pruefung.py
+          if ($LASTEXITCODE -ne 0) { throw "Prüfung fehlgeschlagen" }
+          Stop-Process -Name Cadence -Force
+      - name: Entwurf anlegen
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"; $PSNativeCommandUseErrorActionPreference = $true
+          $ver = python -c "import cadence; print(cadence.__version__)"
+          gh release create "v$ver" "build/Cadence-$ver.msi" docs/INSTALLATION.md docs/EINRICHTUNG.md --draft --target $env:GITHUB_SHA --title "Cadence $ver" --notes "Entwurf"

@@ -21,7 +21,7 @@ from .transcribe import transcribe
 
 RUNNING = {"wartet", "transkribiert", "sucht clips", "rendert"}
 EDITABLE_CLIP_FIELDS = {"title", "description", "description_own", "hashtags", "start", "end", "status", "hook", "hook_text",
-                        "emphasis", "teaser", "teaser_aus", "teaser_manuell", "broll"}
+                        "emphasis", "teaser", "teaser_aus", "teaser_manuell", "broll", "fueller"}
 CLIP_STATES = {"vorgeschlagen", "gerendert", "freigegeben", "verworfen"}
 
 
@@ -208,6 +208,28 @@ class JobManager:
         keep = [b for b in (clip.get("broll") or []) if b.get("status") == "aktiv"]
         self._log(job_id, f"B-Roll-Vorschläge für #{clip_id}: {len(new)}")
         return self.update_clip(job_id, clip_id, {"broll": keep + new})
+
+    def find_fillers(self, job_id: str, clip_id: int) -> dict:
+        """Clip auf Ähms, Füllwörter und Doppler abhören. Ähms werden gleich geschnitten; frühere Entscheidungen bleiben."""
+        from . import fuellwoerter
+        from .transcribe import all_words
+        d = self.job_dir(job_id)
+        meta = self._read_meta(d)
+        clip = self._clip(d, clip_id)
+        tr = d / "transcript.json"
+        if not tr.exists():
+            raise JobError("Noch kein Transkript.")
+        try:
+            res = fuellwoerter.find(Path(meta["video"]), all_words(json.loads(tr.read_text(encoding="utf-8"))), float(clip["start"]), float(clip["end"]),
+                                    track=meta.get("render_track") if meta.get("render_track") is not None else meta.get("analysis_track"))
+        except Exception as exc:
+            raise JobError(f"Abhören fehlgeschlagen: {exc}")
+        for i in res["items"]:
+            for old in ((clip.get("fueller") or {}).get("items") or []):
+                if old["art"] == i["art"] and min(old["end"], i["end"]) - max(old["start"], i["start"]) > 0.5 * (i["end"] - i["start"]):
+                    i["aktiv"] = old["aktiv"]
+        self._log(job_id, f"Füllwörter in #{clip_id}: {len(res['items'])} gefunden")
+        return self.update_clip(job_id, clip_id, {"fueller": res})
 
     def suggest_texts(self, job_id: str, clip_id: int) -> dict:
         """KI-Ideen für Caption und Titel; bleiben am Clip gespeichert, bis neue geholt werden."""
@@ -555,6 +577,11 @@ class JobManager:
                 from . import broll
                 patch["broll"] = broll.clean(patch["broll"])
                 if patch["broll"] != clip.get("broll"):
+                    clip["veraendert"] = True
+            if "fueller" in patch:
+                from . import fuellwoerter
+                patch["fueller"] = fuellwoerter.clean(patch["fueller"])
+                if fuellwoerter.cuts({**clip, **patch}) != fuellwoerter.cuts(clip):
                     clip["veraendert"] = True
             if patch.get("start", clip["start"]) >= patch.get("end", clip["end"]):
                 raise JobError("Start muss vor dem Ende liegen")

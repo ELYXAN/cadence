@@ -14,11 +14,12 @@ import Videos from "./components/Videos.jsx";
 import ClipStudio from "./components/ClipStudio.jsx";
 import StudioEntry from "./components/StudioEntry.jsx";
 import ProjectView from "./components/ProjectView.jsx";
+import LongStudio from "./components/LongStudio.jsx";
 import References from "./components/References.jsx";
 import Lernen from "./components/Lernen.jsx";
 import Masks from "./components/Masks.jsx";
 
-// Hash-Routing: #/ (Übersicht), #/neu, #/videos, #/job/<id>, #/job/<id>/clip/<n> (Studio), #/projekt/<id>,
+// Hash-Routing: #/ (Übersicht), #/neu, #/videos, #/job/<id>, #/job/<id>/clip/<n> (Studio), #/projekt/<id>, #/projekt/<id>/studio,
 // #/plan, #/analyse, #/stil, #/masken, #/referenzen, #/einstellungen. Alte Adressen (#/konten, #/longform) leiten um.
 function readRoute() {
   const [h, q = ""] = window.location.hash.replace(/^#\/?/, "").split("?");
@@ -38,6 +39,8 @@ function readRoute() {
   if (h === "referenzen") return { view: "references", query };
   if (h.startsWith("referenzen/")) return { view: "reference", id: decodeURIComponent(h.slice(11)), query };
   if (h === "longform") return { view: "videos", query: { ...query, tab: "long" } };
+  const long = h.match(/^projekt\/([^/]+)\/studio$/);
+  if (long) return { view: "long-studio", id: decodeURIComponent(long[1]), query };
   if (h.startsWith("projekt/")) return { view: "project", id: decodeURIComponent(h.slice(8)), query };
   return { view: "home", query };
 }
@@ -87,13 +90,14 @@ export default function App() {
   else if (route.view === "videos") page = <Videos key={route.query.tab || "shorts"} jobs={jobs} query={route.query} />;
   else if (route.view === "studio-entry") page = <StudioEntry jobs={jobs} query={route.query} />;
   else if (route.view === "studio") page = <ClipStudio key={route.id} jobId={route.id} clipId={route.clip} query={route.query} onChange={refreshJobs} />;
-  else if (route.view === "project") page = <ProjectView key={route.id} projectId={route.id} />;
+  else if (route.view === "project") page = <ProjectView key={route.id} projectId={route.id} query={route.query} />;
+  else if (route.view === "long-studio") page = <LongStudio key={route.id} projectId={route.id} query={route.query} />;
   else if (route.view === "plan") page = <Planning jobs={jobs} />;
   else if (route.view === "job") page = <JobView key={route.id} jobId={route.id} onChange={refreshJobs} />;
   else if (route.view === "new")
     page = config && <NewJob key={route.query.art || "shorts"} config={config} query={route.query} onCreated={(job) => { refreshJobs(); go(`/job/${encodeURIComponent(job.id)}`); }} />;
   else page = <Overview jobs={jobs} />;
-  const full = route.view === "studio"; // Studio nutzt die ganze Fläche ohne Seitenrand
+  const full = route.view === "studio" || route.view === "long-studio"; // Studio nutzt die ganze Fläche ohne Seitenrand
 
   return (
     <div className="app">

@@ -1,0 +1,6 @@
+{
+  "name": "cadence-grafik",
+  "private": true,
+  "description": "Rendert die Grafik-Einblendungen (cadence/grafik/__init__.py)",
+  "dependencies": { "hyperframes": "0.10.69" }
+}

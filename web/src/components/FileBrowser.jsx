@@ -3,7 +3,7 @@ import { ArrowUp, FileVideo, Folder, HardDrive, Home, Loader2 } from "lucide-rea
 import { api, formatSize } from "../api.js";
 
 // Lokaler Dateibrowser: große Videos direkt von der Platte nehmen, ohne sie hochzuladen.
-export default function FileBrowser({ selected, onSelect, onFolder, multi = [], audio = false }) {
+export default function FileBrowser({ selected, onSelect, onFolder, multi = [], audio = false, images = false }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -12,7 +12,7 @@ export default function FileBrowser({ selected, onSelect, onFolder, multi = [], 
     setLoading(true);
     setError(null);
     try {
-      setData(await api.browse(path, audio));
+      setData(await api.browse(path, audio, images));
     } catch (e) {
       setError(e.message);
     } finally {

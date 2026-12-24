@@ -9,7 +9,7 @@ Langform-Videos rein, fertige Shorts raus. Läuft lokal auf dem eigenen PC (GPU 
 
 **Stand (18.12.2026):** Pipeline, Weboberfläche, Upload zu YouTube und TikTok mit Planung (noch nicht mit
 echten Konten getestet), Tonauswertung mit Lacherkennung, OBS-Mehrspur, Stil-Lernen, Long-Form mit
-Stimmklon (Chatterbox oder ElevenLabs), Retention-Optimierung der Shorts und YouTube-Download.
+Stimmklon (ElevenLabs), Retention-Optimierung der Shorts und YouTube-Download.
 YouTube, TikTok, Instagram und Facebook verbinden: siehe [docs/EINRICHTUNG.md](docs/EINRICHTUNG.md).
 
 **Pipeline:** Transkript → KI wählt die besten Stellen → Hochformat 9:16 mit
@@ -64,9 +64,9 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   links alle Clips des Jobs, in der Mitte die **Live-Vorschau** (der fertige Short wird im Browser zusammengesetzt:
   Maske, Untertitel-Animation, Caption, B-Roll, Zooms, Socials, Balken – mit Play/Pause, Leertaste, Zeitleiste mit
   Playhead, Jump-Cuts und Zooms; Jump-Cuts werden live übersprungen), rechts **geführte Schritte**:
-  1 **Zuschnitt** (Ausschnitt auf der Quell-Zeitachse ziehen, Start/Ende, Einstieg) · 2 **Layout**
+  1 **Zuschnitt** (Ausschnitt auf der Quell-Zeitachse ziehen, Start/Ende, Ähms & Füllwörter, Einstieg) · 2 **Layout**
   (Maske bauen, siehe unten) · 3 **Untertitel** (KI-Prüfung startet automatisch, Korrekturen,
-  Schlüsselwörter, Vorlage/Schrift/Größe/Wörter/Farbe/Position) · 4 **Caption & Titel** · 5 **B-Roll** · 6 **Feinschliff** (Jump-Cuts,
+  Schlüsselwörter, Vorlage/Schrift/Größe/Wörter/Farbe/Position) · 4 **Caption & Titel** · 5 **B-Roll & Bild** · 6 **Feinschliff** (Jump-Cuts,
   Punch-in-Zooms, Fortschrittsbalken, Socials) · 7 **Posten & Rendern** (Texte, Zusammenfassung, Rendern, danach
   „Gerendert“ ansehen, „Freigeben & nächster Clip“, Veröffentlichen). Rendern gibt es nur im letzten Schritt.
 - **Layout = Maske bauen und Ergebnis auf einem Bildschirm** (`MaskStudio.jsx`): Quellvideo mit Rahmen (was gezeigt wird) neben
@@ -116,7 +116,7 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   (`data/jobs/<job>/mask/`) – spätere Änderungen an der Maske ändern gerenderte oder angepasste Jobs nicht still (siehe Clip-Studio). Gespeichert unter
   `data/masks/<id>/` (JSON + Bilder). Bilder werden erst in der Endmontage eingeblendet, damit sie bei
   Punch-in-Zooms ruhig stehen.
-- **B-Roll / Einblendungen** (im Clip-Studio, Schritt „B-Roll“): kurze Szenen, z. B. Gameplay zu dem, worüber gerade
+- **B-Roll / Einblendungen** (im Clip-Studio, Schritt „B-Roll & Bild“): kurze Szenen, z. B. Gameplay zu dem, worüber gerade
   gesprochen wird. Video von der Platte wählen (wird nicht kopiert), Startpunkt per Regler mit Vorschaubild,
   Länge, Ton (Lautstärke oder stumm), Startwort im Transkript anklicken, Platz im Short frei ziehen
   (Vorlagen: Vollbild, obere/untere Hälfte, Bild-in-Bild; Füllen/Einpassen). Die Stelle hängt an der Quellzeit
@@ -132,6 +132,12 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   Fortschritt aus ffmpeg `-progress`) nach `data/broll/` und setzt ihn ein; Kanal, Link und Originalzeit bleiben an der Einblendung
   (Content-ID-Risiko trägt der User – geladen wird nur auf Klick). Bild in der Endmontage (nach Zooms, unter Untertiteln),
   Ton nach der Stimm-Pegelung dazugemischt. Code: `cadence/broll.py`, `web/src/components/BrollPanel.jsx`.
+  **Eigene Bilder** (PNG, JPG, WebP, max. 40 MB) per „Bild hochladen“: liegen in `data/uploads/bilder/`, Handyfotos werden
+  richtig gedreht, Transparenz bleibt; Stelle, Länge und Platz wie bei Videos (`POST /api/broll/bild`).
+- **Ähms & Füllwörter** (Schritt „Zuschnitt“, `cadence/fuellwoerter.py`, `clip["fueller"]`): „Suchen & schneiden“ hört den Clip
+  noch einmal mit einem Prompt voller Ähms ab, weil das normale Transkript sie meist weglässt. Ähms werden sofort geschnitten,
+  Füllwörter (halt, quasi, …) und doppelte Wörter nur per Klick; jede Stelle lässt sich anhören und zurücknehmen. Wirkt auch ohne
+  Jump-Cuts. Einzelne Ähms können übersehen werden, vor allem kurze und solche unter anderen Stimmen.
 - **Retention:** Caption, Bait-Hook (provokante Aussage vorneweg, weicher Übergang), Jump-Cuts (nur in
   echten Sprechpausen), Fortschrittsbalken und Socials am Ende pro Job schaltbar. Socials und
   Standard-Animation unter **Einstellungen → Shorts-Standards**.
@@ -235,7 +241,7 @@ der Oberfläche lässt sich die Wahl beim Anlegen überschreiben, auf der Komman
   „Clean“ gibt es weiter (1–2 Wörter, Schlüsselwort farbig statt auf Balken). Keine Kästen hinter Text mehr.
 - **Schriften** liegen in `cadence/fonts/` (Montserrat Black/ExtraBold, Anton, Inter Black – SIL OFL, Lizenzen in
   `cadence/fonts/lizenzen/`) und werden libass per `fontsdir` übergeben (`subtitles.fontsdir_option()`).
-- **Socials:** Plattform-Icon (ASS-Vektorzeichnung in Markenfarbe) + Handle in weißer, fetter Schrift, gleiten
+- **Socials** (YouTube, Twitch, TikTok, Instagram, Facebook, X, Kick, Spotify, Apple Podcasts): Plattform-Icon (ASS-Vektorzeichnung in Markenfarbe) + Handle in weißer, fetter Schrift, gleiten
   nacheinander herein; bei Masken automatisch ober- oder unterhalb der Untertitel.
 - **Untertitel-Korrektur:** Im Clip-Studio (Schritt „Untertitel“, automatisch) bzw. spätestens vor dem Rendern prüft die KI die Texte der Clips im Satzzusammenhang
   (Hörfehler, Spielnamen) und bessert sie aus – Wortzeiten bleiben. Ablage: `transcript.orig.json` (Whisper),
@@ -276,34 +282,36 @@ Unter **Neu erstellen → Long-Form-Video** eine Video-Idee eingeben (Projekte d
    - **Eigene Aufnahme:** das Skript einsprechen. Versprecher sind egal, einfach neu ansetzen, denn der
      letzte Take gewinnt.
    - **KI-Stimme:** die Stimme spricht das Skript, auf Wunsch als Klon deiner Stimme.
-   - Optional **B-Roll**, z. B. Gameplay, wenn es kein Kamerabild gibt.
+   - **Probe:** Probeschnitt ohne Stimme mit geschätzten Zeiten; fehlendes Material erscheint als Texttafel.
+   - Optional eigene **Gameplay-Videos** und **Musik** (unter der Stimme leise, in Pausen lauter).
+   - **Szenen** (`szenen.py`, `Szenen.jsx`): Claude teilt das Skript in Szenen und legt fest, was zu sehen ist (Kamera, Gameplay,
+     Standbild). Material pro Szene: „Eigenes Material zuordnen“ (KI sichtet Kontaktbögen der eigenen Videos, Ergebnis ist ein
+     Vorschlag), YouTube-Abschnitt (nur nach Klick) oder Datei. Beim Produzieren werden die Szenen über den Wortlaut auf den Ton
+     gelegt. Unveränderte Einstellungen kommen aus `work/szenen/`. Ohne Szenenplan laufen die Videos reihum.
+   - **Grafiken** (`cadence/grafik/`, `GrafikEditor.jsx`): Kapitelkarte, Zähler, Fortschritt, Liste, Spiel, Platin-Trophäe. Die KI schlägt sie
+     sparsam im Szenenplan vor; Grafiken mit Zahlen, die nicht im Skript stehen, werden verworfen. Live-Vorschau und Render nutzen dasselbe
+     HTML. Rendern über HyperFrames, **einmalig einrichten:** `cd cadence/grafik && npm ci` (Node 22+, Chrome). Ohne das (auch in der
+     installierten Windows-Version) entstehen Videos ohne Grafiken, Kapitel dann als einfacher Text.
+   - **Studio** (`schnitt.py`, `LongStudio.jsx`, „Im Studio öffnen“): Live-Vorschau ohne Rendern, Zeitachse, Szene für Szene Material tauschen,
+     Ausschnitt verschieben, Grafik ändern, teilen, verbinden, rückgängig. Zeiten und Einstellungen kommen aus denselben Funktionen
+     wie beim Rendern. „Ton vorbereiten“ schneidet nur den Ton, vorher sind die Zeiten geschätzt. Gerendert wird in Teilen
+     (`work/szenen/`, `work/teile/`): Nach einer Änderung werden nur die betroffenen Teile neu kodiert.
+   - **Notizen fürs Skript:** Die KI erfindet keine Erlebnisse, sondern stellt Rückfragen; Notizen fließen bei „Neu schreiben“ ein.
 3. **Produzieren:** Die Aufnahme wird transkribiert und Satz für Satz mit dem Skript abgeglichen. Beste
    Takes und Reihenfolge laut Skript, Pausen gekürzt, Kapitel-Einblendungen und Untertitel. Export in
    1920×1080 mit Kapiteln für YouTube, Beschreibung und Vorschaubild. Mit „Shorts daraus machen“ geht
    das fertige Video direkt in die Shorts-Pipeline.
 
-### KI-Stimme installieren (Stimmklon)
+### KI-Stimme mit ElevenLabs (optional)
 
-Die Sprachausgabe (Chatterbox Multilingual von Resemble AI, MIT-Lizenz) braucht eine eigene
-Python-Umgebung, weil sie eine andere PyTorch-Version verlangt:
-
-```powershell
-python -m venv .venv-tts
-.venv-tts\Scripts\pip install chatterbox-tts "setuptools<81" --extra-index-url https://download.pytorch.org/whl/cu124
-```
-
-### ElevenLabs (optional, natürlicher)
-
-Unter **Einstellungen → KI-Stimme** den ElevenLabs-API-Schlüssel eintragen. Danach kannst du pro Stimme wählen,
-ob sie lokal (Chatterbox) oder bei ElevenLabs geklont wird. Stimmen aus deinem ElevenLabs-Konto
-stehen ebenfalls zur Auswahl. Modell (automatisch `eleven_v4`) und Klang (Stabilität, Ähnlichkeit,
+Unter **Einstellungen → KI-Stimme** den ElevenLabs-API-Schlüssel eintragen. Danach stehen die Stimmen aus deinem
+ElevenLabs-Konto und eigene Klone zur Auswahl. Modell (automatisch `eleven_v4`) und Klang (Stabilität, Ähnlichkeit,
 Ausdruck, Tempo) stellst du dort ein. Stimmklon und kommerzielle Nutzung erfordern mindestens das
 Starter-Abo. Abgerechnet wird nach Zeichen, etwa 7.000 für ein 8-Minuten-Video. Unter
 **Einstellungen → Eigene Stimmen → Stimmen vergleichen** hörst du denselben Satz in allen Stimmen.
 
-Stimme klonen: **Einstellungen → Eigene Stimmen → Stimme klonen**. Du brauchst 15–30 Sekunden, in denen du allein
-und ohne Musik sprichst. Nur für die eigene Stimme oder mit Einwilligung der Person. Erzeugte Audios
-enthalten ein unhörbares Wasserzeichen von Chatterbox.
+Stimme klonen: **Einstellungen → Eigene Stimmen → Stimme klonen**. Ideal sind 1–2 Minuten, in denen du allein
+und ohne Musik sprichst. Nur für die eigene Stimme oder mit Einwilligung der Person.
 
 ## Ergebnis
 
@@ -337,15 +345,18 @@ Alles landet in `data\jobs\<videoname>\`:
 | `caption.py` | Caption: Text-Bild für Vorschau und Render, Looks, KI-Ideen für Caption und Titel |
 | `textmatch.py` | Textstellen in den Wortzeiten finden (B-Roll-Anker, Korrekturen) |
 | `projects.py` | Long-Form-Pipeline: Skript, Abgleich mit der Aufnahme, Schnitt, Export |
-| `voices.py` / `tts_worker.py` | KI-Stimme und Stimmklon (Chatterbox, eigene Umgebung) |
+| `szenen.py` | Long-Form-Bildregie: Szenenplan, Material zuordnen, Bildschnitt, Musik unter der Stimme, Probeschnitt |
+| `schnitt.py` | Long-Form-Studio: gemerkter Tonschnitt, Vorschau-Daten, Szenen teilen/verbinden, Endmontage in Teilen |
+| `grafik/` | Grafik-Einblendungen: Vorlagen (HTML + GSAP), Rendern mit HyperFrames, Zeitplan, Overlay |
+| `voices.py` / `elevenlabs.py` | KI-Stimme und Stimmklon über ElevenLabs |
 | `audio_events.py` | Audio-Modell (MIT AST, AudioSet) für Lachen und Ausrufe, optional, braucht PyTorch |
 | `llm.py` | umschaltbare KI: Claude Code (Abo) oder OpenAI API |
-| `textnorm.py` / `elevenlabs.py` | Aussprache (Zahlen, Abkürzungen, Wörterbuch) und ElevenLabs-Anbindung |
 | `highlights.py` | Prompt (inkl. Bait-Hook-/Retention-Regeln), JSON-Schema, Ausrichtung an Wortgrenzen |
 | `reframe.py` | 9:16-Layouts, Gesichtsverfolgung, Facecam-Erkennung, Masken → ffmpeg-Filter |
 | `lernen.py` | Analyse: YouTube-Zahlen, Vergleich, KI-Vorschläge, gelernte Regeln |
 | `masks.py` | Eigene Masken: Schema, Speichern, Bilder, Standbild/Vorschau, Kopie in den Job |
 | `broll.py` | B-Roll-Einblendungen: Schema, Quellzeit → Short-Zeit, ffmpeg-Overlay, Ton-Mischung, KI-Vorschläge |
+| `fuellwoerter.py` | Ähms, Füllwörter und doppelte Wörter finden, aus Schnittliste und Untertiteln nehmen |
 | `subtitles.py` | Untertitel (Animationen jump/pop/bounce/typewriter/karaoke/minimal), Schlüsselwörter, Socials-Badges |
 | `render.py` | Bild (ffmpeg, NVENC), Ton (eigene Pegelung), Bait-Hook mit Überblendung, Jump-Cuts in gemessener Stille (Stärke aus dem Stil), Punch-in-Zooms, Fortschrittsbalken, Socials |
 | `pipeline.py` | Gesamtablauf und Export |
@@ -364,7 +375,7 @@ ffmpeg 9.1 reproduzierbar, sobald er im selben Durchlauf mit Bildfiltern läuft.
 
 2. ~~Web-Dashboard~~ ✓ (Planung kommt mit dem Upload)
 3. ~~Upload zu YouTube Shorts und TikTok~~ ✓
-4. Mehr Automatik: Pausen/Füllwörter schneiden, aktive Sprechererkennung, B-Roll, Musik
+4. Mehr Automatik: ~~Pausen/Füllwörter schneiden~~ ✓, aktive Sprechererkennung, B-Roll, Musik
 5. ~~Stil-Lernen~~ ✓ · ~~Long-Form-Pipeline mit Stimmklon~~ ✓ · ~~Retention (Bait-Hook, Jump-Untertitel, Socials)~~ ✓ · ~~YouTube-Download~~ ✓
 
 Offene Punkte und Projektstand: siehe [projects/cadence-app.md](projects/cadence-app.md).

@@ -124,6 +124,13 @@ def _snap_teaser(t: dict, words: list[dict]) -> tuple[float, float]:
 
 
 def edit_list(clip: dict, words: list[dict], opts: dict, audio=None, sr: int = 48000) -> list[dict]:
+    """Schnittliste des Shorts: Teaser und Jump-Cuts, davon die herausgeschnittenen Füllwörter abgezogen (fuellwoerter.py)."""
+    from . import fuellwoerter
+
+    return fuellwoerter.subtract(_pause_list(clip, words, opts, audio, sr), clip, words)
+
+
+def _pause_list(clip: dict, words: list[dict], opts: dict, audio, sr: int) -> list[dict]:
     """Schnittliste des Shorts: optional Teaser (Cold Open), dann der Clip mit Jump-Cuts.
 
     Jump-Cuts schneiden nur dort, wo der Ton tatsächlich leise ist – Wortzeiten allein sind zu
@@ -206,7 +213,10 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
                 opts: dict | None = None, mask: dict | None = None) -> Path:
     import numpy as np
 
+    from . import fuellwoerter
+
     opts = {**DEFAULT_OPTS, **(opts or {})}
+    words = fuellwoerter.words_for(clip, words)
     out_dir.mkdir(parents=True, exist_ok=True)
     video = video.resolve()
     stem = f"{clip['id']:02d}_{slug(clip.get('title', 'clip'))}"

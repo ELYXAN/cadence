@@ -49,7 +49,8 @@ DEFAULT_SETTINGS = {
         "socials_on": False,          # Socials am Ende einblenden
         "socials_mode": "overlay",    # overlay = über die letzten Sekunden, outro = kurzer Abspann danach
         "socials_text": "Mehr davon? Folg mir!",
-        "socials": {"youtube": "", "twitch": "", "tiktok": "", "instagram": "", "facebook": "", "x": "", "kick": ""},
+        "socials": {"youtube": "", "twitch": "", "tiktok": "", "instagram": "", "facebook": "", "x": "", "kick": "",
+                    "spotify": "", "applepodcasts": ""},
     },
     "texte": {
         "description": "",            # Standard-Beschreibung für alle Shorts (leer = Text des Clips)
@@ -64,16 +65,6 @@ DEFAULT_SETTINGS = {
         "similarity": 0.8,            # Nähe zur Originalstimme
         "style": 0.15,                # Betonung/Ausdruck
         "speed": 1.0,
-    },
-    "chatterbox": {
-        "exaggeration": 0.5,          # Ausdruck
-        "cfg_weight": 0.5,            # niedriger = ruhigeres, natürlicheres Tempo
-        "temperature": 0.7,           # niedriger = weniger Ausreißer, höher = abwechslungsreicher
-        "qc": True,                   # Selbstkontrolle: jeden Satz mit Whisper abhören, Fehler neu sprechen
-        "max_attempts": 3,
-    },
-    "aussprache": {
-        "eintraege": "",              # „Wort = Aussprache“ je Zeile (siehe textnorm.DEFAULT_LEXICON)
     },
     "schedule": {
         "times": ["18:00"],           # Standard-Uhrzeiten für automatisches Einplanen
@@ -108,9 +99,6 @@ def write_json(path: Path, data) -> None:
 def load_settings() -> dict:
     stored = read_json(SETTINGS_FILE, {}) or {}
     merged = deepcopy(DEFAULT_SETTINGS)
-    if not merged["aussprache"]["eintraege"]:
-        from .textnorm import DEFAULT_LEXICON
-        merged["aussprache"]["eintraege"] = "\n".join(f"{w} = {s}" for w, s in DEFAULT_LEXICON)
     for section, values in stored.items():
         if section in merged and isinstance(values, dict):
             if section == "shorts" and "socials" not in values:

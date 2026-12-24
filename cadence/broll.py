@@ -1,7 +1,7 @@
 """B-Roll: kurze Einblendungen (z. B. Gameplay-Szenen) an passenden Stellen eines Shorts.
 
 Pro Clip eine Liste `clip["broll"]`, jede Einblendung:
-  file       – Video auf der Platte (wird nicht kopiert); None bei einem KI-Vorschlag ohne Material
+  file       – Video auf der Platte (wird nicht kopiert) oder hochgeladenes Bild (save_image); None bei einem KI-Vorschlag ohne Material
   src_start  – Startpunkt im B-Roll-Video (Sekunden), dur – Länge der Einblendung
   at         – Zeitpunkt im QUELLVIDEO, an dem sie beginnt (aus der Textstelle `anchor`). Quellzeit statt Zeit im
                fertigen Short: Jump-Cuts verschieben die Short-Zeitachse, die Textstelle bleibt.
@@ -23,11 +23,38 @@ from pathlib import Path
 import numpy as np
 
 from . import llm
-from .config import OUT_H, OUT_W
+from .config import DATA_DIR, OUT_H, OUT_W
 
 FADE = 0.2
 MAX_DUR = 300.0   # längste Einblendung in Sekunden (5 min, für Long-Form); bei Shorts kürzt das Clip-Ende
 STATES = ("vorschlag", "aktiv")
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def is_image(file: str | None) -> bool:
+    return bool(file) and Path(file).suffix.lower() in IMAGE_EXT
+
+
+def save_image(name: str, data: bytes) -> Path:
+    """Hochgeladenes Bild als PNG/JPG ablegen: richtig gedreht (Handyfotos), höchstens 2160 px, Transparenz bleibt."""
+    import io
+    import re
+
+    from PIL import Image, ImageOps
+
+    try:
+        im = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
+        im.load()
+    except Exception:
+        raise ValueError("Das Bild lässt sich nicht lesen. Möglich sind PNG, JPG und WebP.")
+    im.thumbnail((2160, 2160))
+    alpha = im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info
+    d = DATA_DIR / "uploads" / "bilder"
+    d.mkdir(parents=True, exist_ok=True)
+    stem = re.sub(r"[^\w\- ]", "_", Path(name).stem).strip()[:60] or "bild"
+    out = d / f"{stem}_{uuid.uuid4().hex[:6]}{'.png' if alpha else '.jpg'}"
+    im.convert("RGBA" if alpha else "RGB").save(out, **({} if alpha else {"quality": 93}))
+    return out
 
 
 def _box(v) -> list[float]:
@@ -44,16 +71,18 @@ def clean_item(b: dict) -> dict:
     file = str(b.get("file") or "").strip() or None
     if not file:
         status = "vorschlag"
+    image = is_image(file)
     return {
+        "bild": image,
         "id": str(b.get("id") or uuid.uuid4().hex[:8])[:16],
         "file": file,
-        "src_start": round(max(0.0, float(b.get("src_start") or 0)), 2),
+        "src_start": 0.0 if image else round(max(0.0, float(b.get("src_start") or 0)), 2),
         "dur": round(min(max(float(b.get("dur") or 3), 0.5), MAX_DUR), 2),
         "at": round(max(0.0, float(b.get("at") or 0)), 2),
         "anchor": str(b.get("anchor") or "").strip()[:160],
         "box": _box(b.get("box") or [0, 0, 1, 1]),
         "fit": b.get("fit") if b.get("fit") in ("cover", "contain") else "cover",
-        "volume": round(min(max(float(b.get("volume") if b.get("volume") is not None else 0.2), 0.0), 1.0), 2),
+        "volume": 0.0 if image else round(min(max(float(b.get("volume") if b.get("volume") is not None else 0.2), 0.0), 1.0), 2),
         "status": status,
         **{k: str(b.get(k) or "").strip()[:200] for k in ("spiel", "szene", "suche", "grund")},
         **{k: str(b.get(k) or "").strip()[:300] for k in ("quelle_url", "quelle_titel", "quelle_kanal")},
@@ -105,7 +134,8 @@ def video_chain(entries: list[dict], src: str, out: str, first_input: int, fps: 
     inputs, parts, cur = [], [], src
     for k, e in enumerate(entries):
         d = e["t1"] - e["t0"]
-        inputs += ["-ss", f"{e['src_start']:.3f}", "-t", f"{d + 0.1:.3f}", "-i", e["file"]]
+        inputs += (["-loop", "1", "-framerate", str(fps), "-t", f"{d + 0.1:.3f}", "-i", e["file"]] if is_image(e["file"])
+                   else ["-ss", f"{e['src_start']:.3f}", "-t", f"{d + 0.1:.3f}", "-i", e["file"]])
         bx, by = _even(e["box"][0] * OUT_W), _even(e["box"][1] * OUT_H)
         bw, bh = max(2, _even(e["box"][2] * OUT_W)), max(2, _even(e["box"][3] * OUT_H))
         fit = (f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh}" if e["fit"] == "cover"

@@ -20,5 +20,5 @@ Eine NVIDIA-Grafikkarte ist sehr zu empfehlen: Ohne sie dauern Transkript und Re
 - **Update:** neue `.msi` einfach drüber installieren. Vorher warten, bis nichts mehr rendert oder hochlädt.
 - **Problem?** Rechtsklick aufs Symbol → „Protokoll öffnen“ und die Datei schicken.
 
-**Fehlt gegenüber der Entwicklerversion:** Lachen und Jubel erkennt Cadence nur aus dem Text statt aus dem Ton, und der lokale
-Stimmklon ist nicht dabei (beides bräuchte mehrere GB extra).
+**Fehlt gegenüber der Entwicklerversion:** Lachen und Jubel erkennt Cadence nur aus dem Text statt aus dem Ton
+(bräuchte mehrere GB extra).

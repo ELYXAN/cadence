@@ -4,13 +4,14 @@ Start:  .venv\\Scripts\\python -m cadence web
 """
 from __future__ import annotations
 
+import json
 import os
 import string
 from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -209,6 +210,28 @@ def clip_corrections(job_id: str, clip_id: int):
         return jobs().corrections(job_id, clip_id)
     except JobError as exc:
         raise _err(exc)
+
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/fueller")
+def find_clip_fillers(job_id: str, clip_id: int):
+    """Clip auf Ähms und Füllwörter abhören."""
+    try:
+        return jobs().find_fillers(job_id, clip_id)
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.post("/api/broll/bild")
+async def upload_broll_image(request: Request):
+    """Bild für eine Einblendung hochladen (Body = Datei)."""
+    from . import broll
+    data = await request.body()
+    if len(data) > 40 * 1024 * 1024:
+        raise HTTPException(400, "Bild ist zu groß (max. 40 MB).")
+    try:
+        return {"path": str(broll.save_image(request.headers.get("x-filename", "bild"), data))}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @app.post("/api/jobs/{job_id}/clips/{clip_id}/corrections/check")
@@ -438,12 +461,12 @@ def font_file(name: str):
     return FileResponse(f, headers={"Cache-Control": "max-age=86400"})
 
 
-MEDIA_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
+MEDIA_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".png", ".jpg", ".jpeg", ".webp"}
 
 
 @app.get("/api/media")
 def media_file(path: str):
-    """Lokales Video abspielen (B-Roll in der Vorschau). Nur Videodateien; die App läuft nur auf diesem PC."""
+    """Lokales Video oder Bild zeigen (B-Roll in der Vorschau). Nur Mediendateien; die App läuft nur auf diesem PC."""
     f = Path(path)
     if f.suffix.lower() not in MEDIA_EXT or not f.is_file():
         raise HTTPException(404, "Video nicht gefunden")
@@ -633,15 +656,16 @@ def probe_video(path: str):
 
 
 AUDIO_EXT = {".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aac"}
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 
 
 @app.get("/api/browse")
-def browse(path: str | None = None, audio: bool = False):
+def browse(path: str | None = None, audio: bool = False, images: bool = False):
     """Lokale Ordner und Videos auflisten, damit große Dateien nicht hochgeladen werden müssen."""
     if not path:
         roots = [f"{d}:\\" for d in string.ascii_uppercase if Path(f"{d}:\\").exists()] if os.name == "nt" else ["/"]
         home = Path.home()
-        quick = [p for p in (home / "Videos", home / "Downloads", home / "Desktop", home / "Documents") if p.exists()]
+        quick = [p for p in (home / "Videos", home / "Music", home / "Pictures", home / "Downloads", home / "Desktop", home / "Documents") if p.exists()]
         return {"path": None, "parent": None,
                 "dirs": [{"name": str(p), "path": str(p)} for p in quick + [Path(r) for r in roots]], "files": []}
     p = Path(path)
@@ -655,7 +679,8 @@ def browse(path: str | None = None, audio: bool = False):
             try:
                 if e.is_dir():
                     dirs.append({"name": e.name, "path": str(e)})
-                elif e.suffix.lower() in VIDEO_EXT or (audio and e.suffix.lower() in AUDIO_EXT):
+                elif e.suffix.lower() in VIDEO_EXT or (audio and e.suffix.lower() in AUDIO_EXT) \
+                        or (images and e.suffix.lower() in IMAGE_EXT):
                     files.append({"name": e.name, "path": str(e), "size": e.stat().st_size})
             except OSError:
                 continue
@@ -1192,10 +1217,9 @@ class VoiceIn(BaseModel):
     name: str
     source: str
     start: float = 0
-    duration: float = 20
+    duration: float = 60
     consent: bool = False
     track: int | str | None = None
-    provider: str = "chatterbox"
 
 
 class PreviewIn(BaseModel):
@@ -1242,6 +1266,114 @@ def update_project(pid: str, patch: dict):
 def regenerate_script(pid: str):
     try:
         projects().regenerate_script(pid)
+        return {"ok": True}
+    except ProjectError as exc:
+        raise _proj_err(exc)
+
+
+@app.post("/api/projects/{pid}/scenes")
+def plan_project_scenes(pid: str):
+    """Szenenplan per KI (läuft in der Warteschlange)."""
+    try:
+        projects().plan_scenes(pid)
+        return {"ok": True}
+    except ProjectError as exc:
+        raise _proj_err(exc)
+
+
+@app.get("/api/grafik/vorschau")
+def grafik_preview(d: str):
+    """Live-Vorschau einer Grafik als HTML-Seite (dasselbe HTML wie beim Rendern)."""
+    from . import grafik
+    try:
+        g = grafik.clean(json.loads(d))
+    except ValueError:
+        g = None
+    if not grafik.complete(g):
+        raise HTTPException(400, "Grafik ist unvollständig")
+    return HTMLResponse(grafik.html(g, preview=True))
+
+
+@app.get("/api/grafik/{name}")
+def grafik_file(name: str):
+    from . import grafik
+    if name not in grafik.FILES:
+        raise HTTPException(404, "Datei nicht gefunden")
+    return FileResponse(grafik.FILES[name], headers={"Cache-Control": "no-cache"})
+
+
+@app.post("/api/projects/{pid}/scenes/match")
+def match_project_scenes(pid: str):
+    """Eigene Gameplay-Videos sichten und den Szenen zuordnen (Vorschläge)."""
+    try:
+        projects().match_scenes(pid)
+        return {"ok": True}
+    except ProjectError as exc:
+        raise _proj_err(exc)
+
+
+@app.patch("/api/projects/{pid}/scenes/{sid}")
+def update_project_scene(pid: str, sid: str, patch: dict):
+    try:
+        return projects().update_scene(pid, sid, patch)
+    except (ProjectError, ValueError, TypeError) as exc:
+        raise _proj_err(exc)
+
+
+class SplitIn(BaseModel):
+    word: int
+    offset: float = 0
+
+
+@app.post("/api/projects/{pid}/scenes/{sid}/split")
+def split_project_scene(pid: str, sid: str, body: SplitIn):
+    try:
+        return projects().split_scene(pid, sid, body.word, body.offset)
+    except ProjectError as exc:
+        raise _proj_err(exc)
+
+
+@app.post("/api/projects/{pid}/scenes/{sid}/merge")
+def merge_project_scene(pid: str, sid: str):
+    try:
+        return projects().merge_scene(pid, sid)
+    except ProjectError as exc:
+        raise _proj_err(exc)
+
+
+@app.put("/api/projects/{pid}/scenes")
+def restore_project_scenes(pid: str, scenes: list[dict]):
+    try:
+        return projects().restore_scenes(pid, scenes)
+    except (ProjectError, ValueError, TypeError) as exc:
+        raise _proj_err(exc)
+
+
+@app.get("/api/projects/{pid}/studio")
+def project_studio(pid: str):
+    """Long-Form-Studio: Zeitachse und Einstellungen für die Live-Vorschau."""
+    try:
+        return projects().studio(pid)
+    except ProjectError as exc:
+        raise _proj_err(exc)
+
+
+@app.get("/api/projects/{pid}/studio/ton")
+def project_studio_audio(pid: str):
+    try:
+        f = projects()._dir(pid) / "work" / "stimme.wav"
+    except ProjectError as exc:
+        raise _proj_err(exc)
+    if not f.is_file():
+        raise HTTPException(404, "Ton nicht gefunden")
+    return FileResponse(f, media_type="audio/wav")
+
+
+@app.post("/api/projects/{pid}/cut")
+def cut_project(pid: str):
+    """Nur den Ton schneiden (Aufnahme transkribieren bzw. KI-Stimme sprechen)."""
+    try:
+        projects().cut(pid)
         return {"ok": True}
     except ProjectError as exc:
         raise _proj_err(exc)
@@ -1308,15 +1440,14 @@ def list_voices():
             el_voices = [v for v in elevenlabs.account_voices() if v["voice_id"] not in own]
         except elevenlabs.ElevenLabsError as exc:
             el_status["error"] = str(exc)
-    return {"voices": voices_mod.list_voices(), "available": voices_mod.available(),
+    return {"voices": voices_mod.list_voices(),
             "elevenlabs": el_status, "elevenlabs_voices": el_voices}
 
 
 @app.post("/api/voices")
 def create_voice(body: VoiceIn):
     try:
-        return voices_mod.create(body.name, body.source, body.start, body.duration, body.consent, body.track,
-                                 provider=body.provider)
+        return voices_mod.create(body.name, body.source, body.start, body.duration, body.consent, body.track)
     except voices_mod.VoiceError as exc:
         raise HTTPException(400, str(exc))
 

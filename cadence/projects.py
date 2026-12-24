@@ -7,7 +7,9 @@ Ablauf eines Projekts (data/projects/<id>/):
    - „aufnahme“: eigene Aufnahme(n), in denen das Skript gesprochen wird. Versprecher und Wiederholungen
      sind ausdrücklich erlaubt.
    - „stimme“: Die KI-Stimme (optional Stimmklon) spricht das Skript.
-   Optional B-Roll (z. B. Gameplay) als Bild, wenn es kein Kamerabild gibt.
+   - „probe“: Probeschnitt ohne Stimme, mit geschätzten Zeiten – um das Bild vorab zu prüfen.
+   Szenenplan (szenen.py): Die KI legt fest, was wann zu sehen ist; Material pro Szene aus eigenen Aufnahmen
+   oder per YouTube-Suche. Ohne Szenenplan laufen die B-Roll-Videos reihum.
 3. Auto-Schnitt:
    - Aufnahme: Whisper transkribiert, jeder Skriptsatz wird in der Aufnahme gesucht. Bei mehreren Takes
      gewinnt der letzte (beim Aufnehmen setzt man nach einem Versprecher einfach neu an). Pausen werden
@@ -32,18 +34,18 @@ from pathlib import Path
 
 import numpy as np
 
-from . import accounts, config, llm, styles, subtitles, voices
+from . import accounts, broll, config, grafik, llm, schnitt, styles, szenen, voices
 from .render import AUDIO_SR, level_audio, read_audio, write_wav
 from .transcribe import transcribe
 
 PROJECTS_DIR = config.DATA_DIR / "projects"
 W, H, FPS = 1920, 1080, 30
 WORDS_PER_MIN = 140  # gesprochenes Deutsch, ruhiges YouTube-Tempo
-RUNNING = {"skript wird geschrieben", "stimme", "transkribiert", "schneidet", "rendert", "wartet"}
+RUNNING = {"skript wird geschrieben", "bildregie", "stimme", "transkribiert", "schneidet", "rendert", "wartet"}
 
 SCRIPT_SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["titel", "hook", "kapitel", "beschreibung", "tags", "thumbnail_text"],
+    "required": ["titel", "hook", "kapitel", "beschreibung", "tags", "thumbnail_text", "offene_fragen"],
     "properties": {
         "titel": {"type": "string", "description": "YouTube-Titel (max. 70 Zeichen)"},
         "hook": {"type": "string", "description": "Die ersten 1-3 Sätze, die sofort fesseln (werden als erster Abschnitt gesprochen)"},
@@ -69,6 +71,8 @@ SCRIPT_SCHEMA = {
         "beschreibung": {"type": "string", "description": "YouTube-Beschreibung, 2-4 Absätze, ohne Kapitelliste"},
         "tags": {"type": "array", "items": {"type": "string"}},
         "thumbnail_text": {"type": "string", "description": "2-4 Wörter für das Vorschaubild"},
+        "offene_fragen": {"type": "array", "maxItems": 8, "items": {"type": "string"},
+                          "description": "Fragen an den Creator nach echten Erlebnissen, Zahlen oder Meinungen, die das Skript besser machen würden"},
     },
 }
 
@@ -84,6 +88,9 @@ Anforderungen:
 - Natürliche gesprochene Sprache in Ich-Form, wie der Creator selbst spricht. Keine Regieanweisungen,
   keine Klammern, keine Emojis im gesprochenen Text. Kurze, gut sprechbare Sätze.
 - Das letzte Kapitel endet mit einem Fazit und einer kurzen, natürlichen Aufforderung (Abo/Kommentar).
+- Erfinde nichts über den Creator: keine Erlebnisse, Spielstunden, Tode, Gefühle oder Meinungen, die nicht in der Idee
+  oder den Notizen stehen. Auch Fakten zu Spielen nur, wenn du sicher bist. Fehlt etwas Persönliches, formuliere
+  neutral und stelle die Frage unter „offene_fragen“.
 - Das erste Kapitel heißt sinngemäß „Intro“ und enthält den Hook nicht noch einmal.
 {style}
 Antworte ausschließlich im vorgegebenen JSON-Format."""
@@ -216,6 +223,12 @@ def _probe(path: str) -> dict:
             "has_video": any(s.get("codec_type") == "video" for s in data.get("streams", []))}
 
 
+def _transcript_path(work: Path, rec: str, track) -> Path:
+    """Transkript je Aufnahme: andere oder geänderte Datei → neues Transkript."""
+    st = Path(rec).stat()
+    return work / f"transkript_{hashlib.sha1(json.dumps([rec, st.st_size, st.st_mtime_ns, track]).encode()).hexdigest()[:12]}.json"
+
+
 def _fmt_ts(sec: float) -> str:
     sec = int(sec)
     h, m, s = sec // 3600, sec % 3600 // 60, sec % 60
@@ -283,6 +296,9 @@ class ProjectManager:
         self._dir(pid)
         p = self._read(pid)
         p["log"] = p.get("log", [])[-120:]
+        p["scenes"] = szenen.clean(p.get("scenes"))
+        p["graphics_ready"] = grafik.available()
+        p["scenes_stale"] = szenen.is_stale(p["scenes"], script_sentences(p["script"])) if p.get("script") else False
         return p
 
     # ---------------- Aktionen
@@ -295,10 +311,11 @@ class ProjectManager:
         p = {
             "id": pid, "title": (title or idea[:60]).strip(), "idea": idea,
             "target_minutes": max(1.0, min(float(target_minutes), 60.0)), "style_id": styles.fix_choice(style_id, "long"),
-            "status": "wartet", "stage": "Skript wird vorbereitet", "progress": 0.0, "error": None,
-            "created": datetime.now().isoformat(timespec="seconds"), "script": None,
+            "status": "wartet", "stage": "Skript wird vorbereitet", "progress": 0.0, "error": None, "notes": "",
+            "created": datetime.now().isoformat(timespec="seconds"), "script": None, "scenes": [],
             "material": {"mode": "aufnahme", "recordings": [], "broll": [], "voice_id": None, "subtitles": True,
-                         "chapter_titles": True, "cut_mode": "skript", "analysis_track": None, "render_track": None},
+                         "chapter_titles": True, "cut_mode": "skript", "analysis_track": None, "render_track": None,
+                         "zooms": True, "graphics": True, "music": None, "music_volume": 0.12},
             "output": None, "log": [],
         }
         self._write(p)
@@ -308,6 +325,45 @@ class ProjectManager:
     def regenerate_script(self, pid: str) -> None:
         self._set(pid, status="wartet", stage="Skript wird neu geschrieben", error=None)
         self.tasks.put((pid, "script"))
+
+    def plan_scenes(self, pid: str) -> None:
+        p = self.get(pid)
+        if not p.get("script"):
+            raise ProjectError("Es gibt noch kein Skript.")
+        self._start(pid, "scenes", "Bildregie wird vorbereitet")
+
+    def match_scenes(self, pid: str) -> None:
+        p = self.get(pid)
+        if not p["scenes"]:
+            raise ProjectError("Bitte zuerst den Szenenplan erstellen.")
+        if not p["material"]["broll"]:
+            raise ProjectError("Bitte zuerst eigene Videos unter „Gameplay / B-Roll“ hinzufügen.")
+        self._start(pid, "match", "Material wird gesichtet")
+
+    def _start(self, pid: str, kind: str, stage: str) -> None:
+        """Aufgabe einreihen; ein zweiter Klick während der Arbeit wird abgelehnt."""
+        with self.lock:
+            if self._read(pid)["status"] in RUNNING:
+                raise ProjectError("Das Projekt arbeitet gerade. Bitte warten.")
+            self._set(pid, status="wartet", stage=stage, error=None, progress=0.0)
+        self.tasks.put((pid, kind))
+
+    def update_scene(self, pid: str, sid: str, patch: dict) -> dict:
+        """Eine Szene ändern (einzeln, damit sich schnelle Änderungen an mehreren Szenen nicht überschreiben)."""
+        with self.lock:
+            self._dir(pid)
+            p = self._read(pid)
+            if p["status"] in RUNNING:
+                raise ProjectError("Das Projekt arbeitet gerade. Bitte warten.")
+            scenes = szenen.clean(p.get("scenes"))
+            i = next((i for i, s in enumerate(scenes) if s["id"] == sid), None)
+            if i is None:
+                raise ProjectError("Szene nicht gefunden")
+            fixed = {k: scenes[i][k] for k in ("id", "text", "kapitel")}
+            scenes[i] = szenen.clean_scene({**scenes[i], **patch, **fixed})
+            p["scenes"] = scenes
+            self._write(p)
+            return scenes[i]
 
     def update(self, pid: str, patch: dict) -> dict:
         with self.lock:
@@ -319,7 +375,7 @@ class ProjectManager:
                 p["tts_hash"] = None  # Text geändert → Stimme neu erzeugen
             if "material" in patch and isinstance(patch["material"], dict):
                 allowed = {"mode", "recordings", "broll", "voice_id", "subtitles", "chapter_titles", "cut_mode",
-                           "analysis_track", "render_track"}
+                           "analysis_track", "render_track", "zooms", "graphics", "music", "music_volume"}
                 for k, v in patch["material"].items():
                     if k in allowed:
                         p["material"][k] = v
@@ -330,23 +386,70 @@ class ProjectManager:
                     p["style_id"] = styles.fix_choice(patch["style_id"], "long")
                 except styles.StyleError as exc:
                     raise ProjectError(str(exc))
-            for k in ("title", "target_minutes", "idea"):
+            for k in ("title", "target_minutes", "idea", "notes"):
                 if k in patch:
                     p[k] = patch[k]
             return self._write(p)
 
+    def studio(self, pid: str) -> dict:
+        """Zustand für die Live-Vorschau (siehe schnitt.state)."""
+        d, p = self._dir(pid), self._read(pid)
+        if not p.get("script") or not p.get("scenes"):
+            raise ProjectError("Bitte zuerst den Szenenplan erstellen.")
+        return schnitt.state(p, d, self._estimate)
+
+    def _edit_scenes(self, pid: str, fn) -> list[dict]:
+        with self.lock:
+            self._dir(pid)
+            p = self._read(pid)
+            if p["status"] in RUNNING:
+                raise ProjectError("Das Projekt arbeitet gerade. Bitte warten.")
+            try:
+                p["scenes"] = fn(szenen.clean(p.get("scenes")))
+            except szenen.SceneError as exc:
+                raise ProjectError(str(exc))
+            self._write(p)
+            return p["scenes"]
+
+    def split_scene(self, pid: str, sid: str, word: int, offset: float) -> list[dict]:
+        return self._edit_scenes(pid, lambda s: schnitt.split(s, sid, word, offset))
+
+    def merge_scene(self, pid: str, sid: str) -> list[dict]:
+        return self._edit_scenes(pid, lambda s: schnitt.merge(s, sid))
+
+    def restore_scenes(self, pid: str, items: list[dict]) -> list[dict]:
+        """Rückgängig im Studio: früheren Stand zurückholen. Der gesprochene Text muss derselbe sein."""
+        def fn(cur):
+            new = szenen.clean(items)
+            if " ".join(s["text"] for s in new).split() != " ".join(s["text"] for s in cur).split():
+                raise szenen.SceneError("Der Szenenplan wurde inzwischen neu erstellt, Rückgängig geht nicht mehr.")
+            return new
+        return self._edit_scenes(pid, fn)
+
+    def cut(self, pid: str) -> None:
+        """Nur den Ton schneiden, damit das Studio echte Zeiten zeigt."""
+        self._check_material(pid)
+        self._start(pid, "cut", "Ton wird vorbereitet")
+
     def produce(self, pid: str) -> None:
+        self._check_material(pid)
+        self._start(pid, "produce", "In der Warteschlange")
+
+    def _check_material(self, pid: str) -> None:
         p = self.get(pid)
         if not p.get("script"):
             raise ProjectError("Es gibt noch kein Skript.")
         m = p["material"]
+        if m["mode"] == "stimme":
+            try:
+                voices.resolve(m.get("voice_id"))
+            except voices.VoiceError as exc:
+                raise ProjectError(str(exc))
         if m["mode"] == "aufnahme" and not m["recordings"]:
             raise ProjectError("Bitte mindestens eine Aufnahme auswählen – oder auf „KI-Stimme“ umstellen.")
-        for f in m["recordings"] + m["broll"]:
+        for f in m["recordings"] + m["broll"] + ([m["music"]] if m.get("music") else []):
             if not Path(f).is_file():
                 raise ProjectError(f"Datei nicht gefunden: {f}")
-        self._set(pid, status="wartet", stage="In der Warteschlange", error=None, progress=0.0)
-        self.tasks.put((pid, "produce"))
 
     def delete(self, pid: str) -> None:
         if self.current == pid:
@@ -361,6 +464,12 @@ class ProjectManager:
             try:
                 if kind == "script":
                     self._run_script(pid)
+                elif kind == "scenes":
+                    self._run_scenes(pid)
+                elif kind == "match":
+                    self._run_match(pid)
+                elif kind == "cut":
+                    self._run_cut(pid)
                 elif kind == "produce":
                     self._run_produce(pid)
             except Exception as exc:
@@ -389,7 +498,8 @@ class ProjectManager:
         self._log(pid, "Claude schreibt das Skript …")
         style = styles.resolve(p.get("style_id"), "long")
         prompt = SCRIPT_PROMPT.format(idea=p["idea"], minutes=p["target_minutes"],
-                                      words=int(p["target_minutes"] * WORDS_PER_MIN), extra="",
+                                      words=int(p["target_minutes"] * WORDS_PER_MIN),
+                                      extra=f"Notizen des Creators (echte Erlebnisse und Fakten, unbedingt verwenden):\n{p['notes']}\n" if p.get("notes") else "",
                                       style=styles.prompt_block(style, "long"))
         script = llm.ask("claude", prompt, SCRIPT_SCHEMA)
         words = len(" ".join([script.get("hook", "")] + [s["text"] for c in script["kapitel"] for s in c["abschnitte"]]).split())
@@ -397,7 +507,57 @@ class ProjectManager:
         self._set(pid, script=script, title=script.get("titel") or p["title"], status="skript",
                   stage="Skript prüfen, dann Material wählen", progress=1.0, tts_hash=None)
 
+    # ---------------- Bildregie
+    def _run_scenes(self, pid: str) -> None:
+        self._set(pid, status="bildregie", stage="Claude plant die Szenen", progress=0.1)
+        self._log(pid, "Claude plant, was wann zu sehen ist …")
+        p = self._read(pid)
+        m = p["material"]
+        camera = m["mode"] == "aufnahme" and (not m["recordings"] or all(_probe(r)["has_video"] for r in m["recordings"]))
+        style = styles.resolve(p.get("style_id"), "long")
+        scenes = szenen.plan(p["script"], script_sentences(p["script"]), camera, styles.prompt_block(style, "long"))
+        # schon gewähltes Material behalten, wo der Text gleich geblieben ist
+        old = {s["text"]: s for s in szenen.clean(p.get("scenes")) if s["file"]}
+        keep = ("id", "typ", "file", "src_start", "volume", "status", "quelle_url", "quelle_titel", "quelle_kanal", "quelle_start")
+        scenes = [szenen.clean_scene({**s, **{k: old[s["text"]][k] for k in keep}}) if s["text"] in old else s for s in scenes]
+        self._log(pid, f"Szenenplan fertig: {len(scenes)} Szenen")
+        self._set(pid, scenes=scenes, status="szenen", stage="Szenen prüfen und Material wählen", progress=1.0)
+
+    def _run_match(self, pid: str) -> None:
+        self._set(pid, status="bildregie", stage="Eigenes Material wird gesichtet", progress=0.1)
+        p = self._read(pid)
+        scenes = szenen.clean(p.get("scenes"))
+        n = szenen.match(scenes, p["material"]["broll"], self._dir(pid) / "work", log=lambda msg: self._log(pid, msg))
+        self._log(pid, f"{n} Szenen mit eigenem Material vorgeschlagen")
+        self._set(pid, scenes=scenes, status="szenen", progress=1.0,
+                  stage=f"{n} Vorschläge aus deinen Aufnahmen prüfen" if n else "Keine passende Stelle in deinen Aufnahmen gefunden")
+
     # ---------------- 2+3+4) Produktion
+    def _cut(self, p: dict, d: Path, work: Path, log):
+        """Tonschnitt: Stimme/Aufnahme → Schnittliste, Wortzeiten, Kapitel, gepegelter Ton. Wird fürs Studio gemerkt."""
+        mode, visual_src = p["material"]["mode"], None
+        if mode == "stimme":
+            timeline, words, chapters, audio = self._from_voice(p, d, work, log)
+        elif mode == "probe":
+            timeline, words, chapters, total = self._estimate(p)
+            log("Probeschnitt ohne Stimme: Zeiten sind geschätzt")
+            return timeline, words, chapters, np.zeros((int(total * AUDIO_SR), 2), np.float32), None
+        else:
+            timeline, words, chapters, audio, visual_src = self._from_recordings(p, d, work, log)
+        audio = level_audio(audio)
+        write_wav(work / "stimme.wav", audio)
+        schnitt.save_cut(work, p, words, chapters, timeline, len(audio) / AUDIO_SR, visual_src)
+        return timeline, words, chapters, audio, visual_src
+
+    def _run_cut(self, pid: str) -> None:
+        d = self._dir(pid)
+        p = self._read(pid)
+        work = d / "work"
+        work.mkdir(exist_ok=True)
+        _, _, _, audio, _ = self._cut(p, d, work, lambda msg: self._log(pid, msg))
+        self._log(pid, f"Ton geschnitten: {_fmt_ts(len(audio) / AUDIO_SR)}")
+        self._set(pid, status="fertig" if p.get("output") else "szenen", stage="Ton geschnitten, Bild im Studio prüfen", progress=1.0)
+
     def _run_produce(self, pid: str) -> None:
         d = self._dir(pid)
         p = self._read(pid)
@@ -406,46 +566,56 @@ class ProjectManager:
         work = d / "work"
         work.mkdir(exist_ok=True)
         style = styles.resolve(p.get("style_id"), "long")
-
-        if m["mode"] == "stimme":
-            timeline, words_out, chapters, audio = self._from_voice(p, d, work, log)
-            visual_src = None
-        else:
-            timeline, words_out, chapters, audio, visual_src = self._from_recordings(p, d, work, log)
+        timeline, words_out, chapters, audio, visual_src = self._cut(p, d, work, log)
 
         total = len(audio) / AUDIO_SR
         log(f"Schnittliste: {len(timeline)} Abschnitte, Gesamtlänge {_fmt_ts(total)}")
-        self._set(pid, status="rendert", stage="Video wird gerendert", progress=0.6)
+        self._set(pid, status="rendert", stage="Bild wird gerendert", progress=0.6)
 
         # Ton
         audio_wav = work / "ton.wav"
-        write_wav(audio_wav, level_audio(audio))
+        scenes = szenen.clean(p.get("scenes"))
+        placed = szenen.place(scenes, words_out, total)
+        audio = broll.mix_audio(audio, szenen.sound_entries(placed), AUDIO_SR, log=log)
+        if m.get("music"):
+            audio = szenen.add_music(audio, m["music"], float(m.get("music_volume") or 0), AUDIO_SR, log=log)
+        write_wav(audio_wav, audio)
 
         # Bild
-        video_tmp = work / "bild.mp4"
-        self._render_visuals(timeline, visual_src, m["broll"], work, video_tmp, total, log,
-                             self._progress(pid, 0.6, 0.3))
+        progress = self._progress(pid, 0.6, 0.2)
+        missing_visuals, shots, files = 0, [], []
+        if placed:
+            if len(placed) < len(scenes):
+                log(f"{len(scenes) - len(placed)} Szenen entfallen (Text nicht gesprochen oder zu kurz)")
+            missing_visuals = sum(1 for s in placed if s["typ"] != "kamera" and not szenen.has_material(s))
+            if missing_visuals:
+                log(f"{missing_visuals} von {len(placed)} Szenen haben kein (bestätigtes) Material")
+            shots = szenen.shots(placed, total, schnitt.cameras(timeline, visual_src), m["broll"], schnitt.zoom_of(p, style), probe=m["mode"] == "probe")
+            files = szenen.render(shots, work / "szenen", log=log, progress=progress)
+        else:
+            files = [work / "bild.mp4"]
+            self._render_visuals(timeline, visual_src, m["broll"], work, files[0], total, log, progress)
+            shots = [{"frames": round(total * FPS)}]
 
-        # Untertitel + Kapitel-Einblendungen
-        events = []
-        if m.get("chapter_titles", True):
-            for ch in chapters[1:] if len(chapters) > 1 else []:
-                events.append(subtitles.title_event(ch["title"], ch["start"] + 0.2, ch["start"] + 3.4, W, H))
-        ass = work / "untertitel.ass"
-        sub_style = dict((style or {}).get("subtitles") or {})
-        sub_style.setdefault("position", "unten")
-        if sub_style.get("position") == "mitte":
-            sub_style["position"] = "unten"  # im Querformat stören Untertitel in der Mitte
-        subtitles.write_ass(words_out if m.get("subtitles", True) else [], 0, total + 1, ass, layout="fit",
-                            style={**sub_style, "words": min(int(sub_style.get("words", 4) or 4) + 2, 7), "size": "klein"},
-                            width=W, height=H, extra_events=events)
+        # Grafiken: Kapitelkarten + Einblendungen der Szenen
+        overlays, cards = [], schnitt.cards(p, chapters)
+        if m.get("graphics", True) and grafik.available():
+            self._set(pid, stage="Grafiken werden gerendert", progress=0.8)
+            items = grafik.schedule(placed, cards, words_out, total, log=log)
+            overlays = grafik.render_all(items, log=log)
+            log(f"Grafiken: {len(overlays)} von {len(items)}")
+        elif m.get("graphics", True):
+            log("Grafiken übersprungen: HyperFrames ist nicht installiert (einmalig „npm ci“ in cadence/grafik)")
 
+        # Endmontage mit Untertiteln; einfache Kapitel-Einblendungen, falls es keine Kapitelkarten gibt
+        titles = []
+        if cards and not any(o["grafik"]["vorlage"] == "kapitel" for o in overlays):
+            titles = [{"title": c["title"], "start": c["start"] + 0.2, "end": c["start"] + 3.4} for c in cards]
+        self._set(pid, stage="Endmontage: Bild, Ton, Untertitel", progress=0.85)
+        parts = schnitt.pieces(shots, files, placed, [(o["t0"], o["t1"]) for o in overlays] + [(t["start"], t["end"]) for t in titles])
         out = d / "video.mp4"
-        log("Endmontage: Bild, Ton, Untertitel …")
-        from .config import video_encoder
-        _ffmpeg(["-i", str(video_tmp), "-i", str(audio_wav), "-map", "0:v", "-map", "1:a",
-                 "-vf", f"ass={ass.name}{subtitles.fontsdir_option()}", *video_encoder(), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-                 "-shortest", "-movflags", "+faststart", str(out)], cwd=work, timeout=max(600, total * 3))
+        schnitt.montage(parts, words_out if m.get("subtitles", True) else [], titles, overlays, schnitt.sub_style(style), audio_wav, work, out,
+                        log=log, progress=self._progress(pid, 0.85, 0.13))
 
         # Export-Texte
         script = p["script"]
@@ -460,10 +630,24 @@ class ProjectManager:
         output = {"video": "video.mp4", "thumbnail": "thumbnail.jpg", "duration": round(total, 1),
                   "chapters": chap_lines, "title": script.get("titel"), "description": description.strip(),
                   "tags": tags, "thumbnail_text": script.get("thumbnail_text"), "rendered_at": int(time.time()),
-                  "missing": p.get("missing_sentences", [])}
+                  "missing": p.get("missing_sentences", []) if m["mode"] == "aufnahme" else [],
+                  "missing_visuals": missing_visuals, "probe": m["mode"] == "probe",
+                  "sources": sorted({f"{s['quelle_kanal']} – {s['quelle_url']}" for s in placed if s["quelle_url"] and szenen.has_material(s)})}
         accounts.write_json(d / "metadaten.json", output)
+        schnitt.save_rendered(work, p, scenes)
         log(f"Fertig: {_fmt_ts(total)} Video, {len(chapters)} Kapitel")
         self._set(pid, output=output, status="fertig", stage="Video fertig", progress=1.0)
+
+    # ---- Geschätzte Zeiten: Probeschnitt und Studio, solange es keinen Ton gibt
+    def _estimate(self, p: dict):
+        words, marks, total = szenen.fake_words(script_sentences(p["script"]), WORDS_PER_MIN)
+        if not words:
+            raise ProjectError("Das Skript ist noch leer.")
+        titles = [c["titel"] for c in p["script"]["kapitel"]]
+        chapters = [{"title": titles[c["chapter"]] if c["chapter"] < len(titles) else "Teil", "start": c["start"]} for c in marks]
+        timeline = [{"start": a["start"], "end": b["start"] if b else total, "chapter": i}
+                    for i, (a, b) in enumerate(zip(marks, marks[1:] + [None]))]
+        return timeline, words, chapters, total
 
     # ---- Variante KI-Stimme
     def _from_voice(self, p: dict, d: Path, work: Path, log):
@@ -474,16 +658,16 @@ class ProjectManager:
                 blocks.append({"chapter": ci, "title": ch["titel"], "text": sec["text"]})
         blocks = [b for b in blocks if b["text"].strip()]
         tts_dir = work / "stimme"
-        provider_now, _ = voices.resolve(m.get("voice_id"))
-        key = json.dumps([m.get("voice_id"), accounts.load_settings().get(provider_now), [b["text"] for b in blocks]],
+        voices.resolve(m.get("voice_id"))  # fehlende/ungültige Stimme gleich melden
+        key = json.dumps([m.get("voice_id"), accounts.load_settings()["elevenlabs"], [b["text"] for b in blocks]],
                          ensure_ascii=False)
         items = [{"id": f"b{i:03d}", "text": b["text"], "out": str(tts_dir / f"b{i:03d}.wav")} for i, b in enumerate(blocks)]
         digest = hashlib.sha1(key.encode("utf-8")).hexdigest()
         if p.get("tts_hash") != digest or not all(Path(it["out"]).exists() for it in items):
             shutil.rmtree(tts_dir, ignore_errors=True)
-            provider, _ = voices.resolve(m.get("voice_id"))
+            (work / "stimme_transkript.json").unlink(missing_ok=True)  # gehört zur alten Stimme
             self._set(p["id"], status="stimme", progress=0.05,
-                      stage=f"{'ElevenLabs' if provider == 'elevenlabs' else 'KI-Stimme'} spricht das Skript")
+                      stage="ElevenLabs spricht das Skript")
             voices.synthesize(items, m.get("voice_id"), tts_dir, log=log, progress=self._progress(p["id"], 0.05, 0.4))
             self._set(p["id"], tts_hash=digest)
         # Zusammensetzen mit Pausen
@@ -521,7 +705,7 @@ class ProjectManager:
         self._set(p["id"], status="transkribiert", stage="Aufnahmen werden transkribiert", progress=0.05)
         for i, r in enumerate(recs):
             log(f"Transkribiere Aufnahme {i + 1}/{len(recs)}: {Path(r).name}")
-            tr = transcribe(Path(r), work / f"transkript_{i}.json", log=log, track=m.get("analysis_track"),
+            tr = transcribe(Path(r), _transcript_path(work, r, m.get("analysis_track")), log=log, track=m.get("analysis_track"),
                             progress=self._progress(p["id"], 0.05 + 0.35 * i / len(recs), 0.35 / len(recs)))
             transcripts.append(tr)
             rec_words.append([w for s in tr["segments"] for w in s["words"]])

@@ -12,7 +12,7 @@
   Shorts-Pipeline, Weboberfläche im cleanen Dark Mode (shadcn/ui), Upload/Planung YouTube+TikTok mit
   Content-Kalender (Monat/Woche, Drag & Drop, Termine entfernen/verschieben – auch bei YouTube geplante
   Videos; vom User getestet), Tonauswertung + Lacherkennung, OBS-Mehrspur, Long-Form mit Stimmklon
-  (Chatterbox/ElevenLabs), Retention-Features (Jump-Cuts in Stille, Socials, Fortschrittsbalken; Einstieg vorneweg nur noch
+  (ElevenLabs), Retention-Features (Jump-Cuts in Stille, Socials, Fortschrittsbalken; Einstieg vorneweg nur noch
   auf Wunsch), YouTube-Download (nur mit Rechte-Bestätigung), **Referenz-Board** (Ordner pro
   Creator/Thema als Markdown), **Stil-Baukasten** (pro Aspekt, Shorts/Long getrennt, Playbook + Stil im
   Prompt, Stil pro Job umschaltbar), **Schnitt/Tempo im Renderer** (Jump-Cut-Stärke, Punch-in-Zooms),
@@ -22,12 +22,16 @@
   langen Videos abschnittsweise + Zeitleiste der Clip-Lage. YouTube verbunden mit Testkanal „Vince“
   (erweiterte Berechtigung); TikTok noch nicht verbunden; Instagram/Facebook eingebaut, noch nicht mit echtem Konto getestet.
 - **Nächste Schritte:**
+  - **KI-Stimme:** nur noch ElevenLabs (noch nicht mit echtem Schlüssel getestet). Chatterbox am 2026-12-24 entfernt, klang dem User viel zu künstlich.
+  - **Long-Form-Ausbau** ([[decisions/2026-12-24-longform-bildregie]]): Phase 1 (Bildregie) gebaut, vom User testen lassen. Es gibt noch
+    keine Gameplay-Aufnahmen und kein eingesprochenes Skript. Phase 2 (Grafiken) eingebaut: Look der ersten
+    zwei Vorlagen gefiel dem User „für den Anfang“, die vier weiteren noch nicht gesehen. Phase 3 (Long-Form-Studio) gebaut,
+    nur mit Testbildern geprüft, vom User testen lassen. Danach Phase 4 Autopilot.
   - Installer: Rückmeldung von Kilodawe einholen; offen sind Signatur und automatische Updates (`docs/INSTALLER.md`).
   - Analyse: echten Kanal verbinden (vorher „YouTube Analytics API“ aktivieren), Zahlen gegen YouTube Studio prüfen; danach Instagram/TikTok.
   - Clip-Studio mit Live-Vorschau vom User testen lassen (Feedback zu Schritten, Vorschau-Treue, fehlenden Werkzeugen);
     Ideen: Abweichungen Vorschau/Render bei Socials-Icons und Kippen der Bunt-Wörter, Überblendung Einstieg live.
-  - Danach Studio-Prinzip für Long-Form (eigene Werkzeuge beim Editing),
-    Test-Jobs archivieren/ausblenden (Pokémon/obs/podcast-Tests stehen noch unter „Videos“).
+  - Test-Jobs archivieren/ausblenden (Pokémon/obs/podcast-Tests stehen noch unter „Videos“).
   - Masken-Editor vom User testen lassen: echte Maske fürs Trophy-Hour-Overlay bauen, Job damit anlegen.
     Ideen danach: Maske pro Job umschalten (wie Stil), abgerundete Ecken/Rahmen, Gesichtsverfolgung pro Ausschnitt.
   - B-Roll Stufe 3 vom User testen lassen (Storyboard → Einblendung → „Auf YouTube suchen“). Ideen danach: KI schlägt
@@ -67,6 +71,7 @@
 - [[decisions/2026-12-19-b-roll-einblendungen|Gameplay als B-Roll pro Clip statt Masken-Hintergrund]]
 - [[decisions/2026-12-19-app-struktur-studio|App-Struktur nach Arbeitsablauf + Clip-Studio]]
 - [[decisions/2026-12-19-clip-studio-live|Import nur Stellen, Clip-Studio mit Live-Vorschau]]
+- [[decisions/2026-12-24-longform-bildregie|Long-Form: Bildregie, HyperFrames für Grafiken]]
 - [[decisions/2026-12-23-caption-ersetzt-hook-text|Caption im Bild ersetzt den Hook-Text]]
 
 ## Timeline
@@ -84,3 +89,9 @@
 - 2026-12-23 | Eine Beschreibung für alle Videos (Links zu Socials usw.), einzelne Clips können abweichen.
 - 2026-12-23 | Menü „Analyse“: lernt aus den eigenen YouTube-Shorts (Zahlen täglich, Vergleich, KI-Vorschläge, Regeln mit Erfolgskontrolle), mit simuliertem Kanal getestet ([[decisions/2026-12-23-analyse-selbstlernend]]).
 - 2026-12-23 | Windows-Installer (.msi) für Kilodawe, Version 0.1.0 als GitHub-Release ([[decisions/2026-12-23-windows-installer]]).
+- 2026-12-24 | Long-Form Phase 1: Szenenplan per KI, Material pro Szene, Probeschnitt ohne Stimme, Musik, Zooms, Rückfragen statt erfundener Erlebnisse. Mit Testbildern geprüft; echte KI-Stimme und echtes Gameplay noch nicht.
+- 2026-12-24 | Long-Form Phase 2: sechs Grafik-Vorlagen über HyperFrames, KI-Vorschläge im Szenenplan, Editor mit Live-Vorschau, Kapitelkarten. Mit Testbildern gerendert.
+- 2026-12-24 | Chatterbox samt Aussprache-Wörterbuch und Selbstkontrolle entfernt (Wunsch des Users), KI-Stimme nur noch über ElevenLabs.
+- 2026-12-24 | Long-Form Phase 3: Studio mit Live-Vorschau, Zeitachse und Szenen-Werkzeugen; Rendern in Teilen (nur Geändertes neu). Behoben: alte Transkripte wurden bei neuer Aufnahme/Stimme weiterverwendet.
+- 2026-12-24 | Clip-Studio: eigene Bilder hochladen und einblenden, Socials um Spotify und Apple Podcasts erweitert, Ähms/Füllwörter/doppelte Wörter herausschneiden (`fuellwoerter.py`). An einer Kopie des Trophy-Jobs gerendert und mit der Vorschau verglichen; noch nicht vom User getestet.
+- 2026-12-24 | Version 0.2.0. Installer wird jetzt per GitHub Actions auf Windows gebaut und geprüft (`docs/INSTALLER.md`).
