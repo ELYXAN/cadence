@@ -95,3 +95,4 @@
 - 2026-12-24 | Long-Form Phase 3: Studio mit Live-Vorschau, Zeitachse und Szenen-Werkzeugen; Rendern in Teilen (nur Geändertes neu). Behoben: alte Transkripte wurden bei neuer Aufnahme/Stimme weiterverwendet.
 - 2026-12-24 | Clip-Studio: eigene Bilder hochladen und einblenden, Socials um Spotify und Apple Podcasts erweitert, Ähms/Füllwörter/doppelte Wörter herausschneiden (`fuellwoerter.py`). An einer Kopie des Trophy-Jobs gerendert und mit der Vorschau verglichen; noch nicht vom User getestet.
 - 2026-12-24 | Version 0.2.0. Installer wird jetzt per GitHub Actions auf Windows gebaut und geprüft (`docs/INSTALLER.md`).
+- 2026-12-24 | Long-Form: „KI wählt alles aus“ (Suche, Auswahl, Laden, Rendern in einem Klick), Version 0.3.0. An einer Kopie des Wukong-Projekts komplett durchgelaufen (41 Szenen, gut 9 min).

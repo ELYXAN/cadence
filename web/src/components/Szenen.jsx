@@ -1,6 +1,6 @@
 import { useState } from "react";
 import GrafikEditor, { GRAFIKEN } from "./GrafikEditor.jsx";
-import { BarChart3, Check, Clapperboard, ExternalLink, FolderOpen, MonitorPlay, Loader2, ScanSearch, Search, Trash2, Video, X } from "lucide-react";
+import { BarChart3, Check, Clapperboard, ExternalLink, FolderOpen, MonitorPlay, Loader2, ScanSearch, Search, Trash2, Video, Wand2, X } from "lucide-react";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
 import BrollYouTube from "./BrollYouTube.jsx";
@@ -17,6 +17,9 @@ const seconds = (text) => Math.max(2, Math.round((text.split(/\s+/).filter(Boole
 export default function Szenen({ p, running, dirty, act, onChange }) {
   const scenes = p.scenes || [];
   const plan = () => act(() => api.planScenes(p.id), "Claude plant die Szenen", scenes.length ? "Szenenplan neu erstellen? Gewähltes Material bleibt nur bei Szenen, deren Text gleich bleibt." : null);
+  const open = scenes.filter((s) => !s.file).length;
+  const auto = () => act(() => api.autoProject(p.id), scenes.length && !open ? "Das Video wird gerendert" : "Die KI sucht das Material und rendert danach das Video",
+    scenes.length && !open ? null : `${scenes.length ? `Die KI sucht für ${open} offene Szenen passende YouTube-Abschnitte, lädt sie und rendert das Video.` : "Die KI plant die Szenen, sucht passende YouTube-Abschnitte, lädt sie und rendert das Video."} Schon gewähltes Material bleibt. Das dauert etwa 10 bis 15 Minuten.\n\nOhne Aufnahme entsteht ein Probeschnitt ohne Stimme. Die Abschnitte gehören anderen Kanälen: Prüf sie, bevor du das Video veröffentlichst.`);
   const patch = async (sid, data, msg) => {
     try {
       await api.updateScene(p.id, sid, data);
@@ -31,8 +34,9 @@ export default function Szenen({ p, running, dirty, act, onChange }) {
     return (
       <section className="card empty">
         <Clapperboard size={26} />
-        <div>Claude legt zu jeder Stelle im Skript fest, was zu sehen ist. Danach wählst du das Material.</div>
-        <button className="btn primary" disabled={running || dirty} onClick={plan}>{running ? <Loader2 size={15} className="spin" /> : <Clapperboard size={15} />}Szenenplan erstellen</button>
+        <div>Claude legt zu jeder Stelle im Skript fest, was zu sehen ist. Danach wählst du das Material, oder die KI macht alles und du siehst gleich das fertige Video.</div>
+        <button className="btn primary" disabled={running || dirty} onClick={auto}><Wand2 size={15} />KI macht alles</button>
+        <button className="btn" disabled={running || dirty} onClick={plan}>{running ? <Loader2 size={15} className="spin" /> : <Clapperboard size={15} />}Szenenplan erstellen</button>
       </section>
     );
   }
@@ -45,9 +49,10 @@ export default function Szenen({ p, running, dirty, act, onChange }) {
       <div className="form-section-head">
         <h2>Szenen</h2>
         <span className="muted small">{done} von {needs.length} mit Material{proposals > 0 && ` · ${proposals} Vorschläge prüfen`}</span>
-        <button className="btn sm push" disabled={running || !p.material.broll.length} title={p.material.broll.length ? "Die KI sichtet deine Gameplay-Videos" : "Erst rechts unter „Gameplay / B-Roll“ eigene Videos hinzufügen"}
+        <button className="btn primary sm push" disabled={running || dirty} title="Material für alle offenen Szenen suchen, laden und das Video rendern" onClick={auto}><Wand2 size={14} />{open ? "KI wählt alles aus" : "Video rendern"}</button>
+        <button className="btn sm" disabled={running || !p.material.broll.length} title={p.material.broll.length ? "Die KI sichtet deine Gameplay-Videos" : "Erst rechts unter „Gameplay / B-Roll“ eigene Videos hinzufügen"}
           onClick={() => act(() => api.matchScenes(p.id), "Deine Videos werden gesichtet")}><ScanSearch size={14} />Eigenes Material zuordnen</button>
-        <a className="btn primary sm" href={`#/projekt/${p.id}/studio`}><MonitorPlay size={14} />Im Studio öffnen</a>
+        <a className="btn sm" href={`#/projekt/${p.id}/studio`}><MonitorPlay size={14} />Im Studio öffnen</a>
         <button className="btn ghost sm" disabled={running || dirty} onClick={plan}><Clapperboard size={14} />Neu planen</button>
       </div>
       {p.scenes_stale && !dirty && <div className="hint warn-hint">Das Skript wurde seit dem Szenenplan geändert. Kleine Änderungen sind unkritisch, sonst „Neu planen“.</div>}
@@ -85,6 +90,7 @@ export function Scene({ s, nr, running, onPatch, seconds_ }) {
           <input key={s.beschreibung} defaultValue={s.beschreibung} disabled={running} aria-label="Was ist zu sehen?" title={s.beschreibung}
             onBlur={(e) => e.target.value !== s.beschreibung && onPatch({ beschreibung: e.target.value })} />
         </div>
+        {s.typ === "kamera" && s.file && <span className="muted small ellipsis" title={s.file}>Ersatzbild, solange es keine Aufnahme gibt{s.quelle_kanal && ` · ${s.quelle_kanal}`}</span>}
         {s.typ !== "kamera" && (
           <div className="scene-row">
             {s.status === "vorschlag" && <>

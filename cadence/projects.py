@@ -34,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import accounts, broll, config, grafik, llm, schnitt, styles, szenen, voices
+from . import accounts, broll, config, grafik, llm, material, schnitt, styles, szenen, voices
 from .render import AUDIO_SR, level_audio, read_audio, write_wav
 from .transcribe import transcribe
 
@@ -340,6 +340,16 @@ class ProjectManager:
             raise ProjectError("Bitte zuerst eigene Videos unter „Gameplay / B-Roll“ hinzufügen.")
         self._start(pid, "match", "Material wird gesichtet")
 
+    def auto(self, pid: str) -> None:
+        """Alles in einem Zug: Szenenplan (falls er fehlt), Material für offene Szenen, Video rendern. Ohne Aufnahme als Probeschnitt."""
+        p = self.get(pid)
+        if not p.get("script"):
+            raise ProjectError("Es gibt noch kein Skript.")
+        if p["material"]["mode"] == "aufnahme" and not p["material"]["recordings"]:
+            self.update(pid, {"material": {"mode": "probe"}})
+        self._check_material(pid)
+        self._start(pid, "auto", "KI sucht das Material")
+
     def _start(self, pid: str, kind: str, stage: str) -> None:
         """Aufgabe einreihen; ein zweiter Klick während der Arbeit wird abgelehnt."""
         with self.lock:
@@ -468,6 +478,8 @@ class ProjectManager:
                     self._run_scenes(pid)
                 elif kind == "match":
                     self._run_match(pid)
+                elif kind == "auto":
+                    self._run_auto(pid)
                 elif kind == "cut":
                     self._run_cut(pid)
                 elif kind == "produce":
@@ -531,6 +543,27 @@ class ProjectManager:
         self._log(pid, f"{n} Szenen mit eigenem Material vorgeschlagen")
         self._set(pid, scenes=scenes, status="szenen", progress=1.0,
                   stage=f"{n} Vorschläge aus deinen Aufnahmen prüfen" if n else "Keine passende Stelle in deinen Aufnahmen gefunden")
+
+    def _run_auto(self, pid: str) -> None:
+        log = lambda msg: self._log(pid, msg)  # noqa: E731
+        if not self._read(pid).get("scenes"):
+            self._run_scenes(pid)
+        p = self._read(pid)
+        m, work = p["material"], self._dir(pid) / "work"
+        work.mkdir(exist_ok=True)
+        scenes = szenen.clean(p["scenes"])
+        self._set(pid, status="bildregie", stage="KI sucht passendes Material", progress=0.02)
+        if m["broll"] and any(s["typ"] == "gameplay" and not s["file"] for s in scenes):  # eigenes Material zuerst
+            before = {s["id"] for s in scenes if s["file"]}
+            szenen.match(scenes, m["broll"], work, log=log)
+            scenes = [{**s, "status": "aktiv"} if s["file"] and s["id"] not in before else s for s in scenes]
+            self._set(pid, scenes=scenes)
+        camera = m["mode"] == "aufnahme" and all(_probe(r)["has_video"] for r in m["recordings"])
+        n = material.fill(scenes, work, lambda text: max(2.0, len(text.split()) / WORDS_PER_MIN * 60), camera, log=log,
+                          progress=self._progress(pid, 0.0, 1.0), save=lambda: self._set(pid, scenes=scenes))
+        missing = sum(1 for s in scenes if not s["file"] and (s["typ"] != "kamera" or not camera))
+        log(f"Material fertig: {n} Szenen gefüllt" + (f", {missing} noch offen" if missing else ""))
+        self._run_produce(pid)
 
     # ---------------- 2+3+4) Produktion
     def _cut(self, p: dict, d: Path, work: Path, log):

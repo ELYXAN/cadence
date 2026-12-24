@@ -14,4 +14,8 @@ Start mit einem Format: Platin-Videos, 8–10 Minuten. Skript und fertiges Video
 **Regeln:** Die KI erfindet keine Erlebnisse des Creators, sie fragt nach. Eigenes Material kommt zuerst; YouTube-Abschnitte werden
 nur nach Klick geladen. KI-Zuordnungen sind Vorschläge und werden erst nach „Übernehmen“ gerendert.
 
+**Ergänzung (2026-12-24, Wunsch des Users):** „KI wählt alles aus“ füllt alle offenen Szenen in einem Zug (`cadence/material.py`) und
+rendert das Video. Eine Bestätigung gilt für alle YouTube-Abschnitte, die Auswahl ist sofort aktiv und bleibt pro Szene änderbar.
+Die Freigabe des fertigen Videos bleibt beim Menschen.
+
 **Betrifft:** [[projects/cadence-app]], [[content/playbooks/longform]]
