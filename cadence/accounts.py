@@ -52,6 +52,10 @@ DEFAULT_SETTINGS = {
         "socials": {"youtube": "", "twitch": "", "tiktok": "", "instagram": "", "facebook": "", "x": "", "kick": "",
                     "spotify": "", "applepodcasts": ""},
     },
+    "app": {
+        "einstieg_fertig": False,     # Einführung beim ersten Start gesehen
+        "schritte_aus": False,        # „Erste Schritte“ auf der Übersicht ausgeblendet
+    },
     "ki": {
         "anbieter": "",               # "claude" oder "codex" (ChatGPT-Abo); leer = was installiert ist
     },

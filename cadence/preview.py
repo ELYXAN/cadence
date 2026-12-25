@@ -10,7 +10,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from . import broll, caption, fuellwoerter, look, render, subtitles
+from . import broll, caption, config, einblendung, feinschnitt, fuellwoerter, handschnitt, look, render, subtitles
 
 
 @lru_cache(maxsize=24)
@@ -36,21 +36,20 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
     opts = {**render.DEFAULT_OPTS, **eff["opts"]}
     cut = eff["cut"]
     start, end = float(clip["start"]), float(clip["end"])
-    words = fuellwoerter.words_for(clip, words)
+    words = feinschnitt.words_for(clip, fuellwoerter.words_for(clip, words))
     audio = _audio(str(video), start, end, meta.get("render_track")) \
         if opts.get("jumpcuts") and cut.get("jumpcuts") != "aus" else None
-    pieces = render.edit_list(clip, words, opts, audio=audio, sr=render.AUDIO_SR)
+    auto = render.auto_list(clip, words, opts, audio=audio, sr=render.AUDIO_SR)
+    pieces = handschnitt.apply(auto, clip)
+    words = handschnitt.fit_words(words, pieces, clip)
     fps = render.clip_fps(video)
-    plan = render.zoom_plan(pieces, float(cut.get("zoom_alle") or 0), fps)
+    plan = render.zoom_plan(pieces, float(cut.get("zoom_alle") or 0), fps, feinschnitt.zooms(clip))
 
-    # Zeitachse wie im Renderer (Bildanzahl je Stück, Überblendung Einstieg → Clip)
-    out_pieces, out_words, pmap, t, xfade_at = [], [], [], 0.0, None
+    # Zeitachse wie im Renderer (Bildanzahl je Stück)
+    out_pieces, out_words, pmap, t = [], [], [], 0.0
     for i, p in enumerate(pieces):
         frames = sum(n for n, _ in plan[i])
         dur = frames / fps
-        if i == 1 and pieces[0]["src"] == "teaser" and dur > render.XFADE * 2 and t > render.XFADE * 2:
-            t -= render.XFADE
-            xfade_at = t
         zooms, off = [], 0
         for n, zoomed in plan[i]:
             if zoomed:
@@ -67,12 +66,9 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
                                   "loud": bool(w.get("loud"))})
         t += dur
     total = t
-    if xfade_at is not None:
-        out_words = [dict(w, end=min(w["end"], xfade_at + 0.1)) if w["teaser"] else w
-                     for w in out_words if not (w["teaser"] and w["start"] >= xfade_at)]
     _emphasis(out_words, clip)
 
-    soc, outro = None, 0.0
+    soc, outro, soc_box = None, 0.0, None
     cfg = opts.get("socials_cfg")
     if cfg:
         mask = eff["mask"]
@@ -86,6 +82,7 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
                 n = sum(1 for v in cfg["handles"].values() if (v or "").strip())
                 block = 0.045 + 0.052 * n
                 y_rel = sy + 0.08 if sy < 0.5 else max(0.06, sy - 0.07 - block)
+        soc_box = (s0, s1, y_rel, y_rel + 0.045 + 0.052 * sum(1 for v in cfg["handles"].values() if (v or "").strip()))
         soc = {"handles": {k: v for k, v in cfg["handles"].items() if (v or "").strip()}, "text": cfg.get("text", ""),
                "mode": cfg.get("mode"), "s0": round(s0, 2), "s1": round(s1, 2), "y": round(y_rel, 4),
                "meta": look.socials_meta()}
@@ -96,17 +93,25 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
     if eff["mask"]:
         sub_y = float((eff["mask"].get("subtitles") or {}).get("y", 0.7))
     mask = eff["mask"]
-    fill = fuellwoerter.cuts(clip)
+    fill, fein = fuellwoerter.cuts(clip), feinschnitt.cuts(clip)
+    band = sub_y if sub_y is not None else subtitles._y_for(eff["layout"], sub.get("position", "mitte"), config.OUT_H) / config.OUT_H
+    texts = feinschnitt.texts(clip, pmap, total, caption.build(clip, eff["caption"], total), eff["caption"], band, soc_box, render.zoom_areas(eff["layout"], mask))
     main = [p for p in pieces if p["src"] == "main"]
-    return {
+    res = {
         "source": {"start": start, "end": end},
         "pieces": out_pieces,
         "total": round(total, 3),
         "outro": outro,
         "words": out_words,
         "removed": [{"start": round(a["end"], 2), "end": round(b["start"], 2)}
-                    for a, b in zip(main, main[1:]) if not any(x < b["start"] and y > a["end"] for x, y in fill)],
+                    for a, b in zip(main, main[1:]) if not any(x < b["start"] and y > a["end"] for x, y in fill + fein)],
         "fillers": {"count": len(fuellwoerter.active(clip)), "seconds": round(sum(b - a for a, b in fill), 1)},
+        "fein": {"count": len(feinschnitt.active(clip, "schnitt")), "seconds": round(sum(b - a for a, b in fein), 1)},
+        "cuts": handschnitt.listing(pieces, out_pieces, clip, total),
+        "auto": [[round(a, 4), round(b, 4)] for a, b in handschnitt.gaps(auto, clip)],
+        "hand": clip.get("handschnitt"),
+        "fps": fps,
+        "texts": [{**{k: v for k, v in x.items() if k not in ("imgs", "key")}, "srcs": einblendung.urls(*x["key"])} for x in texts],
         "caption": caption.for_preview(clip, eff["caption"], total, sub_y),
         "socials": soc,
         "progress_bar": bool(opts.get("progress_bar")),
@@ -125,5 +130,10 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
         "fonts": look.font_files(),
         "font_ratio": look.font_ratios(),
         "bunt_colors": subtitles.BUNT_COLORS,
-        "zoom": {"staerke": int(cut.get("zoom_staerke") or 8)},
+        "zoom": {"staerke": feinschnitt.strength(clip, cut.get("zoom_staerke")), "ki": bool(feinschnitt.zooms(clip)),
+                 "areas": render.zoom_areas(eff["layout"], mask, video, start), "anchor": render.CAM_ANCHOR},
+        "plopp": einblendung.CURVE,
     }
+    gap = feinschnitt.gaps(res)[0]
+    res["luecke"] = {"start": round(gap[0], 2), "seconds": round(gap[1] - gap[0], 1)}
+    return res

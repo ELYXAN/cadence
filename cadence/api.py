@@ -10,7 +10,7 @@ import string
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -103,19 +103,19 @@ def _err(exc: Exception, code: int = 400) -> HTTPException:
 
 @app.get("/api/config")
 def get_config():
+    app_settings = accounts.load_settings()["app"]
     return {
+        "einstieg": not app_settings["einstieg_fertig"] and not any(config.JOBS_DIR.glob("*/job.json")),   # neue Installation
+        "schritte": not app_settings["schritte_aus"],
         "layouts": [
             {"id": "face", "label": "Podcast / Interview", "hint": "Kamera folgt dem Gesicht"},
             {"id": "gaming", "label": "Gaming mit Facecam", "hint": "Facecam oben, Spiel unten"},
             {"id": "center", "label": "Talking Head", "hint": "Fester Ausschnitt aus der Mitte"},
             {"id": "fit", "label": "Ganzes Bild", "hint": "Komplettes Bild, unscharfer Hintergrund"},
         ],
-        "backends": [
-            {"id": "abo", "label": f"{llm_mod.NAMES[llm_mod.provider()]} (dein Abo)"},
-            {"id": "openai", "label": "OpenAI API", "available": bool(os.environ.get("OPENAI_API_KEY"))},
-        ],
+        "ki": llm_mod.NAMES[llm_mod.provider()],
         "whisper_models": ["large-v3-turbo", "large-v3", "medium", "small"],
-        "defaults": {"layout": "face", "backend": "abo", "count": config.DEFAULT_CLIP_COUNT,
+        "defaults": {"layout": "face", "min_score": config.DEFAULT_MIN_SCORE,
                      "whisper": config.DEFAULT_WHISPER_MODEL, "auto_render": False},
     }
 
@@ -125,8 +125,7 @@ def get_config():
 class JobIn(BaseModel):
     video: str
     layout: str = "gaming"                      # nur fürs Startformat; Maske wählt man im Clip-Studio
-    backend: str = "abo"
-    count: int = Field(default=config.DEFAULT_CLIP_COUNT, ge=1, le=30)
+    min_score: int = Field(default=config.DEFAULT_MIN_SCORE, ge=0, le=100)   # nur Clips ab dieser KI-Wertung
     whisper: str = config.DEFAULT_WHISPER_MODEL
     llm_model: str | None = None
     facecam: list[float] | None = None
@@ -199,6 +198,14 @@ def resuggest(job_id: str):
         raise _err(exc)
 
 
+@app.post("/api/jobs/{job_id}/reserve")
+def take_reserve(job_id: str, min_score: int = Query(ge=0, le=100)):
+    try:
+        return jobs().take_reserve(job_id, min_score)
+    except JobError as exc:
+        raise _err(exc)
+
+
 @app.post("/api/jobs/{job_id}/render")
 def render(job_id: str, body: RenderIn):
     try:
@@ -244,6 +251,24 @@ def find_clip_fillers(job_id: str, clip_id: int):
     """Clip auf Ähms und Füllwörter abhören."""
     try:
         return jobs().find_fillers(job_id, clip_id)
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/feinschnitt")
+def suggest_clip_cut(job_id: str, clip_id: int, nur_einblendungen: bool = False):
+    """KI-Feinschnitt: straffen, Einblendungen, Zooms. Mit nur_einblendungen bleiben die Schnitte."""
+    try:
+        return jobs().suggest_cut(job_id, clip_id, nur_einblendungen)
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/kontrolle")
+def check_rendered_clip(job_id: str, clip_id: int):
+    """KI sieht sich den fertig gerenderten Short an."""
+    try:
+        return jobs().check_short(job_id, clip_id)
     except JobError as exc:
         raise _err(exc)
 
@@ -389,6 +414,14 @@ class JobMaskIn(BaseModel):
 def clip_preview(job_id: str, clip_id: int):
     try:
         return jobs().preview(job_id, clip_id)
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.get("/api/jobs/{job_id}/clips/{clip_id}/tonspur")
+def clip_waveform(job_id: str, clip_id: int, von: float | None = None, bis: float | None = None):
+    try:
+        return jobs().waveform(job_id, clip_id, von, bis)
     except JobError as exc:
         raise _err(exc)
 
@@ -1238,7 +1271,7 @@ class ProjectIn(BaseModel):
 
 class ShortsIn(BaseModel):
     layout: str = "face"
-    count: int = 6
+    min_score: int = Field(default=config.DEFAULT_MIN_SCORE, ge=0, le=100)
     mask_id: str | None = None
 
 
@@ -1507,7 +1540,7 @@ def shorts_from_project(pid: str, body: ShortsIn):
     if not p.get("output"):
         raise HTTPException(400, "Das Video ist noch nicht fertig.")
     try:
-        job = jobs().create_job(str(d / p["output"]["video"]), layout=body.layout, count=body.count,
+        job = jobs().create_job(str(d / p["output"]["video"]), layout=body.layout, min_score=body.min_score,
                                 style_id=p.get("style_id"), analysis_track=None, render_track=None,
                                 mask_id=body.mask_id)
     except JobError as exc:

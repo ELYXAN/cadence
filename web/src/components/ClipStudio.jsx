@@ -3,12 +3,14 @@ import {
   ArrowLeft, Check, ChevronLeft, ChevronRight, Clapperboard, Download, Eye, Film, LayoutTemplate, Loader2, Minus,
   Plus, RefreshCw, RotateCcw, Scissors, Send, SlidersHorizontal, Sparkles, Subtitles, Type, Undo2, X,
 } from "lucide-react";
+import { StudioTipp } from "./Einstieg.jsx";
 import { api, fileUrl, formatTime, mediaUrl, parseTime, sourceUrl } from "../api.js";
 import { go } from "../router.js";
-import { anchorAt, applyChange, entries, placeAt, r2 } from "../timeline.js";
+import { anchorAt, applyChange, entries, findCut, moveCut, placeAt, r2 } from "../timeline.js";
 import { toast } from "../toast.js";
 import BrollPanel from "./BrollPanel.jsx";
 import Fuellwoerter from "./Fuellwoerter.jsx";
+import KiFeinschnitt, { Endkontrolle } from "./KiFeinschnitt.jsx";
 import DescriptionField from "./DescriptionField.jsx";
 import CaptionStep from "./CaptionStep.jsx";
 import { CorrectionPanel, HookControls } from "./ClipTools.jsx";
@@ -30,7 +32,7 @@ import { rememberClip } from "./StudioEntry.jsx";
 export const studioUrl = (jobId, clipId, step) => `/job/${encodeURIComponent(jobId)}/clip/${clipId}${step ? `?schritt=${step}` : ""}`;
 
 const STEPS = [
-  { id: "zuschnitt", label: "Zuschnitt", icon: Scissors, hint: "Start, Ende, Einstieg, Ähms und Füllwörter" },
+  { id: "zuschnitt", label: "Zuschnitt", icon: Scissors, hint: "Start, Ende, KI-Feinschnitt, Füllwörter, Einstieg" },
   { id: "layout", label: "Layout", icon: LayoutTemplate, hint: "Maske bauen: wie das Bild ins Hochformat kommt" },
   { id: "untertitel", label: "Untertitel", icon: Subtitles, hint: "KI-Prüfung, Look, Schlüsselwörter" },
   { id: "caption", label: "Caption & Titel", icon: Type, hint: "Aufhänger im Bild ab der ersten Sekunde, dazu der Titel" },
@@ -156,7 +158,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
 
   // Vorschau-Daten neu holen, sobald sich etwas Sichtbares ändert (Schnitt, Texte, Look, Maske, Korrekturen)
   const sig = JSON.stringify([clip.start, clip.end, clip.teaser, clip.teaser_aus, clip.teaser_manuell, clip.hook_text,
-    clip.broll, clip.fueller, clip.emphasis, clip.look, job.look, job.mask, job.style_id, corrV]);
+    clip.broll, clip.fueller, clip.feinschnitt, clip.handschnitt, clip.emphasis, clip.look, job.look, job.mask, job.style_id, corrV]);
   const pending = useRef(0); // laufende Speichervorgänge: solange gilt der Stand auf dem Bildschirm
   const edits = useRef(0); // zählt Änderungen: eine Vorschau, die vor der letzten angefragt wurde, ist veraltet
   const [rev, setRev] = useState(0);
@@ -220,7 +222,60 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
     return put(next).then((good) => { if (good && ok) toast(ok); return good; });
   };
 
+  const feinRef = useRef(clip.feinschnitt);
+  useEffect(() => { if (!pending.current) feinRef.current = clip.feinschnitt; }, [clip.feinschnitt, rev]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** KI-Feinschnitt speichern (Liste rechts, Texte in der Zeitleiste), mit Strg+Z zurück. */
+  const saveFein = (next, ok) => {
+    const before = feinRef.current;
+    const put = (f2) => { feinRef.current = f2; return enqueue(() => api.updateClip(job.id, clip.id, { feinschnitt: f2 })); };
+    remember(() => put(before), () => put(next));
+    return put(next).then((good) => { if (good && ok) toast(ok); return good; });
+  };
+  const patchFein = (id, patch, ok) => saveFein({ ...feinRef.current, items: feinRef.current.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) }, ok);
+
   const [sel, setSel] = useState(null); // gewähltes Element der Zeitleiste {kind, id}
+  /** Clip-Felder speichern, mit Strg+Z zurück. before: Stand davor für dieselben Felder. */
+  const saveClip = (patch, before, ok) => {
+    const put = (p) => { if ("feinschnitt" in p) feinRef.current = p.feinschnitt; return enqueue(() => api.updateClip(job.id, clip.id, p)); };
+    remember(() => put(before), () => put(patch));
+    return put(patch).then((good) => { if (good && ok) toast(ok); return good; });
+  };
+  /** Schnitt aus der Schnitt-Lupe: Kanten auf `next` {a, b}. Ohne Schnitt am Clip-Rand wandert der Ausschnitt selbst. */
+  const saveCut = (cut, next) => {
+    if (cut.rand === "einstieg") return saveClip({ teaser: { start: next.a, end: next.b, genau: true } }, { teaser: clip.teaser });
+    if (cut.rand && cut.b - cut.a < 0.02) {
+      const k = cut.rand === "start" ? "start" : "end";
+      return saveClip({ [k]: r2(k === "start" ? next.b : next.a) }, { [k]: clip[k] });
+    }
+    if (!cut.rand) setSel({ kind: "cut", id: r2((next.a + next.b) / 2) });
+    return saveClip({ handschnitt: moveCut(pv.hand, pv.auto, cut, next) }, { handschnitt: pv.hand ?? null });
+  };
+  /** Schnitt ganz aufheben: Vorschläge und Füllwörter darin abschalten, den Rest (Pausen, eigene) von Hand zurückholen. */
+  const restoreCut = (cut) => {
+    const patch = { handschnitt: moveCut(pv.hand, pv.auto, cut, { a: cut.a, b: cut.a }) }, before = { handschnitt: pv.hand ?? null };
+    const inside = (i) => i.aktiv && Math.min(i.end, cut.b) - Math.max(i.start, cut.a) > 0.5 * (i.end - i.start);
+    for (const [key, is] of [["feinschnitt", (i) => i.art === "schnitt" && inside(i)], ["fueller", inside]]) {
+      const v = key === "feinschnitt" ? feinRef.current : clip[key];
+      if (v?.items?.some(is)) { patch[key] = { ...v, items: v.items.map((i) => (is(i) ? { ...i, aktiv: false } : i)) }; before[key] = v; }
+    }
+    setSel(null);
+    return saveClip(patch, before, "Schnitt aufgehoben. Strg+Z macht ihn wieder.");
+  };
+  const removeTeaser = () => {
+    setSel(null);
+    return saveClip({ teaser_aus: true, teaser_manuell: false }, { teaser_aus: !!clip.teaser_aus, teaser_manuell: !!clip.teaser_manuell }, "Einstieg entfernt. Strg+Z holt ihn zurück.");
+  };
+  const splitAt = (t) => {
+    const near = pv.cuts.find((c) => !c.rand && Math.abs(c.o - t) < 0.1);
+    if (near) return setSel({ kind: "cut", id: r2((near.a + near.b) / 2) });
+    const { at, vorab } = placeAt(t, pv.pieces);
+    const p = pv.pieces.find((x) => x.src === "main" && at >= x.start && at < x.end);
+    if (vorab != null || !p) return toast("Im Einstieg kannst du nicht schneiden, nur im Clip danach.", "bad");
+    const a = Math.max(p.start + 0.1, at - 0.1), b = Math.min(p.end - 0.1, a + 0.2);
+    if (b - a < 0.05) return toast("Das Stück ist hier zu kurz für einen weiteren Schnitt.", "bad");
+    setSel({ kind: "cut", id: r2((a + b) / 2) });
+    return saveClip({ handschnitt: moveCut(pv.hand, pv.auto, { a, b: a }, { a, b }) }, { handschnitt: pv.hand ?? null }, "0,2 s herausgeschnitten. Zieh die Kanten, bis es passt.");
+  };
   const timeRef = useRef(0);
   const [dock, setDock] = useState(null);
 
@@ -238,6 +293,10 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
       }));
     }
     setPv((d) => applyChange(d, { ...c, keepOutro: false }));
+    if (c.kind === "text") {
+      const { at } = placeAt(c.t0, pv.pieces);
+      return patchFein(c.id, { start: at, end: r2(at + 0.3), dur: r2(c.t1 - c.t0) });
+    }
     // Verschieben gilt nur für diesen Clip (jeder Clip ist anders lang), reine Länge wie im Schritt eingestellt
     const atEnd = c.t1 >= pv.total - 0.05;
     if (c.kind === "caption") {
@@ -255,13 +314,18 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
     return saveLook(own ? "clip" : optScope, "opts", patch, mode ? "Socials liegen jetzt über dem Clip statt im Abspann" : own || optScope === "clip" ? null : "Socials-Dauer für alle Clips gesetzt");
   };
   const removeElement = (x) => {
+    if (x.kind === "cut") { const c = findCut(pv.cuts, x.id); if (c?.rand === "einstieg") return removeTeaser(); return c && c.b - c.a >= 0.02 ? restoreCut(c) : undefined; }
     setSel(null);
     if (x.kind === "broll") return saveBroll(brollRef.current.filter((b) => b.id !== x.id), "Entfernt. Strg+Z holt es zurück.");
+    if (x.kind === "text") {
+      setPv((d) => ({ ...d, texts: d.texts.filter((o) => o.id !== x.id) }));
+      return patchFein(x.id, { aktiv: false }, "Einblendung entfernt. Strg+Z holt sie zurück.");
+    }
     setPv((d) => ({ ...d, ...(x.kind === "caption" ? { caption: null } : { socials: null, outro: 0 }) }));
     return x.kind === "caption" ? saveLook("clip", "caption", { on: false }, "Caption in diesem Clip ausgeblendet. Strg+Z holt sie zurück.")
       : saveLook("clip", "opts", { socials: false }, "Socials in diesem Clip ausgeblendet. Strg+Z holt sie zurück.");
   };
-  const openElement = (b) => setStep(b.kind === "broll" ? "broll" : b.kind === "caption" ? "caption" : "feinschliff");
+  const openElement = (b) => setStep(b.kind === "broll" ? "broll" : b.kind === "caption" ? "caption" : b.kind === "text" ? "zuschnitt" : "feinschliff");
   const newItem = (t, more) => {
     const pos = placeAt(Math.max(0, Math.min(t, pv.total - 0.6)), pv.pieces);
     return { id: Math.random().toString(36).slice(2, 10), file: null, src_start: 0, dur: 4, ...pos, anchor: anchorAt(pos.at, pv.words),
@@ -347,6 +411,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
 
   return (
     <div className="studio">
+      <StudioTipp />
       <header className="studio-head">
         <a className="icon-btn" href={`#/job/${encodeURIComponent(job.id)}`} title="Zurück zum Video"><ArrowLeft size={16} /></a>
         <nav className="crumbs studio-crumbs">
@@ -411,7 +476,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
                 {clip.veraendert && <div className="banner warn small">Seit dem Rendern geändert – das Video zeigt noch den alten Stand.</div>}
               </div>
             ) : pv ? (
-              <LivePreview jobId={job.id} data={pv} sourceUrl={sourceUrl(job.id)} mediaUrl={mediaUrl} onEditLine={running ? undefined : editLine}
+              <LivePreview jobId={job.id} clip={clip} onCut={saveCut} onSplit={splitAt} data={pv} sourceUrl={sourceUrl(job.id)} mediaUrl={mediaUrl} onEditLine={running ? undefined : editLine}
                 edit={running ? null : step === "layout" ? "mask" : step === "untertitel" || step === "caption" ? "text" : null}
                 md={md} source={source} onTextFrame={(part, patch) => saveLook(part === "caption" ? capScope : subScope, part, patch)}
                 dock={dock} sel={sel} setSel={setSel} locked={running} busy={pvBusy} initialTime={timeRef.current} timeRef={timeRef}
@@ -458,8 +523,9 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
                   </div>
                   <button className="btn sm ghost self-start" onClick={() => setPreview(true)}><Eye size={14} />Im Original ansehen</button>
                 </div>
+                <KiFeinschnitt job={job} clip={clip} pv={pv} locked={running} save={saveFein} reload={reload} />
                 <Fuellwoerter job={job} clip={clip} locked={running} onSaved={reload} />
-                {pv && <HookControls job={job} clip={clip} data={pv} locked={running} save={(patch, ok) => f.save(patch, ok)} />}
+                {pv && <HookControls onAdjust={() => setSel({ kind: "cut", id: "einstieg" })} job={job} clip={clip} data={pv} locked={running} save={(patch, ok) => f.save(patch, ok)} />}
                 {(clip.hook || clip.reason) && (
                   <div className="ai-note">
                     {clip.hook && <div className="hook">„{clip.hook}“</div>}
@@ -509,6 +575,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
                     {renderingThis ? "Rendert …" : clip.datei ? "Neu rendern" : "Jetzt rendern"}
                   </button>
                 </div>
+                <Endkontrolle job={job} clip={clip} locked={running} goto={setStep} reload={reload} />
                 <div className="field"><span>Veröffentlichungen</span>
                   {clipPosts.length === 0 ? <span className="muted small">{approved ? "Noch nicht eingeplant." : "Nach dem Rendern freigeben, dann einplanen."}</span> : (
                     <div className="post-chips">
@@ -685,13 +752,14 @@ function FinishStep({ pv, clip, saveLook, scope, setScope, refresh }) {
         </div>
         {pv.removed?.length > 0 && <span className="muted small">{pv.removed.length} Pausen entfernt ({pv.removed.reduce((a, r) => a + r.end - r.start, 0).toFixed(1).replace(".", ",")} s)</span>}
       </div>
-      <div className="field"><span>Punch-in-Zooms <em>– kurzes Heranzoomen für Tempo</em></span>
+      <div className="field"><span>Punch-in-Zooms <em>– {pv.zoom?.areas?.length ? "nur die Facecam kommt näher" : "kurzes Heranzoomen für Tempo"}</em></span>
         <div className="segmented wide">
           {[[0, "Aus"], [3, "alle 3 s"], [5, "alle 5 s"], [8, "alle 8 s"]].map(([v, l]) => (
             <button key={v} className={(cut.zoom_alle || 0) === v ? "active" : ""} onClick={() => saveLook(scope, "cut", { zoom_alle: v })}>{l}</button>
           ))}
         </div>
-        {cut.zoom_alle > 0 && (
+        {pv.zoom?.ki && <span className="muted small">Bei diesem Clip setzt der KI-Feinschnitt die Zooms, der feste Takt pausiert.</span>}
+        {cut.zoom_alle > 0 && !pv.zoom?.ki && (
           <label className="field"><span>Stärke <em>{strength} %</em></span>
             <input type="range" min="3" max="25" value={strength} onChange={(e) => setStrength(+e.target.value)}
               onPointerUp={() => saveLook(scope, "cut", { zoom_staerke: strength })} onKeyUp={() => saveLook(scope, "cut", { zoom_staerke: strength })} /></label>
@@ -751,12 +819,12 @@ function Summary({ pv, clip, goto }) {
   const s = pv.look.subtitles || {};
   const anim = (ANIMATIONS.find(([v]) => v === s.animation) || [s.animation, s.animation])[1].split(" – ")[0];
   const rows = [
-    ["zuschnitt", "Zuschnitt", `${Math.round(clip.end - clip.start)} s Original → ${Math.round(pv.total)} s Short${pv.fillers?.count ? ` · ${pv.fillers.count} Füllwörter raus` : ""}${pv.pieces[0]?.src === "teaser" ? " · mit Einstieg" : ""}`],
+    ["zuschnitt", "Zuschnitt", `${Math.round(clip.end - clip.start)} s Original → ${Math.round(pv.total)} s Short${pv.fillers?.count ? ` · ${pv.fillers.count} Füllwörter raus` : ""}${pv.fein?.count ? ` · KI hat ${String(pv.fein.seconds).replace(".", ",")} s gestrichen` : ""}${pv.pieces[0]?.src === "teaser" ? " · mit Einstieg" : ""}`],
     ["layout", "Layout", pv.look.mask?.name || "–"],
     ["untertitel", "Untertitel", `${anim}, ${s.font || "Montserrat Black"}`],
     ["caption", "Caption", pv.caption ? (clip.hook_text || "").replace(/\*/g, "") : "keine"],
     ["broll", "B-Roll & Bild", pv.broll.length ? `${pv.broll.length} Einblendung${pv.broll.length > 1 ? "en" : ""}` : "keine"],
-    ["feinschliff", "Feinschliff", [pv.look.opts.jumpcuts ? `Jump-Cuts ${pv.look.cut.jumpcuts}` : "ohne Jump-Cuts", pv.look.cut.zoom_alle ? `Zoom alle ${pv.look.cut.zoom_alle} s` : null, pv.progress_bar ? "Balken" : null, pv.socials ? "Socials" : null].filter(Boolean).join(" · ")],
+    ["feinschliff", "Feinschliff", [pv.look.opts.jumpcuts ? `Jump-Cuts ${pv.look.cut.jumpcuts}` : "ohne Jump-Cuts", pv.zoom?.ki ? "Zooms von der KI" : pv.look.cut.zoom_alle ? `Zoom alle ${pv.look.cut.zoom_alle} s` : null, pv.progress_bar ? "Balken" : null, pv.socials ? "Socials" : null].filter(Boolean).join(" · ")],
   ];
   return (
     <div className="summary">

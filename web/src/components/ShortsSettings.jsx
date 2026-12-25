@@ -27,9 +27,9 @@ export const ANIMATIONS = [
 ];
 
 /** Ein Feld je Plattform, gespeichert beim Verlassen (Einstellungen und Clip-Studio → Feinschliff). */
-export function SocialFields({ saved, onSave }) {
+export function SocialFields({ saved, onSave, only }) {
   const [handles, setHandles] = useState(saved);
-  return PLATFORMS.map(([k, label, ph]) => (
+  return PLATFORMS.filter(([k]) => !only || only.includes(k)).map(([k, label, ph]) => (
     <label key={k} className="field"><span>{label}</span>
       <input value={handles[k] || ""} placeholder={ph}
         onChange={(e) => setHandles({ ...handles, [k]: e.target.value })}

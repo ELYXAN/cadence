@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Loader2, Play, Search, SpellCheck, Sparkles, Undo2, X } from "lucide-react";
+import { ArrowRight, Loader2, Play, Scissors, Search, SpellCheck, Sparkles, Undo2, X } from "lucide-react";
 import { api, sourceUrl } from "../api.js";
 import { toast } from "../toast.js";
 
@@ -9,7 +9,7 @@ import { toast } from "../toast.js";
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /** Einstieg: ein Satz vorneweg. (Der Text im Bild ist die Caption, siehe CaptionStep.jsx.) */
-export function HookControls({ job, clip, data, locked, save }) {
+export function HookControls({ job, clip, data, locked, save, onAdjust }) {
   const [picking, setPicking] = useState(false);
   const teaserActive = data?.pieces?.[0]?.src === "teaser";
   const teaserText = (data?.words || []).filter((w) => w.teaser).map((w) => w.word.trim()).join(" ");
@@ -25,6 +25,7 @@ export function HookControls({ job, clip, data, locked, save }) {
           )}
           <div className="mg-row">
             <button className="btn sm" onClick={() => setPicking(true)} disabled={locked}><Search size={13} />Stelle wählen</button>
+            {teaserActive && <button className="btn sm" onClick={onAdjust} disabled={locked}><Scissors size={13} />Nachstellen</button>}
             {teaserActive && <button className="btn ghost sm" onClick={() => save({ teaser_aus: true, teaser_manuell: false }, "Einstieg entfernt")}><X size={13} />Entfernen</button>}
             {!teaserActive && clip.teaser && !clip.teaser_aus && (
               <button className="btn ghost sm" title="Vorschlag der KI übernehmen" onClick={() => save({ teaser_aus: false, teaser_manuell: true }, "KI-Vorschlag übernommen")}><Sparkles size={13} />KI-Vorschlag</button>

@@ -101,8 +101,8 @@ export default function JobView({ jobId, onChange }) {
           <h1 title={job.name}>{job.name}</h1>
           <div className="meta-chips">
             <span className="meta-chip" title={job.layout === "mask" ? "Eigene Maske (Kopie beim Anlegen des Jobs)" : undefined}><Layers size={13} />{job.layout === "mask" ? `Maske: ${job.mask?.name || "?"}` : LAYOUT_NAMES[job.layout] || job.layout}</span>
-            <span className="meta-chip"><Bot size={13} />{job.backend === "openai" ? "OpenAI API" : "KI-Abo"}</span>
-            <span className="meta-chip"><Clapperboard size={13} />{clips.length || job.count} Clips</span>
+            <span className="meta-chip"><Bot size={13} />KI-Abo</span>
+            <span className="meta-chip"><Clapperboard size={13} />{running && !clips.length ? "Clips" : `${clips.length} ${clips.length === 1 ? "Clip" : "Clips"}`}{job.min_score != null && ` ab Wertung ${job.min_score}`}</span>
             {trackInfo && <span className="meta-chip"><AudioLines size={13} />{trackInfo}</span>}
             <button className="meta-chip chip-btn" onClick={() => setStyleOpen(true)} disabled={running && job.status !== "wartet"} title="Stil dieses Jobs ansehen oder wechseln">
               <Palette size={13} />Stil: {styleLabel(job.style_id, styleData, "shorts")}<ChevronDown size={12} />
@@ -215,11 +215,16 @@ export default function JobView({ jobId, onChange }) {
             ))}
           </div>
           {visible.length === 0 && <div className="empty">Keine Clips in dieser Ansicht.</div>}
+          {canAct && <Reserve job={job} act={act} />}
         </>
       ) : (
         <div className="empty">
           <Sparkles size={26} />
-          {running ? "Die Clips erscheinen hier, sobald die KI ihre Vorschläge gemacht hat." : "Noch keine Clips."}
+          {running ? "Die Clips erscheinen hier, sobald die KI ihre Vorschläge gemacht hat."
+            : job.status === "fertig" && job.min_score != null
+              ? <><strong>Keine Stelle erreicht Wertung {job.min_score}.</strong><span className="muted small">{job.reserve?.length ? "Schwächere Stellen kannst du dir trotzdem ansehen." : "Auch darunter hat die KI nichts Brauchbares gefunden."}</span></>
+              : "Noch keine Clips."}
+          {canAct && <Reserve job={job} act={act} />}
         </div>
       )}
 
@@ -232,6 +237,25 @@ export default function JobView({ jobId, onChange }) {
           onDone={() => { setPublishing(null); toast("Veröffentlichung eingeplant"); load(); }}
         />
       )}
+    </div>
+  );
+}
+
+/** Stellen unter der Mindestwertung nachträglich dazunehmen (schon gefunden, die KI sucht nicht neu). */
+function Reserve({ job, act }) {
+  const scores = job.reserve || [];
+  const steps = [...new Set(scores.map((s) => Math.floor(s / 5) * 5))];
+  const [pick, setPick] = useState(null);
+  if (!steps.length) return null;
+  const min = steps.includes(pick) ? pick : steps[0];
+  const n = scores.filter((s) => s >= min).length;
+  return (
+    <div className="reserve">
+      <span className="muted small">{scores.length === 1 ? "1 weitere Stelle liegt" : `${scores.length} weitere Stellen liegen`} unter deiner Mindestwertung (beste: {scores[0]}).</span>
+      <select value={min} aria-label="Mindestwertung senken" onChange={(e) => setPick(Number(e.target.value))}>
+        {steps.map((s) => <option key={s} value={s}>ab {s}</option>)}
+      </select>
+      <button className="btn sm" onClick={() => act(() => api.takeReserve(job.id, min), { ok: n === 1 ? "1 Clip dazugenommen" : `${n} Clips dazugenommen` })}>{n === 1 ? "1 Clip" : `${n} Clips`} dazunehmen</button>
     </div>
   );
 }

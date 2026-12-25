@@ -6,9 +6,12 @@ hängt reproduzierbar, wenn im selben Durchlauf Bildfilter und Audiofilter mit V
 """
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import wave
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -87,7 +90,7 @@ JUMP_MIN_CUT = 0.25
 # Schnitt/Tempo aus dem Stil: (Mindestpause laut Wortzeiten, Ruhe vor/nach dem Schnitt, kürzester Schnitt)
 JUMP_LEVELS = {"sanft": (0.9, 0.20, 0.30), "normal": (JUMP_GAP, JUMP_PAD, JUMP_MIN_CUT), "stark": (0.35, 0.11, 0.15)}
 ZOOM_MIN_CHUNK = 1.0  # kürzeste Einstellung zwischen zwei Zoom-Wechseln (s)
-XFADE = 0.35      # weicher Übergang vom Cold Open in den Clip
+XFADE = 0.35      # weicher Bildübergang vom Cold Open in den Clip (nur Bild: der Ton beider Seiten bleibt vollständig)
 
 
 def _silence_runs(audio, sr: int, rel_db: float = -18.0, win: float = 0.02) -> list[tuple[float, float]]:
@@ -112,21 +115,33 @@ def _silence_runs(audio, sr: int, rel_db: float = -18.0, win: float = 0.02) -> l
 
 
 def _snap_teaser(t: dict, words: list[dict]) -> tuple[float, float]:
-    """Teaser auf ganze Wörter ziehen: kein angeschnittenes Wort am Anfang oder Ende."""
+    """Teaser auf ganze Wörter ziehen: kein angeschnittenes Wort am Anfang oder Ende. Von Hand gestellt ("genau") gilt er unverändert."""
     a, b = float(t["start"]), float(t["end"])
+    if t.get("genau"):
+        return a, b
     for w in words:
         if w["start"] < a < w["end"]:
             a = w["start"]
         if w["start"] < b < w["end"]:
             b = w["end"]
-    return a - 0.1, b + 0.2
+    # etwas Luft, aber nicht bis ins Nachbarwort hinein
+    before = max((w["end"] for w in words if w["end"] <= a + 0.01), default=0.0)
+    after = min((w["start"] for w in words if w["start"] >= b - 0.01), default=b + 1)
+    return max(0.0, min(a - 0.02, max(a - 0.1, before))), max(b + 0.04, min(b + 0.2, after))
 
 
 def edit_list(clip: dict, words: list[dict], opts: dict, audio=None, sr: int = 48000) -> list[dict]:
-    """Schnittliste des Shorts: Teaser und Jump-Cuts, davon die herausgeschnittenen Füllwörter abgezogen (fuellwoerter.py)."""
-    from . import fuellwoerter
+    """Schnittliste des Shorts: Teaser und Jump-Cuts, davon Füllwörter und gestrichene Satzteile abgezogen (feinschnitt.py), dann Handkorrekturen."""
+    from . import handschnitt
 
-    return fuellwoerter.subtract(_pause_list(clip, words, opts, audio, sr), clip, words)
+    return handschnitt.apply(auto_list(clip, words, opts, audio, sr), clip)
+
+
+def auto_list(clip: dict, words: list[dict], opts: dict, audio=None, sr: int = 48000) -> list[dict]:
+    """Wie edit_list, aber ohne die Korrekturen von Hand (handschnitt.py)."""
+    from . import feinschnitt
+
+    return feinschnitt.subtract(_pause_list(clip, words, opts, audio, sr), clip, words)
 
 
 def _pause_list(clip: dict, words: list[dict], opts: dict, audio, sr: int) -> list[dict]:
@@ -175,12 +190,16 @@ def clip_fps(video: str | Path) -> int:
     return 60 if reframe.video_info(str(video)).fps >= 49 else 30
 
 
-def zoom_plan(pieces: list[dict], every: float, fps: int = 30) -> list[list[tuple[int, bool]]]:
+def zoom_plan(pieces: list[dict], every: float, fps: int = 30, spans: list | None = None) -> list[list[tuple[int, bool]]]:
     """Punch-in-Zooms: pro Stück eine Liste (Frames, gezoomt?) – nur Bild, der Ton bleibt durchgehend.
 
     Gewechselt wird an jedem Jump-Cut (kaschiert den Schnitt) und spätestens alle `every` Sekunden.
     Der Teaser (Cold Open) und der Anfang des Clips bleiben ungezoomt.
+    spans: Zoomstellen aus dem KI-Feinschnitt (Quellzeiten); sie ersetzen den festen Takt.
     """
+    if spans:
+        from .feinschnitt import zoom_chunks
+        return [zoom_chunks(p, max(1, round((p["end"] - p["start"]) * fps)), fps, spans) for p in pieces]
     plan, zoomed, since, first_main = [], False, 0, True
     step, min_chunk = max(1, round(every * fps)), round(ZOOM_MIN_CHUNK * fps)
     for p in pieces:
@@ -205,8 +224,76 @@ def zoom_plan(pieces: list[dict], every: float, fps: int = 30) -> list[list[tupl
     return plan
 
 
-def _zoom_filter(strength: int, layout: str) -> str:
+def _zoom_times(plan: list[list[tuple[int, bool]]], fps: int) -> list[float]:
+    """Mitte jeder gezoomten Einstellung im Short."""
+    out, t = [], 0
+    for chunks in plan:
+        for n, z in chunks:
+            if z:
+                out.append(round((t + n / 2) / fps, 2))
+            t += n
+    return out[:4]
+
+
+CAM_NAME = re.compile(r"cam(?!p)|kamera|gesicht", re.I)
+CAM_ANCHOR = (0.5, 0.4)  # auf diesen Punkt der Facecam wird gezoomt: Gesichter sitzen etwas über der Mitte
+
+
+@lru_cache(maxsize=64)
+def _still_strip(video: str, src: tuple, dst: tuple, minute: int) -> int:
+    """Höhe (px im Short) einer feststehenden Leiste unten im Facecam-Feld, z. B. der Name im Stream-Overlay. 0 = keine.
+    Erkannt daran, dass sich dort über 80 Sekunden nichts bewegt, darüber aber schon."""
+    info = reframe.video_info(video)
+    sx, sy, sw, sh = reframe._px(src, info.width, info.height)
+    _, _, w, h = reframe._px(dst, config.OUT_W, config.OUT_H)
+    gw, gh = w // 4, h // 4
+    vf = f"crop={sw}:{sh}:{sx}:{sy},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},scale={gw}:{gh}:flags=area,format=gray"
+
+    def grab(t: float):
+        raw = _ffmpeg(["-ss", f"{t:.2f}", "-i", video, "-frames:v", "1", "-vf", vf, "-f", "rawvideo", "-"], timeout=60).stdout
+        return np.frombuffer(raw, np.uint8).reshape(gh, gw).astype(np.int16) if len(raw) == gw * gh else None
+
+    try:
+        with ThreadPoolExecutor(4) as ex:
+            frames = [f for f in ex.map(grab, [minute * 60 + k * 10 + 1 for k in range(9)]) if f is not None]
+    except RuntimeError:
+        return 0
+    if len(frames) < 5:
+        return 0
+    moved = np.percentile(np.ptp(np.stack(frames), axis=0), 98, axis=1)  # je Zeile: wie stark ändern sich die lebhaftesten Stellen?
+    if moved[-3:].min() > 8:  # ganz unten bewegt sich etwas: keine Leiste (Videorauschen liegt bei 3 bis 5)
+        return 0
+    n, limit = 0, 0.48 * float(np.median(moved))  # halbdurchsichtige Leisten lassen etwas Bewegung durchscheinen
+    while n < gh and moved[gh - 1 - n] < limit:
+        n += 1
+    return n * 4 if 0.03 * gh <= n <= 0.25 * gh else 0  # mehr als ein Viertel ruhig: keine Leiste, sondern ein ruhiges Bild
+
+
+def zoom_areas(layout: str, mask: dict | None, video: str | Path | None = None, start: float = 0.0) -> list[list[int]]:
+    """Was beim Zoom näher kommt: die Facecam-Felder [x, y, b, h] im 1080×1920-Bild. Leer = das ganze Bild (keine eigene Facecam im Layout).
+    Mit `video` bleibt eine feststehende Namensleiste unten außen vor."""
+    if layout == "gaming":
+        return [[0, 0, config.OUT_W, reframe.GAMING_CAM_H]]
+    if layout != "mask" or not mask:
+        return []
+    cams = [l for l in mask.get("layers", []) if l.get("type") == "crop" and CAM_NAME.search(l.get("name") or "")]
+    areas = []
+    for l in cams:
+        x, y, w, h = reframe._px(l["dst"], config.OUT_W, config.OUT_H)
+        strip = _still_strip(str(video), tuple(l["src"]), tuple(l["dst"]), int(start // 60)) if video and l.get("fit") != "contain" else 0
+        areas.append([x, y, w, h - strip])
+    return [a for a in areas if a[2] * a[3] < 0.9 * config.OUT_W * config.OUT_H]
+
+
+def _zoom_filter(strength: int, layout: str, areas: list[list[int]]) -> str:
     z = 1 + strength / 100
+    if areas:  # nur die Facecam: Feld ausschneiden, vergrößern, an dieselbe Stelle zurücklegen
+        parts = []
+        for k, (x, y, w, h) in enumerate(areas):
+            zw, zh = round(w * z / 2) * 2, round(h * z / 2) * 2
+            cx, cy = (int((big - small) * a / 2) * 2 for big, small, a in ((zw, w, CAM_ANCHOR[0]), (zh, h, CAM_ANCHOR[1])))
+            parts.append(f"split[za{k}][zb{k}];[zb{k}]crop={w}:{h}:{x}:{y},scale={zw}:{zh}:flags=lanczos,crop={w}:{h}:{cx}:{cy}[zc{k}];[za{k}][zc{k}]overlay={x}:{y}")
+        return ",".join(parts)
     w, h = round(config.OUT_W * z / 2) * 2, round(config.OUT_H * z / 2) * 2
     y_rel = 0.5 if layout in ("gaming", "fit", "mask") else 0.38  # Gesicht sitzt eher im oberen Drittel
     return f"scale={w}:{h}:flags=lanczos,crop={config.OUT_W}:{config.OUT_H}:{(w - config.OUT_W) // 2}:{int((h - config.OUT_H) * y_rel)}"
@@ -217,10 +304,10 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
                 opts: dict | None = None, mask: dict | None = None) -> Path:
     import numpy as np
 
-    from . import fuellwoerter
+    from . import feinschnitt, fuellwoerter, handschnitt
 
     opts = {**DEFAULT_OPTS, **(opts or {})}
-    words = fuellwoerter.words_for(clip, words)
+    words = feinschnitt.words_for(clip, fuellwoerter.words_for(clip, words))
     out_dir.mkdir(parents=True, exist_ok=True)
     video = video.resolve()
     stem = f"{clip['id']:02d}_{slug(clip.get('title', 'clip'))}"
@@ -237,6 +324,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     cut = opts.get("cut") or {}
     clip_audio = read_audio(video, start, end, track=audio_track) if opts.get("jumpcuts") and cut.get("jumpcuts") != "aus" else None
     pieces = edit_list(clip, words, opts, audio=clip_audio, sr=AUDIO_SR)
+    words = handschnitt.fit_words(words, pieces, clip)
     teaser_piece = next((p for p in pieces if p["src"] == "teaser"), None)
     for src, (a, b) in {"main": (start, end),
                         **({"teaser": (teaser_piece["start"], teaser_piece["end"])} if teaser_piece else {})}.items():
@@ -244,7 +332,9 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
         if src == "main":
             used_layout = used_layout_src
         f = work / f"{src}.mp4"
-        _ffmpeg(["-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(video), "-an", "-filter_complex", f"[0:v]{vf},fps={FPS}[v]",
+        # Einstieg: etwas mehr Bild für die Überblendung (am Videoende steht das letzte Bild)
+        more, hold = (XFADE + 0.1, f",tpad=stop_mode=clone:stop_duration={XFADE + 0.1}") if src == "teaser" else (0.0, "")
+        _ffmpeg(["-ss", f"{a:.3f}", "-t", f"{b - a + more:.3f}", "-i", str(video), "-an", "-filter_complex", f"[0:v]{vf},fps={FPS}{hold}[v]",
                  "-map", "[v]", *enc_hq, "-pix_fmt", "yuv420p", f.name], cwd=work, timeout=max(120, (b - a) * 10))
         bases[src] = (f, a)
 
@@ -254,8 +344,11 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     ramp = np.linspace(0, 1, max(fade, 1), dtype=np.float32)[:, None]
     xfade_at = None
     pmap = []  # (Quell-Start, Quell-Ende, Short-Start) der Clip-Stücke – für B-Roll an Textstellen
-    plan = zoom_plan(pieces, float(cut.get("zoom_alle") or 0), FPS)
-    zoom_vf = _zoom_filter(int(cut.get("zoom_staerke") or 8), used_layout)
+    plan = zoom_plan(pieces, float(cut.get("zoom_alle") or 0), FPS, feinschnitt.zooms(clip))
+    zoom_vf = _zoom_filter(feinschnitt.strength(clip, cut.get("zoom_staerke")), used_layout, zoom_areas(used_layout, mask, video, start))
+    blend = 0  # Bilder der Überblendung Einstieg → Clip; ist die erste Einstellung zu kurz dafür, gibt es einen harten Schnitt
+    if len(pieces) > 1 and pieces[0]["src"] == "teaser" and min(plan[0][0][0], plan[1][0][0]) > XFADE * 2 * FPS:
+        blend = round(XFADE * FPS)
     for i, p in enumerate(pieces):
         base, base_start = bases[p["src"]]
         frames = sum(n for n, _ in plan[i])
@@ -263,28 +356,20 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
         off = 0
         for j, (n, zoomed) in enumerate(plan[i]):
             seg = work / f"s{i:03d}_{j:02d}.mp4"
-            _ffmpeg(["-ss", f"{p['start'] - base_start + off / FPS:.3f}", "-i", base.name, "-frames:v", str(n), "-an",
+            _ffmpeg(["-ss", f"{p['start'] - base_start + off / FPS:.3f}", "-i", base.name, "-frames:v", str(n + (blend if i == 0 else 0)), "-an",
                      *(["-vf", zoom_vf] if zoomed else []), *enc_hq, "-pix_fmt", "yuv420p", seg.name], cwd=work, timeout=120)
             seg_files.append(seg)
             off += n
         a = read_audio(video, p["start"], p["start"] + dur, track=audio_track)
         need = int(round(dur * AUDIO_SR))
         a = a[:need] if len(a) >= need else np.concatenate([a, np.zeros((need - len(a), 2), np.float32)])
-        overlap = 0.0
-        if i == 1 and pieces[0]["src"] == "teaser" and dur > XFADE * 2 and t > XFADE * 2:
-            # Cold Open → Clip: Überblendung statt hartem Schnitt
-            overlap = XFADE
-            xfade_at = t - XFADE
-            k = int(round(XFADE * AUDIO_SR))
-            curve = np.linspace(0, 1, k, dtype=np.float32)[:, None]
-            audio[-k:] = audio[-k:] * (1 - curve) + a[:k] * curve
-            a = a[k:]
-        elif len(a) > 2 * fade:
+        if i == 1 and blend:
+            xfade_at = t
+        if len(a) > 2 * fade:
             a[:fade] *= ramp
         if len(a) > 2 * fade:
             a[-fade:] *= ramp[::-1]
         audio = np.concatenate([audio, a])
-        t -= overlap
         if p["src"] == "main":
             pmap.append((p["start"], p["start"] + dur, t))
         for w in words:
@@ -294,12 +379,9 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
         t += dur
     total = t
     if xfade_at is not None:
-        # Untertitel des Bait-Hooks enden mit der Überblendung, damit sich keine Zeilen mischen
-        out_words = [dict(w, end=min(w["end"], xfade_at + 0.1)) if w["teaser"] else w
-                     for w in out_words if not (w["teaser"] and w["start"] >= xfade_at)]
         # die ersten beiden Stücke per xfade verbinden, Rest normal anhängen
         _ffmpeg(["-i", seg_files[0].name, "-i", seg_files[1].name, "-filter_complex",
-                 f"[0:v][1:v]xfade=transition=fade:duration={XFADE}:offset={xfade_at:.3f},fps={FPS}[v]",
+                 f"[0:v][1:v]xfade=transition=fade:duration={blend / FPS:.4f}:offset={xfade_at:.4f},fps={FPS}[v]",
                  "-map", "[v]", *enc_hq, "-pix_fmt", "yuv420p", "x01.mp4"], cwd=work, timeout=120)
         seg_files = [work / "x01.mp4", *seg_files[2:]]
     (work / "liste.txt").write_text("".join(f"file '{f.name}'\n" for f in seg_files), encoding="utf-8")
@@ -314,7 +396,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     # 3) Endmontage: Untertitel, Fortschrittsbalken, Caption
     filters, events, extra_styles = [], [], ""
     soc = opts.get("socials_cfg")
-    outro = 0.0
+    outro, soc_box = 0.0, None
     if soc and any((v or "").strip() for v in soc["handles"].values()):
         font = (sub_style or {}).get("font") or subtitles.FONT
         outro, s0, s1 = subtitles.socials_times(soc, total)
@@ -328,6 +410,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
                 n = sum(1 for v in soc["handles"].values() if (v or "").strip())
                 block = 0.045 + 0.052 * n  # Überschrift + Zeilen, relativ zur Bildhöhe
                 y_rel = sy + 0.08 if sy < 0.5 else max(0.06, sy - 0.07 - block)
+        soc_box = (s0, s1, y_rel, y_rel + 0.045 + 0.052 * sum(1 for v in soc["handles"].values() if (v or "").strip()))
         extra_styles, soc_events = subtitles.socials_events(soc["handles"], s0, s1, y_rel=y_rel,
                                                             headline=soc.get("text", ""), font=font)
         events += soc_events
@@ -349,8 +432,18 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
         chain += (f"[base];color=c=0x{color}:s={config.OUT_W}x14:r={FPS}[bar];"
                   f"[base][bar]overlay=x=-w+w*min(t/{total:.3f}\\,1):y=H-14:eval=frame:shortest=1")
     # Caption (Aufhänger-Text) ganz oben, ab dem ersten Bild – dasselbe PNG wie in der Live-Vorschau
-    from . import caption
+    from . import caption, einblendung
     cap = caption.build(clip, opts.get("caption_cfg"), total)
+    sub_y = float(((mask or {}).get("subtitles") or {}).get("y", 0.7)) if used_layout == "mask" \
+        else subtitles._y_for(used_layout, (sub_style or {}).get("position", "mitte"), config.OUT_H) / config.OUT_H
+    texts = feinschnitt.texts(clip, pmap, total, cap, opts.get("caption_cfg"), sub_y, soc_box, zoom_areas(used_layout, mask))
+    for k, x in enumerate(texts):
+        imgs, pts = einblendung.frames(list(x["imgs"]), FPS, x["t1"] - x["t0"])
+        for n, im in enumerate(imgs):
+            im.save(work / f"text{k}_{n:03d}.png", compress_level=1)
+        cx, cy = x["x"] + x["w"] / 2 - imgs[0].width / 2, x["y"] + x["h"] / 2 - imgs[0].height / 2
+        chain += (f"[vt{k}];movie=text{k}_%03d.png,format=rgba,settb=1/{FPS},setpts={round(x['t0'] * FPS)}+{pts}[tx{k}];"
+                  f"[vt{k}][tx{k}]overlay=x={round(cx)}:y={round(cy)}:enable='gte(t,{x['t0']:.3f})*lt(t,{x['t1']:.3f})'")
     if cap:
         cap["img"].save(work / "caption.png")
         chain += (f"[ohnecap];movie=caption.png,format=rgba[cap];"
@@ -379,6 +472,8 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     clip["cuts"] = sum(1 for p in pieces if p["src"] == "main") - 1
     clip["zooms"] = sum(1 for chunks in plan for _, z in chunks if z)
     clip["broll_count"] = len(broll_entries)
+    # Stellen, die sich die KI nach dem Rendern ansieht (feinschnitt.check): Einblendungen und Zooms
+    clip["kontrollzeiten"] = [round((x["t0"] + x["t1"]) / 2, 2) for x in texts] + _zoom_times(plan, FPS)
     return out_mp4
 
 

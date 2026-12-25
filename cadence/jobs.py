@@ -21,7 +21,7 @@ from .transcribe import transcribe
 
 RUNNING = {"wartet", "transkribiert", "sucht clips", "rendert"}
 EDITABLE_CLIP_FIELDS = {"title", "description", "description_own", "hashtags", "start", "end", "status", "hook", "hook_text",
-                        "emphasis", "teaser", "teaser_aus", "teaser_manuell", "broll", "fueller"}
+                        "emphasis", "teaser", "teaser_aus", "teaser_manuell", "broll", "fueller", "feinschnitt", "handschnitt"}
 CLIP_STATES = {"vorgeschlagen", "gerendert", "freigegeben", "verworfen"}
 
 
@@ -113,6 +113,7 @@ class JobManager:
         d = self.job_dir(job_id)
         meta = self._read_meta(d)
         meta["clips"] = self._clips(d)
+        meta["reserve"] = [c["score"] for c in pipeline.load_reserve(d)]   # Wertungen der Stellen unter der Grenze
         log = d / "log.txt"
         meta["log"] = log.read_text(encoding="utf-8").splitlines()[-log_lines:] if log.exists() else []
         meta["queue_position"] = self._queue_position(job_id)
@@ -139,8 +140,8 @@ class JobManager:
 
     # ------------------------------------------------------------------ Schreiben
 
-    def create_job(self, video: str, layout: str = "face", backend: str = "claude",
-                   count: int = config.DEFAULT_CLIP_COUNT, whisper: str = config.DEFAULT_WHISPER_MODEL,
+    def create_job(self, video: str, layout: str = "face", backend: str = "abo",
+                   min_score: int = config.DEFAULT_MIN_SCORE, whisper: str = config.DEFAULT_WHISPER_MODEL,
                    llm_model: str | None = None, facecam=None, auto_render: bool = True,
                    analysis_track="auto", render_track="auto", style_id: str | None = None,
                    shorts_opts: dict | None = None, mask_id: str | None = None) -> dict:
@@ -162,7 +163,7 @@ class JobManager:
         mask = masks.snapshot(mask_id, d / "mask") if layout == "mask" else None
         meta = {
             "id": job_id, "name": path.stem, "video": str(path.resolve()), "layout": layout,
-            "backend": backend, "count": int(count), "whisper": whisper, "llm_model": llm_model or None,
+            "backend": backend, "min_score": int(min_score), "whisper": whisper, "llm_model": llm_model or None,
             "facecam": list(facecam) if facecam else None, "auto_render": bool(auto_render),
             "analysis_track": analysis_track, "render_track": render_track,
             "style_id": styles.fix_choice(style_id, "shorts"),
@@ -230,6 +231,57 @@ class JobManager:
                     i["aktiv"] = old["aktiv"]
         self._log(job_id, f"Füllwörter in #{clip_id}: {len(res['items'])} gefunden")
         return self.update_clip(job_id, clip_id, {"fueller": res})
+
+    def suggest_cut(self, job_id: str, clip_id: int, only_overlays: bool = False) -> dict:
+        """KI-Feinschnitt: Satzteile streichen, dann Einblendungen und Zooms im Takt (feinschnitt.py). Ersetzt frühere Vorschläge.
+        only_overlays: Schnitte bleiben, wie sie sind."""
+        from . import feinschnitt, look, preview, render
+        from .transcribe import all_words
+        d = self.job_dir(job_id)
+        meta = self._read_meta(d)
+        clip = self._clip(d, clip_id)
+        if self.current == job_id:
+            raise JobError("Der Job arbeitet gerade. Bitte warten, bis er fertig ist.")
+        try:
+            eff = look.effective(d, meta, clip)
+            words, llm_cfg = all_words(json.loads((d / "transcript.json").read_text(encoding="utf-8"))), {"backend": meta.get("backend") or "abo", "model": meta.get("llm_model")}
+            old = clip.get("feinschnitt")
+            res = (old or feinschnitt.clean({"start": clip["start"], "end": clip["end"]})) if only_overlays else feinschnitt.suggest(Path(meta["video"]), clip, words, **llm_cfg,
+                                      track=meta.get("render_track") if meta.get("render_track") is not None else meta.get("analysis_track"),
+                                      log=lambda m: self._log(job_id, m))
+            new = feinschnitt.overlays(Path(meta["video"]), {**clip, "feinschnitt": res}, words, lambda c: preview.build(d, meta, c, words), **llm_cfg,
+                                       facecam=bool(render.zoom_areas(eff["layout"], eff["mask"])), log=lambda m: self._log(job_id, m))
+        except Exception as exc:
+            raise JobError(f"KI-Feinschnitt fehlgeschlagen: {exc}")
+        now = self._clip(d, clip_id)
+        if (now["start"], now["end"]) != (clip["start"], clip["end"]):
+            raise JobError("Der Ausschnitt wurde inzwischen geändert. Bitte noch einmal starten.")
+        if only_overlays and now.get("feinschnitt"):  # inzwischen geänderte Schnitte behalten
+            res = now["feinschnitt"]
+        res = feinschnitt.clean({**res, "items": [i for i in res["items"] if i["art"] == "schnitt"] + new})
+        return self.update_clip(job_id, clip_id, {"feinschnitt": res})
+
+    def check_short(self, job_id: str, clip_id: int) -> dict:
+        """KI sieht sich den fertig gerenderten Short an; Ergebnis steht in clip["kontrolle"]."""
+        from . import feinschnitt, look
+        d = self.job_dir(job_id)
+        meta, clip = self._read_meta(d), self._clip(d, clip_id)
+        if not clip.get("datei") or not (d / clip["datei"]).exists():
+            raise JobError("Der Clip ist noch nicht gerendert.")
+        mask = look.effective(d, meta, clip)["mask"]
+        try:
+            found = feinschnitt.check(d / clip["datei"], clip, (mask or {}).get("name") or meta.get("layout", ""))
+        except Exception as exc:
+            raise JobError(f"Kontrolle fehlgeschlagen: {exc}")
+        with self.lock:
+            clips = self._clips(d)
+            new = next((c for c in clips if c["id"] == clip_id), None)
+            if new is None or new.get("rendered_at") != clip.get("rendered_at"):
+                raise JobError("Der Clip wurde inzwischen neu gerendert.")
+            new["kontrolle"] = {"rendered_at": clip.get("rendered_at"), "punkte": found}
+            pipeline.save_clips(d, clips)
+        self._log(job_id, f"Endkontrolle #{clip_id}: " + ("alles in Ordnung" if not found else "; ".join(f"{p['zeit']} s {p['problem']}" for p in found)))
+        return new
 
     def suggest_texts(self, job_id: str, clip_id: int) -> dict:
         """KI-Ideen für Caption und Titel; bleiben am Clip gespeichert, bis neue geholt werden."""
@@ -367,6 +419,18 @@ class JobManager:
             raise JobError("Noch kein Transkript.")
         words = pipeline.mark_loud_words(all_words(json.loads(tr.read_text(encoding="utf-8"))), d / "audio.json")
         return preview.build(d, meta, clip, words)
+
+    def waveform(self, job_id: str, clip_id: int, von: float | None = None, bis: float | None = None) -> dict:
+        """Tonspur rund um den Clip samt gesprochenen Wörtern (auch den herausgeschnittenen) für die Schnitt-Lupe."""
+        from . import handschnitt
+        from .transcribe import all_words
+        d = self.job_dir(job_id)
+        meta, clip = self._read_meta(d), self._clip(d, clip_id)
+        a, b = (float(clip["start"]), float(clip["end"])) if von is None or bis is None else (von, min(bis, von + 120))
+        a, b = max(0.0, a - 4), b + 4
+        words = all_words(json.loads((d / "transcript.json").read_text(encoding="utf-8")))
+        return {**handschnitt.wave(meta["video"], a, b, meta.get("render_track")),
+                "words": [[round(w["start"], 3), round(w["end"], 3), w["word"].strip()] for w in words if w["end"] > a and w["start"] < b]}
 
     def set_look(self, job_id: str, patch: dict, clip_id: int | None = None) -> dict:
         """Look fürs ganze Video (clip_id=None) oder nur für einen Clip ändern. Gerenderte Clips → „geändert“."""
@@ -537,7 +601,25 @@ class JobManager:
             raise JobError("Es gibt freigegebene Clips. Bitte erst deren Freigabe zurücknehmen.")
         shutil.rmtree(d / "clips", ignore_errors=True)
         (d / "clips.json").unlink(missing_ok=True)
+        (d / "reserve.json").unlink(missing_ok=True)
         self.restart(job_id)
+
+    def take_reserve(self, job_id: str, min_score: int) -> dict:
+        """Wertungsgrenze nachträglich senken: schon gefundene Stellen dazunehmen, ohne die KI neu zu fragen."""
+        with self.lock:
+            d = self.job_dir(job_id)
+            if self._read_meta(d).get("status") in RUNNING:
+                raise JobError("Der Job arbeitet gerade. Bitte warten, bis er fertig ist.")
+            clips, rest = self._clips(d), pipeline.load_reserve(d)
+            new = [c for c in rest if c["score"] >= min_score]
+            if not new:
+                raise JobError(f"Es gibt keine weiteren Stellen ab Wertung {min_score}.")
+            top = max((c["id"] for c in clips), default=0)
+            pipeline.save_clips(d, clips + [{**c, "id": top + i} for i, c in enumerate(new, 1)])
+            pipeline.save_reserve(d, [c for c in rest if c["score"] < min_score])
+        self._set(job_id, min_score=int(min_score), stage="Vorschläge bereit – im Clip-Studio bearbeiten")
+        self._log(job_id, f"Wertungsgrenze auf {min_score} gesenkt, Clips dazugenommen: {len(new)}")
+        return self.get_job(job_id, log_lines=0)
 
     def render(self, job_id: str, clip_ids: list[int] | None = None) -> None:
         self.job_dir(job_id)
@@ -570,6 +652,12 @@ class JobManager:
                 raise JobError("Der Titel darf nicht leer sein.")
             if isinstance(patch.get("emphasis"), str):
                 patch["emphasis"] = [e.strip() for e in patch["emphasis"].split(",") if e.strip()]
+            if "teaser" in patch:
+                from . import handschnitt
+                try:
+                    patch["teaser"] = handschnitt.clean_teaser(patch["teaser"])
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise JobError(str(exc) if isinstance(exc, ValueError) else "Ungültiger Einstieg")
             for key in ("hook_text", "emphasis", "teaser", "teaser_aus"):
                 if key in patch and patch[key] != clip.get(key):
                     clip["veraendert"] = True  # sichtbare Änderung → neu rendern (Titel, Status usw. nicht)
@@ -582,6 +670,21 @@ class JobManager:
                 from . import fuellwoerter
                 patch["fueller"] = fuellwoerter.clean(patch["fueller"])
                 if fuellwoerter.cuts({**clip, **patch}) != fuellwoerter.cuts(clip):
+                    clip["veraendert"] = True
+            if "feinschnitt" in patch:
+                from . import feinschnitt
+                patch["feinschnitt"] = feinschnitt.clean(patch["feinschnitt"])
+                if feinschnitt.signature({**clip, **patch}) != feinschnitt.signature(clip):
+                    clip["veraendert"] = True
+            if "handschnitt" not in patch and clip.get("handschnitt"):
+                from . import handschnitt
+                new = [i for k in ("feinschnitt", "fueller") if patch.get(k) for i in handschnitt.switched_on(clip.get(k), patch[k])]
+                if new:
+                    patch["handschnitt"] = handschnitt.release(clip["handschnitt"], new)
+            if "handschnitt" in patch:
+                from . import handschnitt
+                patch["handschnitt"] = handschnitt.clean(patch["handschnitt"])
+                if patch["handschnitt"] != clip.get("handschnitt"):
                     clip["veraendert"] = True
             if patch.get("start", clip["start"]) >= patch.get("end", clip["end"]):
                 raise JobError("Start muss vor dem Ende liegen")
@@ -686,19 +789,21 @@ class JobManager:
             self._set(job_id, status="sucht clips", stage="Tonauswertung läuft", progress=0.5)
             audio = audio_features.load_or_analyze(video, transcript, d / "audio.json", log=log, track=atrack)
             self._set(job_id, stage="KI sucht die besten Stellen", progress=0.52)
-            clips = highlights.find_highlights(
-                transcript, backend=meta["backend"], count=meta["count"],
+            clips, rest = highlights.find_highlights(
+                transcript, backend=meta["backend"], min_score=meta.get("min_score", config.DEFAULT_MIN_SCORE),
                 content_type=self._content(meta)[0],
                 model=meta.get("llm_model"), log=log, audio=audio, gaming=self._content(meta)[1],
                 style=styles.resolve(meta.get("style_id")))
+            pipeline.save_reserve(d, rest)
             pipeline.save_clips(d, clips)
 
         # Schritt 1 sucht nur die besten Stellen. Alles Weitere (Maske, Untertitel inkl. KI-Prüfung, Schnitt, Extras)
         # passiert im Clip-Studio mit Live-Vorschau; gerendert wird erst dort (decisions/2026-12-19-clip-studio-live).
-        if not meta.get("mask"):
+        if clips and not meta.get("mask"):
             self._set(job_id, stage="Startformat wird erkannt (Facecam oben, Spiel unten)", progress=0.97)
             self._ensure_mask(d, meta, log=log)
-        self._set(job_id, status="fertig", stage="Vorschläge bereit – im Clip-Studio bearbeiten", progress=1.0)
+        self._set(job_id, status="fertig", progress=1.0,
+                  stage="Vorschläge bereit – im Clip-Studio bearbeiten" if clips else "Keine Stelle erreicht die gewünschte Wertung")
 
     @staticmethod
     def _mask(d: Path, meta: dict) -> dict | None:
@@ -736,7 +841,7 @@ class JobManager:
         todo = [c for c in clips if (not clip_ids or c["id"] in clip_ids) and c.get("status") != "verworfen"]
         n = len(todo)
         # Untertitel spätestens jetzt von der KI prüfen lassen (nur Clips, die noch nicht geprüft sind)
-        if meta.get("backend") in ("abo", "claude", "codex", "openai") and todo:
+        if todo:
             from . import korrektur
             data = korrektur.load(d)
             if not all(korrektur._covered(data, c) for c in todo):
@@ -754,4 +859,13 @@ class JobManager:
                               audio_track=meta.get("render_track"), sub_style=self._sub_style(meta), cut_style=self._cut_style(meta),
                               opts=meta.get("shorts_opts"), mask=self._mask(d, meta),
                               look_for=lambda c: look.effective(d, meta, c))
+        # Shorts mit KI-Feinschnitt sieht sich die KI danach an; fällt das aus, ist der Clip trotzdem fertig
+        from . import feinschnitt
+        ids = {c["id"] for c in todo}
+        for c in [c for c in pipeline.load_clips(d) if c["id"] in ids and any(feinschnitt.active(c, a) for a in feinschnitt.ARTEN)]:
+            self._set(job_id, stage="KI prüft den fertigen Short")
+            try:
+                self.check_short(job_id, c["id"])
+            except JobError as exc:
+                self._log(job_id, f"#{c['id']}: {exc}")
         self._set(job_id, status="fertig", stage="Fertig – Clips prüfen und freigeben", progress=1.0)

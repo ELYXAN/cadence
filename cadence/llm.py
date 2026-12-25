@@ -1,4 +1,4 @@
-"""Umschaltbare KI-Anbindung: Claude Code (Claude-Abo), Codex (ChatGPT-Abo) oder OpenAI API.
+"""Umschaltbare KI-Anbindung: Claude Code (Claude-Abo) oder Codex (ChatGPT-Abo). Bezahlte APIs nutzt Cadence dafür nicht.
 
 Welches Abo gilt, steht unter Einstellungen → KI (`provider()`); "abo" als Backend meint genau das.
 
@@ -151,29 +151,10 @@ def ask_codex(prompt: str, schema: dict, model: str | None = None, timeout: int 
     return _drop_null(_extract_json(text))
 
 
-# ---------------------------------------------------------------- OpenAI API
-
-def ask_openai(prompt: str, schema: dict, model: str | None = None) -> dict:
-    """OpenAI API mit strukturierter Ausgabe. Braucht OPENAI_API_KEY."""
-    from openai import OpenAI
-
-    if not os.environ.get("OPENAI_API_KEY"):
-        raise LLMError("OPENAI_API_KEY ist nicht gesetzt.")
-    model = model or os.environ.get("CF_OPENAI_MODEL", "gpt-5")
-    client = OpenAI()
-    resp = client.chat.completions.create(
-        model=model,
-        messages=[{"role": "user", "content": prompt}],
-        response_format={"type": "json_schema",
-                         "json_schema": {"name": "result", "schema": schema, "strict": True}},
-    )
-    return _extract_json(resp.choices[0].message.content or "")
-
-
 # ---------------------------------------------------------------- Auswahl
 
-BACKENDS = {"claude": ask_claude_code, "codex": ask_codex, "openai": ask_openai}
-NAMES = {"claude": "Claude", "codex": "ChatGPT", "openai": "OpenAI API"}
+BACKENDS = {"claude": ask_claude_code, "codex": ask_codex}
+NAMES = {"claude": "Claude", "codex": "ChatGPT"}
 
 
 def installed(name: str) -> bool:
@@ -192,8 +173,8 @@ def provider() -> str:
 
 
 def resolve(backend: str) -> str:
-    """Abo-Jobs folgen immer der Einstellung, auch ältere, in denen noch "claude" steht."""
-    return provider() if backend in ("abo", "claude", "codex") else backend
+    """Alle Jobs folgen der Einstellung, auch ältere, in denen noch "claude" oder "openai" steht."""
+    return provider()
 
 
 def ask(backend: str, prompt: str, schema: dict, model: str | None = None) -> dict:

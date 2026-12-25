@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, Film, ImagePlus, Loader2, Pause, Play, Redo2, SkipBack, StepBack, StepForward, Trash2, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut } from "lucide-react";
+import { Check, Film, ImagePlus, Loader2, Pause, Play, Redo2, Scissors, SkipBack, StepBack, StepForward, Trash2, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut } from "lucide-react";
 import { mix, place, state } from "../subMotion.js";
-import { applyChange } from "../timeline.js";
+import { applyChange, cutId, findCut } from "../timeline.js";
+import SchnittLupe from "./SchnittLupe.jsx";
 import { Box, cropColor, snapper } from "./Masks.jsx";
 import Timeline, { clock } from "./Timeline.jsx";
 
@@ -180,9 +181,22 @@ function drawSubs(ctx, S, t, y) {
 
 // ---------------------------------------------------------------- Komponente
 
+/** Einblendung zeichnen, gleiche Regeln wie einblendung.frames im Backend: aufploppen, hochzählen, verschwinden. */
+function drawOverlay(ctx, x, time, { rein, raus, zaehlen }, imgs) {
+  const n = Math.floor((time - x.t0) * 60 + 0.01), left = Math.ceil((x.t1 - time) * 60 - 0.01);
+  const img = imgs[x.srcs[Math.min(Math.floor(n / zaehlen), x.srcs.length - 1)]];
+  if (!img) return;
+  const [z, alpha] = left <= raus.length ? raus[raus.length - left] : rein[Math.min(n, rein.length - 1)];
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate((x.x + x.w / 2) * K, (x.y + x.h / 2) * K);
+  ctx.drawImage(img, (-x.w * z * K) / 2, (-x.h * z * K) / 2, x.w * z * K, x.h * z * K);
+  ctx.restore();
+}
+
 /** `dock`: Element unter der Vorschau, in dem Bedienleiste und Zeitleiste liegen. `sel`: gewähltes Element {kind, id}.
  *  `onChange(change)`: Ergebnis eines Ziehens (siehe timeline.js applyChange, dazu kind "box"). `timeRef.current` = aktuelle Zeit. */
-export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialTime = 0, timeRef, dock, sel, setSel, locked, busy, onChange, onOpen, onRemove, onAddImage, onAddFootage, onUndo, onRedo, canUndo, canRedo, onEditLine, edit, md, source, onTextFrame, children }) {
+export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialTime = 0, timeRef, dock, sel, setSel, locked, busy, clip, onCut, onSplit, onChange, onOpen, onRemove, onAddImage, onAddFootage, onUndo, onRedo, canUndo, canRedo, onEditLine, edit, md, source, onTextFrame, children }) {
   const canvas = useRef(null);
   const videos = useRef([]);
   const frame = useRef(null); // letztes fertig geladenes Quellbild
@@ -211,8 +225,8 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
   const imageUrls = useMemo(() => [
     mask?.background?.type === "image" ? maskUrl(mask.background.image) : null,
     ...(mask?.layers || []).filter((l) => l.type === "image").map((l) => maskUrl(l.file)),
-    data?.caption?.src,
-  ].filter(Boolean), [mask, look.mask_dir, data?.caption?.src]); // eslint-disable-line react-hooks/exhaustive-deps
+    data?.caption?.src, ...(data?.texts || []).flatMap((x) => x.srcs),
+  ].filter(Boolean), [mask, look.mask_dir, data?.caption?.src, data?.texts]); // eslint-disable-line react-hooks/exhaustive-deps
   const imgs = useImages(imageUrls);
 
   const vids = () => videos.current;
@@ -424,7 +438,8 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
     }
     if (vw && mask) {
       const zoomed = piece?.zooms?.some(([a, b]) => time >= a && time < b);
-      if (zoomed) {
+      const areas = data.zoom?.areas || []; // Facecam-Felder; leer = ganzes Bild
+      if (zoomed && !areas.length) {
         const z = 1 + (data.zoom?.staerke || 8) / 100;
         ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2);
       }
@@ -446,6 +461,10 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
           if (sw / sh > ta) { cw = sh * ta; cx = sx + (sw - cw) / 2; } else { chh = sw / ta; cy = sy + (sh - chh) / 2; }
           ctx.drawImage(v, cx, cy, cw, chh, dx, dy, dw, dh);
         }
+      }
+      if (zoomed) for (const a of areas) { // wie render._zoom_filter: Feld vergrößert an dieselbe Stelle zurücklegen
+        const z = 1 + (data.zoom.staerke || 8) / 100, [ax, ay, aw, ah] = a.map((n) => n * K), [px, py] = data.zoom.anchor;
+        ctx.drawImage(ctx.canvas, ax + aw * (1 - 1 / z) * px, ay + ah * (1 - 1 / z) * py, aw / z, ah / z, ax, ay, aw, ah);
       }
     }
     ctx.restore();
@@ -500,6 +519,8 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
       ctx.fillStyle = sub.highlight || "#FFE500";
       ctx.fillRect(0, H - 14 * K, W * Math.min(1, time / Math.max(total, 0.01)), 14 * K);
     }
+    // Einblendungen aus dem KI-Feinschnitt: fertige Bilder, Animation nach derselben Kurve wie im Render (cadence/einblendung.py)
+    for (const x of view.texts || []) if (time >= x.t0 && time < x.t1) drawOverlay(ctx, x, time, data.plopp, imgs);
     // Caption: fertiges Bild vom Backend (cadence/caption.py), dasselbe wie im Render
     const cap = view.caption;
     if (cap && imgs[cap.src] && time >= cap.from && time < cap.until) {
@@ -527,12 +548,14 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
     const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
     const c = view?.caption;
     if (c && now >= c.from && now < c.until && Math.abs(x * 1080 - 540) < c.w / 2 && y * 1920 > c.y && y * 1920 < c.y + c.h) return { kind: "caption" };
+    const n = (view?.texts || []).find((o) => now >= o.t0 && now < o.t1 && x * 1080 > o.x && x * 1080 < o.x + o.w && y * 1920 > o.y && y * 1920 < o.y + o.h);
+    if (n) return { kind: "text", id: n.id };
     const b = [...(view?.broll || [])].reverse().find(({ t0, t1, box }) => now >= t0 && now < t1 && x >= box[0] && x <= box[0] + box[2] && y >= box[1] && y <= box[1] + box[3]);
     return b && b.box[2] * b.box[3] < 0.9 ? { kind: "broll", id: b.id } : null;
   };
   const click = (e) => {
     if (line) return setLine(null);
-    const item = itemAt(e), words = item?.kind === "caption" ? null : lineAt(e);
+    const item = itemAt(e), words = item?.kind === "caption" || item?.kind === "text" ? null : lineAt(e);
     if (words) { pause(); return setLine(words); }
     if (item) { pause(); return setSel(item); }
     if (sel) { setSel(null); if (!playing) return undefined; } // erster Klick daneben hebt nur die Auswahl auf
@@ -553,6 +576,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
     live: setLive,
     commit: (c) => { setLive(null); if (c) onChange?.(c); },
     open: (b) => { if (b.t0 != null && (st.current.t < b.t0 || st.current.t >= b.t1)) seek(b.t0 + Math.min(0.25, (b.t1 - b.t0) / 2)); onOpen?.(b); },
+    openCut: (c) => { if (!c) return; pause(); seek(c.rand === "ende" ? Math.max(0, total - 0.05) : c.o); setSel?.({ kind: "cut", id: cutId(c) }); },
     editLine: (l) => { if (!onEditLine) return; pause(); seek(l.t0 + 0.02); setLine(l.words); },
     sourceDuration: (id) => { const d = brollRefs.current[id]?.duration; return Number.isFinite(d) ? d : Infinity; },
   };
@@ -585,6 +609,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
       if (k === "arrowup" || k === "arrowdown") return run(() => jump(k === "arrowup" ? -1 : 1));
       if (k === "home" || k === "end") return run(() => seek(k === "home" ? 0 : dur));
       if ((k === "delete" || k === "backspace") && sel && !locked) return run(() => onRemove?.(sel));
+      if (k === "s" && !locked) return run(() => { pause(); onSplit?.(st.current.t); });
       if (k === "escape" && sel) return run(() => setSel(null));
       if (k === "+" || k === "-") return run(() => zoomer.current?.(k === "+" ? 1.4 : 1 / 1.4));
       return undefined;
@@ -593,6 +618,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  const cut = sel?.kind === "cut" ? findCut(view?.cuts, sel.id) : null;
   const chosen = sel?.kind === "broll" ? view?.broll.find((b) => b.id === sel.id) : null;
   const lastBox = useRef(null);
   const capShown = view?.caption && t >= view.caption.from && t < view.caption.until;
@@ -615,6 +641,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
         <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { if (e.target.files[0]) onAddImage?.(e.target.files[0], st.current.t); e.target.value = ""; }} />
       </div>
       <div className="tl-group">
+        <button className="icon-btn" disabled={locked || t >= total} onClick={() => { pause(); onSplit?.(st.current.t); }} title="Hier schneiden (S)"><Scissors size={15} /></button>
         <button className="icon-btn" disabled={!canUndo || locked} onClick={onUndo} title="Rückgängig (Strg+Z)"><Undo2 size={15} /></button>
         <button className="icon-btn" disabled={!canRedo || locked} onClick={onRedo} title="Wiederholen (Strg+Umschalt+Z)"><Redo2 size={15} /></button>
         <button className="icon-btn" disabled={!sel || locked} onClick={() => onRemove?.(sel)} title="Gewähltes Element entfernen (Entf)"><Trash2 size={15} /></button>
@@ -632,7 +659,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
       <div className={`lp-stage ${over ? "drop" : ""}`} ref={stage} {...drop}>
         <canvas ref={canvas} width={W} height={H} className="lp-canvas" onClick={click}
           onMouseMove={(e) => {
-            const item = itemAt(e), on = item?.kind !== "caption" && !!lineAt(e);
+            const item = itemAt(e), on = item?.kind !== "caption" && item?.kind !== "text" && !!lineAt(e);
             e.currentTarget.style.cursor = on ? "text" : item ? "move" : "";
             e.currentTarget.title = on ? "Klicken, um den Untertitel zu ändern" : item ? "Klicken, um es zu verschieben" : "";
           }} />
@@ -678,6 +705,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
       {dock && view && dur > 0 && createPortal(
         <div className={`tl-dock ${over ? "drop" : ""}`} {...drop}>
           {bar}
+          {cut && <SchnittLupe key={sel.id === cut.rand ? sel.id : "schnitt"} jobId={jobId} clip={clip} cut={cut} fps={data.fps || 30} locked={locked} onCue={(x, run) => { pause(); seek(x); if (run) play(); }} onSave={onCut} onRestore={() => onRemove?.(sel)} onClose={() => setSel(null)} />}
           <Timeline data={view} dur={dur} lines={subs?.lines} sel={sel} locked={locked} cb={cb} head={head} zoomer={zoomer} />
         </div>, dock)}
       {children}

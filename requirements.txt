@@ -2,7 +2,6 @@ faster-whisper>=1.2
 av<18                    # faster-whisper 1.2 läuft nicht mit neueren Versionen
 opencv-python>=4.10,<5
 numpy>=2.0
-openai>=1.50
 nvidia-cublas-cu12
 nvidia-cudnn-cu12>=9,<10
 fastapi>=0.115

@@ -111,4 +111,13 @@
 - 2026-12-25 | ChatGPT-Abo als Alternative zu Claude (Einstellungen → KI, über Codex, `llm.ask_codex`); die Einstellung gilt für alle KI-Aufgaben. Mit echtem Codex 0.180 gegen nachgebauten Server getestet; echte Anmeldung, Qualität der Clip-Auswahl und Einrichtung unter Windows noch offen.
 - 2026-12-25 | Vorschau hing in Firefox bei mehreren offenen Tabs: Firefox hält Videoabrufe offen und erlaubt nur 6 Verbindungen. Videos gehen jetzt in 256-KB-Stücken raus (`MediaInPieces` in `api.py`; mit 4 MB hing es weiter).
 - 2026-12-25 | Installer ohne NVIDIA-Bibliotheken: `gpu.py` lädt sie bei Bedarf nach (Übersicht, Einstellungen → Grafikkarte), ffmpeg „essentials“ statt „full“.
+- 2026-12-25 | Clip-Suche nach Mindestwertung statt Anzahl (Wunsch des Users: keine erzwungenen Clips). Feste Skala; an der Trophy-Hour-Folge zweimal geprüft: 20 Kandidaten von 35 bis 74, beide Male dieselben zwei über 70, der Rest höchstens 64. Deshalb Standard 70 statt 75.
+- 2026-12-25 | Einführung beim ersten Start, „Erste Schritte“ auf der Übersicht, Hinweis im Clip-Studio.
+- 2026-12-25 | Gemalte KI-Bilder und Emoji-Sticker als Einblendung ausprobiert und verworfen (passten nicht): nur Zahlen, Kommentare und Zooms.
+- 2026-12-25 | Einblendungen neu: große, hochzählende Zahlen und Kommentare mit Animation, im Takt von rund 3 s, höchstens 4 s ohne Ereignis.
+- 2026-12-25 | Zooms vergrößern nur noch die Facecam statt des ganzen Shorts, sofern das Layout eine hat.
+- 2026-12-25 | Fehler behoben: Die Überblendung nach dem Einstieg verschluckte bis zu 0,35 s Ton am Clipanfang (Vorschau und Render). Einstieg jetzt in der Schnitt-Lupe einstellbar.
+- 2026-12-25 | Schnitt-Lupe: jeden Schnitt bildgenau nachstellen, aufheben oder selbst setzen (`handschnitt.py`, `SchnittLupe.jsx`).
+- 2026-12-25 | KI-Feinschnitt für Shorts samt Endkontrolle nach dem Rendern (`feinschnitt.py`, `KiFeinschnitt.jsx`), mit Claude und ChatGPT an drei Podcast-Clips getestet. Soundeffekte auf Wunsch des Users vorerst weggelassen. Offen: Bilder schon bei der Clip-Suche nutzen.
+- 2026-12-25 | ChatGPT-Abo mit echter Anmeldung getestet (Linux): Clip-Suche, Caption/Titel, B-Roll, Untertitel, Skript, Bilder, Rendern. Bewertet großzügiger als Claude (Trophy-Hour-Folge: 5 statt 2 Clips ab 70). OpenAI API auf Wunsch des Users entfernt, es zählt nur das Abo.
 - 2026-12-25 | Version 0.5.0: Twitch-Import, Updates aus der App, ChatGPT-Abo, Socials-Hinweis, farbige Zeitleiste.

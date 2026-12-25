@@ -155,7 +155,7 @@ export default function ProjectView({ projectId, query = {} }) {
 
       {script && !running && <NextStep p={p} dirty={dirty} onBuild={() => buildPreview(p, act)} />}
 
-      {p.output && <OutputCard p={p} onShorts={(layout) => act(async () => { const j = await api.shortsFromProject(projectId, layout, 6); go(`/job/${encodeURIComponent(j.id)}`); }, "Shorts-Job gestartet")} />}
+      {p.output && <OutputCard p={p} onShorts={(layout) => act(async () => { const j = await api.shortsFromProject(projectId, layout); go(`/job/${encodeURIComponent(j.id)}`); }, "Shorts-Job gestartet")} />}
 
       {!script ? (
         <div className="empty"><Loader2 size={26} className="spin" /><div>Die KI schreibt das Skript …</div></div>

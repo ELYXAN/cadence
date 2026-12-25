@@ -19,7 +19,7 @@ CLIP_SCHEMA = {
                 "properties": {
                     "start": {"type": "number", "description": "Startzeit in Sekunden"},
                     "end": {"type": "number", "description": "Endzeit in Sekunden"},
-                    "score": {"type": "integer", "description": "Viral-Potenzial 1-100"},
+                    "score": {"type": "integer", "description": "Wertung 0-100 nach der festen Skala"},
                     "title": {"type": "string", "description": "Kurzer, neugierig machender Titel (max. 70 Zeichen)"},
                     "hook": {"type": "string", "description": "Der erste Satz, der sofort fesselt"},
                     "reason": {"type": "string", "description": "Warum diese Stelle funktioniert"},
@@ -35,11 +35,24 @@ CLIP_SCHEMA = {
     },
 }
 
+# Feste Skala statt „besser als die anderen“: Sonst bekäme auch in einem schwachen Video immer etwas eine hohe Wertung
+SCALE = """Wertung (score, 0-100) – fester Maßstab, in jedem Video gleich:
+- 90-100: außergewöhnlich. Stoppt den Daumen sofort, starke Pointe oder Emotion, wird geteilt und kommentiert. Sehr selten.
+- 75-89: stark. Klarer Hook in den ersten Sekunden, ohne Vorwissen verständlich, trägt bis zum Ende. Würdest du ohne Zögern posten.
+- 60-74: brauchbar, aber mit einer spürbaren Schwäche (Hook zäh, Mitte hängt, Pointe schwach oder Kontext nötig).
+- 40-59: durchschnittliches Gespräch, die meisten wischen weiter.
+- unter 40: kein Short.
+Sei streng und ehrlich. Viele Videos haben nur ein oder zwei Stellen ab 75, manche keine einzige. Das ist ein richtiges Ergebnis."""
+
 PROMPT = """Du bist ein erfahrener Short-Form-Editor für deutschsprachige YouTube Shorts und TikToks.
 Inhaltstyp: {content_type}.
 
 Unten steht das Transkript eines langen Videos mit Zeitstempeln in Sekunden ([start-end] Text).
-Finde die {count} besten Stellen, die als eigenständige Shorts funktionieren.
+Finde die Stellen, die als eigenständige Shorts funktionieren, und bewerte jede.
+
+{scale}
+- Es gibt keine Wunschzahl: Qualität entscheidet, nicht Menge. Nichts strecken oder schönreden, um mehr Clips zu liefern.
+- Stellen unter 40 weglassen. Findest du nichts, gib eine leere Liste zurück. Höchstens {limit} Stellen (Obergrenze, kein Ziel).
 
 Regeln:
 - Länge je Clip {min_s:.0f}-{max_s:.0f} Sekunden, ideal 30-60 Sekunden.
@@ -132,26 +145,27 @@ PART_SEC = 20 * 60         # Länge eines Abschnitts
 PART_OVERLAP = 90          # Überlappung, damit Clips an Abschnittsgrenzen nicht verloren gehen
 PARALLEL = 3               # gleichzeitige KI-Aufrufe
 
-SELECT_SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": ["auswahl"],
-    "properties": {"auswahl": {"type": "array", "items": {
-        "type": "object", "additionalProperties": False, "required": ["id", "score"],
-        "properties": {"id": {"type": "integer"}, "score": {"type": "integer", "description": "Viral-Potenzial 1-100 im Vergleich aller Kandidaten"}},
+RATE_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["bewertungen"],
+    "properties": {"bewertungen": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False, "required": ["id", "score", "doppelt"],
+        "properties": {"id": {"type": "integer"}, "score": {"type": "integer", "description": "Wertung 0-100 nach der festen Skala"},
+                       "doppelt": {"type": "boolean", "description": "true, wenn ein anderer, besserer Kandidat fast denselben Inhalt hat"}},
     }}},
 }
 
-SELECT_PROMPT = """Du bist ein erfahrener Short-Form-Editor für deutschsprachige YouTube Shorts und TikToks.
-Aus einem {minutes:.0f}-minütigen Video wurden abschnittsweise Kandidaten für Shorts gesucht (jeder Abschnitt
-wurde vollständig gelesen). Wähle jetzt aus ALLEN Kandidaten die {count} besten Shorts aus.
+RATE_PROMPT = """Du bist ein erfahrener und strenger Short-Form-Editor für deutschsprachige YouTube Shorts und TikToks.
+Aus einem {minutes:.0f}-minütigen Video wurden abschnittsweise Kandidaten für Shorts gesucht. Bewerte JEDEN Kandidaten neu.
 
-- Maßstab: Funktioniert der Clip ohne Vorwissen, hält er bis zum Ende, löst er Reaktionen aus?
-- Bewerte jeden Kandidaten im Vergleich zu allen anderen neu (score 1-100).
-- Keine zwei Clips mit fast gleichem Inhalt. Bei gleich guten Kandidaten lieber über das Video verteilen.
+{scale}
+- Maßstab ist alles, was Zuschauer in ihrem Feed sehen, nicht die anderen Kandidaten hier.
+- Lies den Text so, als kennst du weder Kanal noch Video. Titel und Hook können mehr versprechen, als der Text hält.
+- Haben mehrere Kandidaten fast denselben Inhalt: beim besten doppelt=false, bei den anderen doppelt=true.
 {style_rules}
 Kandidaten:
 {candidates}
 
-Gib die {count} besten als Liste (id, score) zurück, bester zuerst."""
+Gib für jeden Kandidaten id, score und doppelt zurück."""
 
 
 def _slice(transcript: dict, audio: dict | None, a: float, b: float) -> tuple[dict, dict | None]:
@@ -163,60 +177,69 @@ def _slice(transcript: dict, audio: dict | None, a: float, b: float) -> tuple[di
     return tr, aud
 
 
-def _search_long(transcript, audio, count, duration, ask, backend, model, style_rules, log) -> list[dict]:
-    """Jeden Abschnitt vollständig durchsuchen, dann aus allen Kandidaten die besten wählen."""
+def _limit(seconds: float) -> int:
+    """Obergrenze der Kandidaten je KI-Aufruf (etwa einer je 2 Minuten), damit Antworten nicht ausufern."""
+    return max(3, min(12, round(seconds / 120)))
+
+
+def _search_long(transcript, audio, duration, ask, backend, model, style_rules, log) -> list[dict]:
+    """Jeden Abschnitt vollständig durchsuchen, dann alle Kandidaten mit demselben Maßstab bewerten."""
     from concurrent.futures import ThreadPoolExecutor
 
     n_parts = max(2, round(duration / PART_SEC))
     step = duration / n_parts
-    per_part = max(3, -(-count * 2 // n_parts))  # aufgerundet: insgesamt ca. doppelt so viele Kandidaten wie gebraucht
     ranges = [(max(0.0, i * step - PART_OVERLAP), min(duration, (i + 1) * step + PART_OVERLAP)) for i in range(n_parts)]
-    log(f"Langes Video ({duration / 60:.0f} min): suche in {n_parts} Abschnitten je {per_part} Kandidaten …")
+    log(f"Langes Video ({duration / 60:.0f} min): suche in {n_parts} Abschnitten …")
 
     def one(i_rng):
         i, (a, b) = i_rng
         tr, aud = _slice(transcript, audio, a, b)
         note = (f"(Hinweis: Dies ist Abschnitt {i + 1} von {n_parts} des Videos, Minute {a / 60:.0f}–{b / 60:.0f}. "
-                f"Suche die besten Stellen in DIESEM Abschnitt; Zeiten bleiben die Zeiten des ganzen Videos.)\n")
-        found = ask(tr, aud, per_part, note)
+                f"Suche nur in DIESEM Abschnitt; Zeiten bleiben die Zeiten des ganzen Videos.)\n")
+        found = ask(tr, aud, b - a, note)
         log(f"  Abschnitt {i + 1}/{n_parts} (Min. {a / 60:.0f}–{b / 60:.0f}): {len(found)} Kandidaten")
-        return [dict(c, abschnitt=i + 1) for c in found if a - 5 <= float(c.get("start", -1)) <= b + 5]
+        return [c for c in found if a - 5 <= float(c.get("start", -1)) <= b + 5]
 
     with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
         cands = [c for part in pool.map(one, enumerate(ranges)) for c in part]
     # Doppelte aus den Überlappungen entfernen (bessere Bewertung gewinnt)
-    cands.sort(key=lambda c: -int(c.get("score", 0)))
+    cands.sort(key=_score, reverse=True)
     unique = []
     for c in cands:
         if not any(float(c["start"]) < float(o["end"]) and float(o["start"]) < float(c["end"]) for o in unique):
             unique.append(c)
-    if len(unique) <= count:
+    if len(unique) < 2:
         return unique
     words = all_words(transcript)
     lines = []
     for i, c in enumerate(unique):
         text = " ".join(w["word"].strip() for w in words if c["start"] <= w["start"] <= c["end"])
-        text = " ".join(text.split()[:70])
-        lines.append(f"[{i}] Minute {float(c['start']) / 60:.1f}, {float(c['end']) - float(c['start']):.0f} s, "
-                     f"Abschnitt-Score {c.get('score')}\n    Titel: {c.get('title')}\n    Hook: {c.get('hook')}\n"
-                     f"    Warum: {c.get('reason')}\n    Text: {text} …")
-    log(f"Schlussrunde: {len(unique)} Kandidaten aus dem ganzen Video, wähle die besten {count} …")
-    sel = llm.ask(backend, SELECT_PROMPT.format(minutes=duration / 60, count=count, style_rules=style_rules,
-                                                candidates="\n".join(lines)), SELECT_SCHEMA, model=model)
-    chosen, seen = [], set()
-    for item in sel.get("auswahl", []):
-        i = item.get("id")
-        if isinstance(i, int) and 0 <= i < len(unique) and i not in seen:
-            seen.add(i)
-            chosen.append(dict(unique[i], score=int(item.get("score") or unique[i].get("score", 0))))
-    # Reserve: falls Clips später wegen Länge/Überschneidung wegfallen, rücken die nächstbesten nach
-    rest = [c for i, c in enumerate(unique) if i not in seen]
-    return chosen + rest
+        lines.append(f"[{i}] Minute {float(c['start']) / 60:.1f}, {float(c['end']) - float(c['start']):.0f} s\n"
+                     f"    Titel: {c.get('title')}\n    Hook: {c.get('hook')}\n    Text: {' '.join(text.split()[:200])}")
+    log(f"Schlussrunde: {len(unique)} Kandidaten aus dem ganzen Video werden mit demselben Maßstab bewertet …")
+    rated = llm.ask(backend, RATE_PROMPT.format(minutes=duration / 60, scale=SCALE, style_rules=style_rules,
+                                                candidates="\n".join(lines)), RATE_SCHEMA, model=model)
+    by_id = {r["id"]: r for r in rated.get("bewertungen", []) if isinstance(r.get("id"), int)}
+    out = []
+    for i, c in enumerate(unique):
+        r = by_id.get(i)
+        if r and r.get("doppelt"):
+            log(f"  verworfen (gleicher Inhalt wie ein besserer Clip): {c.get('title')}")
+            continue
+        out.append({**c, "score": r["score"]} if r else c)
+    return out
 
 
-def find_highlights(transcript: dict, backend: str = "claude", count: int = config.DEFAULT_CLIP_COUNT,
+def _score(c: dict) -> int:
+    return max(0, min(100, int(c.get("score") or 0)))
+
+
+def find_highlights(transcript: dict, backend: str = "claude", min_score: int = config.DEFAULT_MIN_SCORE,
                     content_type: str = "Podcast / Interview", model: str | None = None, log=print,
-                    audio: dict | None = None, gaming: bool = False, style: dict | None = None) -> list[dict]:
+                    audio: dict | None = None, gaming: bool = False, style: dict | None = None) -> tuple[list[dict], list[dict]]:
+    """Gibt (Vorschläge ab min_score, brauchbare Stellen darunter) zurück, beide nach Wertung sortiert.
+
+    Die KI kennt min_score nicht, sonst würde sie Wertungen knapp darüber vergeben."""
     min_s, max_s = styles.clip_length(style) or (config.MIN_CLIP_SEC, config.MAX_CLIP_SEC)
     style_rules = styles.prompt_block(style, "shorts")
     if style:
@@ -224,25 +247,29 @@ def find_highlights(transcript: dict, backend: str = "claude", count: int = conf
     words = all_words(transcript)
     duration = float(transcript.get("duration") or (words[-1]["end"] if words else 0))
 
-    def ask(tr: dict, aud: dict | None, n: int, note: str = "") -> list[dict]:
+    if not words:
+        log("Im Video wird nicht gesprochen, deshalb gibt es keine Vorschläge.")
+        return [], []
+
+    def ask(tr: dict, aud: dict | None, seconds: float, note: str = "") -> list[dict]:
         rules = AUDIO_RULES.format(focus=FOCUS["gaming" if gaming else "default"], top=format_top(aud)) if aud else ""
-        prompt = PROMPT.format(content_type=content_type, count=n, min_s=min_s, max_s=max_s,
+        prompt = PROMPT.format(content_type=content_type, scale=SCALE, limit=_limit(seconds), min_s=min_s, max_s=max_s,
                                transcript=note + format_transcript(tr, aud), audio_rules=rules,
                                style_rules=style_rules, caption_rules=caption.RULES)
         return llm.ask(backend, prompt, CLIP_SCHEMA, model=model).get("clips", [])
 
     if duration <= LONG_VIDEO_SEC:
         log(f"Suche die besten Stellen mit {llm.NAMES.get(llm.resolve(backend), backend)} …")
-        ordered = sorted(ask(transcript, audio, count), key=lambda c: -int(c.get("score", 0)))
+        ordered = ask(transcript, audio, duration)
     else:
-        ordered = _search_long(transcript, audio, count, duration, ask, backend, model, style_rules, log)
+        ordered = _search_long(transcript, audio, duration, ask, backend, model, style_rules, log)
+
+    ordered = sorted(({**c, "score": _score(c)} for c in ordered), key=_score, reverse=True)
 
     from . import lernen
     rules = [r["id"] for r in lernen.active_rules() if r["bereich"] not in lernen.MANUELL and not r.get("test")]
     clips: list[dict] = []
     for raw in ordered:
-        if len(clips) >= count:
-            break
         c = snap_to_words(dict(raw), words, duration)
         length = c["end"] - c["start"]
         if length < min_s * 0.75 or length > max_s * 1.2:
@@ -266,7 +293,6 @@ def find_highlights(transcript: dict, backend: str = "claude", count: int = conf
                 c["teaser"] = {"start": t["start"], "end": t["end"]}
         c.pop("teaser_start", None)
         c.pop("teaser_end", None)
-        c.pop("abschnitt", None)
         c["emphasis"] = [e.strip() for e in c.get("emphasis", []) if e.strip()][:10]
         ton = audio_features.clip_energy(audio, c["start"], c["end"])
         if ton:
@@ -274,5 +300,8 @@ def find_highlights(transcript: dict, backend: str = "claude", count: int = conf
         clips.append(c)
     for i, c in enumerate(clips, 1):
         c["id"] = i
-    log(f"{len(clips)} Clips vorgeschlagen.")
-    return clips
+    good = [c for c in clips if c["score"] >= min_score]
+    rest = clips[len(good):]
+    log(f"{len(good)} {'Clip' if len(good) == 1 else 'Clips'} mit Wertung {min_score} oder höher"
+        + (f", {len(rest)} darunter (beste {rest[0]['score']})." if rest else "."))
+    return good, rest

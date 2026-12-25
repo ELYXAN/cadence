@@ -25,7 +25,7 @@ OUT_W, OUT_H = 1080, 1920
 # Standardwerte (später im Dashboard änderbar)
 DEFAULT_WHISPER_MODEL = os.environ.get("CF_WHISPER_MODEL", "large-v3-turbo")
 DEFAULT_LANGUAGE = "de"
-DEFAULT_CLIP_COUNT = 8
+DEFAULT_MIN_SCORE = 70     # nur Clips ab dieser KI-Wertung vorschlagen (Skala: highlights.SCALE)
 MIN_CLIP_SEC, MAX_CLIP_SEC = 20.0, 75.0
 
 

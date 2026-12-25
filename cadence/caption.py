@@ -225,14 +225,19 @@ def build(clip: dict, cfg: dict | None, total: float) -> dict | None:
     return {"img": img, "scale": scale, "x": x, "y": y, "from": round(start, 3), "until": round(until, 3)}
 
 
+def data_url(img) -> str:
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
 def for_preview(clip: dict, cfg: dict | None, total: float, sub_y: float | None) -> dict | None:
     c = build(clip, cfg, total)
     if not c:
         return None
-    img, buf = c["img"], io.BytesIO()
-    img.save(buf, "PNG")
+    img = c["img"]
     overlap = sub_y is not None and c["y"] - 70 < sub_y * OUT_H < c["y"] + img.height + 70
-    return {"src": "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode(), "x": c["x"], "y": c["y"],
+    return {"src": data_url(img), "x": c["x"], "y": c["y"],
             "w": img.width, "h": img.height, "from": c["from"], "until": c["until"], "scale": c["scale"], "ueber_untertiteln": bool(overlap)}
 
 
