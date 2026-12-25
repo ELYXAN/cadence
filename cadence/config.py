@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from functools import lru_cache
@@ -31,7 +32,7 @@ MIN_CLIP_SEC, MAX_CLIP_SEC = 20.0, 75.0
 
 def _first_existing(candidates: list[Path]) -> str | None:
     for c in candidates:
-        if c and Path(c).is_file():
+        if c and os.path.isfile(c):   # anders als Path.is_file nie ein Fehler, auch nicht bei gesperrten Verknüpfungen
             return str(c)
     return None
 
@@ -71,10 +72,23 @@ def claude_bin() -> str:
     raise FileNotFoundError("Claude ist auf diesem PC nicht eingerichtet. Das geht unter „Einstellungen → KI“.")
 
 
+def _codex_releases() -> list[Path]:
+    """Codex im echten Ordner von OpenAIs Installer, neueste Version zuerst. Der übliche Pfad unter Programs besteht nur aus Verknüpfungen, und denen
+    folgt Windows nicht, wenn Cadence vom Installer aus gestartet wurde (Redirection Guard, vererbt sich auf alle Unterprozesse)."""
+    root = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "packages" / "standalone" / "releases"
+    try:
+        dirs = [d for d in root.iterdir() if d.name[:1].isdigit()]
+    except OSError:
+        return []
+    dirs.sort(key=lambda d: [int(x) for x in re.findall(r"\d+", d.name.split("-")[0])], reverse=True)
+    return [d / "bin" / "codex.exe" for d in dirs]
+
+
 def codex_bin() -> str:
     """Findet Codex (OpenAI), das mit dem ChatGPT-Abo läuft."""
     found = os.environ.get("CF_CODEX") or _first_existing([
         Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe",
+        *_codex_releases(),
         Path.home() / ".local" / "bin" / "codex",
     ]) or shutil.which("codex")
     if found:

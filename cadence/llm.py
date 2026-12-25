@@ -244,7 +244,15 @@ def status() -> list[dict]:
 CODEX_WIN = ("$env:CODEX_NON_INTERACTIVE = '1'; "
              "$cadArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'Arm64' } else { 'X64' }; "
              "$cadSrc = [string](irm https://chatgpt.com/codex/install.ps1); "
-             "iex $cadSrc.Replace('[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture', \"'$cadArch'\")")
+             # Letzter Schritt sind Verknüpfungen; sperrt Windows sie, ist Codex trotzdem vollständig da (config._codex_releases)
+             "$cadHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { \"$env:USERPROFILE\\.codex\" }; "
+             "function cadCodex { $v = \"$env:LOCALAPPDATA\\Programs\\OpenAI\\Codex\\bin\\codex.exe\"; "
+             "if (Test-Path -LiteralPath $v -ErrorAction SilentlyContinue) { $v } else { "
+             "Get-ChildItem \"$cadHome\\packages\\standalone\\releases\\[0-9]*\\bin\\codex.exe\" -ErrorAction SilentlyContinue | "
+             "Sort-Object LastWriteTime | Select-Object -Last 1 -ExpandProperty FullName } }; "
+             "try { iex $cadSrc.Replace('[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture', \"'$cadArch'\") } "
+             "catch { if (-not (cadCodex)) { throw }; Write-Host 'Codex ist geladen, Cadence nutzt es direkt (ohne Verknuepfung).' }; "
+             "Set-StrictMode -Off; $ErrorActionPreference = 'Continue'")
 
 SETUP = {  # offizielle Installer; danach Anmeldung im Browser
     "claude": {"win": "irm https://claude.ai/install.ps1 | iex", "sh": "curl -fsSL https://claude.ai/install.sh | bash", "login": "auth login"},
@@ -267,7 +275,7 @@ def setup(name: str) -> dict:
     if there:
         find = f"$c = {q(config.claude_bin() if name == 'claude' else config.codex_bin())}; "
     else:
-        path = "$env:USERPROFILE\\.local\\bin\\claude.exe" if name == "claude" else "$env:LOCALAPPDATA\\Programs\\OpenAI\\Codex\\bin\\codex.exe"
+        path = "$env:USERPROFILE\\.local\\bin\\claude.exe" if name == "claude" else "$(cadCodex)"
         find = f"Write-Host '{NAMES[name]} wird installiert ...'; {s['win']}; $c = \"{path}\"; "
     script = (find + f"Write-Host 'Jetzt im Browser mit deinem {NAMES[name]}-Konto anmelden ...'; & $c {s['login']}; "
               "Write-Host ''; Write-Host 'Fertig. Dieses Fenster kannst du schliessen, weiter geht es in Cadence.'")

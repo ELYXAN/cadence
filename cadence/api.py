@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.requests import ClientDisconnect
 
-from . import __version__, accounts, config, lernen, meta, tiktok, youtube
+from . import __version__, accounts, config, lernen, livelog, meta, tiktok, youtube
 from . import llm as llm_mod
 from .jobs import JobError, JobManager
 from .posts import PostError, PostManager
@@ -75,6 +75,7 @@ class MediaInPieces:
 
 
 app.add_middleware(MediaInPieces)
+app.add_middleware(livelog.Requests)
 
 
 @app.exception_handler(HTTPException)
@@ -86,10 +87,18 @@ async def _log_http_error(request: Request, exc: HTTPException):
 
 
 @app.get("/api/log")
-def get_log(nach: int = 0):
-    from . import livelog
+def get_log(nach: int = 0, details: bool = False):
+    return livelog.since(nach, details)
 
-    return livelog.since(nach)
+
+class BrowserErrorIn(BaseModel):
+    text: str = Field(max_length=5000)
+
+
+@app.post("/api/log")
+def add_browser_error(body: BrowserErrorIn):
+    livelog.detail(f"Browser: {body.text}", "fehler")
+    return {"ok": True}
 
 
 manager: JobManager | None = None

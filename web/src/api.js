@@ -1,11 +1,13 @@
 // Kleine Hülle um die REST-API des Python-Backends.
+import { report } from "./browserlog.js";
 
 async function request(method, url, body) {
+  const slow = method === "GET" && setTimeout(() => report(`Keine Antwort seit 15 s: ${url.split("?")[0]}`), 15000);
   const res = await fetch(url, {
     method,
     headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  }).finally(() => clearTimeout(slow));
   if (res.ok && !(res.headers.get("content-type") || "").includes("json")) {
     // Server liefert die Seite statt Daten: läuft noch eine ältere Version
     throw new Error("Der laufende Server ist veraltet – bitte Cadence neu starten.");
@@ -31,7 +33,7 @@ async function uploadImage(url, file) {
 }
 
 export const api = {
-  log: (nach) => request("GET", `/api/log?nach=${nach}`),
+  log: (nach, details) => request("GET", `/api/log?nach=${nach}${details ? "&details=true" : ""}`),
   config: () => request("GET", "/api/config"),
   jobs: () => request("GET", "/api/jobs"),
   job: (id) => request("GET", `/api/jobs/${encodeURIComponent(id)}`),

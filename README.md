@@ -173,6 +173,7 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   Dazu „Erste Schritte“ auf der Übersicht und ein einmaliger Hinweis im Clip-Studio. Stand in den Einstellungen unter `app`.
 - **Live-Log** (Seitenleiste unten, `cadence/livelog.py`, `LiveLog.jsx`): Leiste am unteren Rand mit allem, was der Server ausgibt, dazu KI-Abfragen mit
   Dauer, Downloads, Posts und Fehler der Oberfläche. „Nur Probleme“ filtert, „Kopieren“ zum Weiterschicken. Nur im Speicher (letzte 2000 Einträge).
+  Schalter „Details“: Anfragen, gestartete Programme (ffmpeg) samt Fehlerausgabe, Bibliotheken, Browser-Fehler (`web/src/browserlog.js`), ohne Zugangsdaten (`livelog.redact`).
 - **Video hochladen:** ziehen oder auswählen; Cadence speichert eine Kopie in `data/uploads`. Dieselbe Datei wird wiedererkannt und nicht doppelt kopiert.
 - **Job-Ansicht:** Fortschritt live, Protokoll, alle Clips mit Vorschau. Titel, Beschreibung und
   Hashtags lassen sich direkt bearbeiten (Speichern beim Verlassen des Felds). Start und Ende

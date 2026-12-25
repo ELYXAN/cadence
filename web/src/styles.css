@@ -343,6 +343,7 @@ select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmln
 .livelog-row { display: flex; gap: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .livelog-row > span { min-width: 0; }
 .livelog-row time { flex: none; color: var(--text-3); }
+.livelog-row.detail { color: var(--text-3); }
 .livelog-row.fehler { color: #f87171; }
 .livelog-row.warnung { color: var(--warn); }
 .livelog-src { display: inline-block; max-width: 220px; margin-right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; color: var(--text-3); }
