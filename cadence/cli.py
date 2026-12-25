@@ -47,8 +47,8 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("video", type=Path)
     v.add_argument("--layout", default="face", choices=["face", "gaming", "center", "fit"],
                    help="face = Podcast/Interview, gaming = Facecam oben + Spiel unten")
-    v.add_argument("--backend", default="claude", choices=["claude", "openai"],
-                   help="claude = Claude Code mit deinem Abo, openai = OpenAI API (OPENAI_API_KEY)")
+    v.add_argument("--backend", default="abo", choices=["abo", "claude", "openai"],
+                   help="abo (früher claude) = Claude- oder ChatGPT-Abo laut Einstellungen → KI, openai = OpenAI API (OPENAI_API_KEY)")
     v.add_argument("--anzahl", type=int, default=config.DEFAULT_CLIP_COUNT, help="Wie viele Clips vorschlagen")
     v.add_argument("--whisper", default=config.DEFAULT_WHISPER_MODEL, help="Whisper-Modell")
     v.add_argument("--modell", default=None, help="KI-Modell, z. B. opus/sonnet bzw. ein OpenAI-Modell")

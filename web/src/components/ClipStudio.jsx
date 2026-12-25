@@ -16,7 +16,7 @@ import LivePreview from "./LivePreview.jsx";
 import Scope, { FrameHint } from "./Scope.jsx";
 import { LayoutStep, SourceStage, useMaskDraft } from "./MaskStudio.jsx";
 import PublishDialog from "./PublishDialog.jsx";
-import { ANIMATIONS } from "./ShortsSettings.jsx";
+import { ANIMATIONS, SocialFields } from "./ShortsSettings.jsx";
 import SourcePreview from "./SourcePreview.jsx";
 import { thumbUrl } from "./Sidebar.jsx";
 import { ClipBadge, EnergyMeter, PlatformIcon, PostBadge, Progress, isRunning } from "./Status.jsx";
@@ -490,7 +490,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
                 saveItems={saveBroll} onAddImage={addImage} onAddFootage={addFootage} sel={sel} setSel={setSel} />
             )}
 
-            {step === "feinschliff" && pv && <FinishStep pv={pv} clip={clip} saveLook={saveLook} scope={optScope} setScope={setOptScope} />}
+            {step === "feinschliff" && pv && <FinishStep pv={pv} clip={clip} saveLook={saveLook} scope={optScope} setScope={setOptScope} refresh={() => setRev((n) => n + 1)} />}
 
             {step === "posten" && (
               <>
@@ -656,7 +656,7 @@ function SubtitleLook({ pv, saveLook, scope, setScope }) {
 
 // ---------------------------------------------------------------- Schritt 5: Feinschliff
 
-function FinishStep({ pv, clip, saveLook, scope, setScope }) {
+function FinishStep({ pv, clip, saveLook, scope, setScope, refresh }) {
   const own = [...(pv.scopes?.cut || []), ...(pv.scopes?.opts || [])];
   const { cut, opts } = pv.look;
   const level = opts.jumpcuts ? cut.jumpcuts : "aus";
@@ -717,7 +717,30 @@ function FinishStep({ pv, clip, saveLook, scope, setScope }) {
           {(!!opts.socials_seconds || opts.socials_start != null) && <button className="btn sm ghost" onClick={() => saveLook(scope, "opts", { socials_seconds: 0, socials_start: null })}><Undo2 size={13} />Automatisch</button>}
         </div>
       )}
-      {opts.socials && !pv.socials && <p className="muted small warn-text">Noch keine Kanäle eingetragen – deshalb erscheint nichts.</p>}
+      {opts.socials && <SocialNames missing={!pv.socials} refresh={refresh} />}
+    </>
+  );
+}
+
+/** Kanalnamen direkt im Studio eintragen. Ohne Namen blenden Vorschau und Render nichts ein. */
+function SocialNames({ missing, refresh }) {
+  const [saved, setSaved] = useState(null);
+  const [open, setOpen] = useState(missing); // bleibt offen, wenn der erste Name gespeichert ist
+  useEffect(() => { if (missing) setOpen(true); }, [missing]);
+  useEffect(() => { api.accounts().then((d) => setSaved(d.settings.shorts.socials)).catch((e) => toast(e.message, "bad")); }, []);
+  const save = async (socials) => {
+    try {
+      const res = await api.saveSettings({ shorts: { socials } });
+      setSaved(res.shorts.socials);
+      toast("Gespeichert, gilt für alle Videos");
+      refresh();
+    } catch (e) { toast(e.message, "bad"); }
+  };
+  return (
+    <>
+      {missing && <p className="small warn-text">Es fehlen noch deine Kanalnamen, deshalb erscheint nichts. Trag mindestens einen ein:</p>}
+      {!open && <button className="btn sm ghost" onClick={() => setOpen(true)}>Kanalnamen ändern</button>}
+      {open && saved && <div className="form-grid compact"><SocialFields saved={saved} onSave={save} /></div>}
     </>
   );
 }

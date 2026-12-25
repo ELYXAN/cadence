@@ -138,7 +138,7 @@ def new_cue(ids: list[str], stimmung: str, energie: str, suche: str) -> dict:
 def plan(scenes: list[dict], times: dict[str, tuple[float, float]]) -> list[dict]:
     rows = [(i, s) for i, s in enumerate(scenes) if s["id"] in times]
     text = "\n".join(f"[{i + 1}] {times[s['id']][0]:.0f}–{times[s['id']][1]:.0f} s · Kapitel {s['kapitel'] + 1} · {s['spiel']} · „{s['text'][:220]}“" for i, s in rows)
-    res = llm.ask("claude", PLAN_PROMPT.format(scenes=text, max=MAX_CUE), PLAN_SCHEMA)
+    res = llm.ask("abo", PLAN_PROMPT.format(scenes=text, max=MAX_CUE), PLAN_SCHEMA)
     cues, last = [], -1
     for c in sorted(res.get("stellen") or [], key=lambda c: c["von"]):
         a, b = max(int(c["von"]) - 1, last + 1), min(int(c["bis"]) - 1, len(scenes) - 1)
@@ -229,7 +229,7 @@ def _rights(songs: list[tuple[dict, dict]], log) -> dict[int, tuple[str, str]]:
     """Freigabe und verlangte Nennung aus den Beschreibungen → {Nr.: (ja/unklar/nein, Nennung)}"""
     text = "\n\n".join(f"[{k}] „{v['title'][:120]}“ · Kanal {v['channel']} · Lizenz laut YouTube: {i['license'] or 'keine Angabe'}\n{i['text'][:1500]}" for k, (v, i) in enumerate(songs))
     try:
-        res = llm.ask("claude", RIGHTS_PROMPT.format(songs=text), RIGHTS_SCHEMA)
+        res = llm.ask("abo", RIGHTS_PROMPT.format(songs=text), RIGHTS_SCHEMA)
     except (llm.LLMError, ValueError) as exc:  # dann gilt alles als unklar
         log(f"  Freigabe nicht geprüft: {str(exc)[:120]}")
         return {}
@@ -258,7 +258,7 @@ def fetch(cues: list[dict], times: dict, used: set[str], log=print, progress=Non
     progress(0.4)
     listing = "\n".join(f"[{k}] „{v['title'][:120]}“ · Kanal {v['channel']} · {v['duration']:.0f} s" for k, v in enumerate(pool))
     wanted = "\n".join(f"[{i}] {c['stimmung']}, {c['energie']} (gesucht: {c['suche']})" for i, c in enumerate(cues))
-    res = llm.ask("claude", PICK_PROMPT.format(cues=wanted, videos=listing), PICK_SCHEMA)
+    res = llm.ask("abo", PICK_PROMPT.format(cues=wanted, videos=listing), PICK_SCHEMA)
     options: dict[int, list[dict]] = {}
     for w in res.get("wahl") or []:
         if 0 <= w["stelle"] < len(cues) and 0 <= w["video"] < len(pool) and pool[w["video"]]["id"] not in used:

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { AudioLines, ChevronDown, ChevronRight, Film, FileVideo, HardDrive, Rocket, Settings2, Smartphone, UploadCloud, Link2 } from "lucide-react";
+import { AudioLines, ChevronDown, ChevronRight, Film, FileVideo, HardDrive, Rocket, Settings2, Radio, Smartphone, UploadCloud, Link2 } from "lucide-react";
 import { api, formatSize, uploadFile } from "../api.js";
 import FileBrowser from "./FileBrowser.jsx";
 import YouTubeDownload from "./YouTubeDownload.jsx";
+import TwitchImport from "./TwitchImport.jsx";
 import { clearSessionState, useSessionState } from "../persist.js";
 import { LongFormIdea } from "./Projects.jsx";
 
@@ -22,7 +23,7 @@ function Section({ n, title, icon: Icon, children, aside }) {
 
 // „Neu erstellen“: ein Einstieg für beide Formate – Shorts aus einem langen Video oder ein Long-Form-Video aus einer Idee.
 const KINDS = [
-  { id: "shorts", icon: Smartphone, title: "Shorts aus einem langen Video", text: "Video von der Platte, hochladen oder YouTube-Link. Cadence transkribiert, findet die besten Stellen und schneidet Hochformat-Clips." },
+  { id: "shorts", icon: Smartphone, title: "Shorts aus einem langen Video", text: "Video von der Platte, hochladen, Twitch-Stream oder YouTube-Link. Cadence transkribiert, findet die besten Stellen und schneidet Hochformat-Clips." },
   { id: "long", icon: Film, title: "Long-Form-Video", text: "Von der Idee zum fertig geschnittenen YouTube-Video: Skript schreiben lassen, selbst aufnehmen oder die KI-Stimme sprechen lassen." },
 ];
 
@@ -52,6 +53,7 @@ function ShortsForm({ config, onCreated }) {
   const [source, setSource] = useSessionState("newjob:source", "pc");
   const [video, setVideo] = useSessionState("newjob:video", "");
   const [backend, setBackend] = useSessionState("newjob:backend", d.backend);
+  useEffect(() => { if (!config.backends.some((b) => b.id === backend)) setBackend(d.backend); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [count, setCount] = useSessionState("newjob:count", d.count);
   const [whisper, setWhisper] = useState(d.whisper);
   const [advanced, setAdvanced] = useState(false);
@@ -89,14 +91,14 @@ function ShortsForm({ config, onCreated }) {
     }
   };
 
-  const submit = async () => {
+  const submit = async (path = video) => {
     setError(null);
     setBusy(true);
     try {
       const job = await api.createJob({
         // Schritt 1: nur die besten Stellen finden. Startformat „Facecam oben, Spiel unten“; Maske, Untertitel,
         // Schnitt und Extras stellst du danach im Clip-Studio mit Live-Vorschau ein.
-        video, layout: "gaming", backend, count: Number(count), whisper, auto_render: false,
+        video: path, layout: "gaming", backend, count: Number(count), whisper, auto_render: false,
         analysis_track: tracks.length > 1 ? trackValue(analysisTrack) : null,
         render_track: tracks.length > 1 ? trackValue(renderTrack) : null,
       });
@@ -118,6 +120,7 @@ function ShortsForm({ config, onCreated }) {
         <div className="segmented wide">
           <button className={source === "pc" ? "active" : ""} onClick={() => setSource("pc")}><HardDrive size={15} />Von diesem PC</button>
           <button className={source === "upload" ? "active" : ""} onClick={() => setSource("upload")}><UploadCloud size={15} />Hochladen</button>
+          <button className={source === "twitch" ? "active" : ""} onClick={() => setSource("twitch")}><Radio size={15} />Von Twitch</button>
           <button className={source === "youtube" ? "active" : ""} onClick={() => setSource("youtube")}><Link2 size={15} />YouTube-Link</button>
         </div>
         {source === "pc" ? (
@@ -130,6 +133,8 @@ function ShortsForm({ config, onCreated }) {
               onChange={(e) => setVideo(e.target.value.trim().replace(/^"(.*)"$/, "$1"))}
             />
           </>
+        ) : source === "twitch" ? (
+          <TwitchImport onDone={(path) => { setVideo(path); submit(path); }} />
         ) : source === "youtube" ? (
           <YouTubeDownload onDone={setVideo} />
         ) : (
@@ -233,7 +238,7 @@ function ShortsForm({ config, onCreated }) {
       {error && <div className="banner error">{error}</div>}
       <div className="submit-bar">
         <span className="muted small">{video ? `Bereit: ${fileName}` : "Wähle zuerst ein Video aus."}</span>
-        <button className="btn primary lg" disabled={!video || busy} onClick={submit}>
+        <button className="btn primary lg" disabled={!video || busy} onClick={() => submit()}>
           <Rocket size={18} />{busy ? "Starte …" : "Beste Stellen finden"}
         </button>
       </div>

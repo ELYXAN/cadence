@@ -30,7 +30,7 @@ Optional für die Lacherkennung (etwa 3 GB):
 
 Außerdem nötig:
 - **ffmpeg**: `winget install Gyan.FFmpeg` (wird automatisch gefunden)
-- **Claude Code CLI** für die Clip-Auswahl über dein Abo: `npm install -g @anthropic-ai/claude-code`,
+- **Claude Code CLI** oder **Codex** (ChatGPT-Abo), einzurichten unter Einstellungen → KI. Claude Code für die Clip-Auswahl über dein Abo: `npm install -g @anthropic-ai/claude-code`,
   dann einmalig im Terminal `claude` starten und `/login` eingeben.
 - Alternativ **OpenAI**: Umgebungsvariable `OPENAI_API_KEY` setzen und `--backend openai` nutzen.
 
@@ -107,6 +107,8 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   entfernt) und ist danach ausgewählt. Die Eingaben auf dieser Seite (Quelle, Einstellungen, laufender Download)
   bleiben beim Wechsel auf andere Seiten erhalten, bis der Job angelegt ist. Nur für eigene Videos oder mit Erlaubnis
   des Rechteinhabers. Dann Anzahl der Clips festlegen und „Beste Stellen finden“.
+  **Von Twitch**: letzte Streams eines Kanals (oder VOD-Link) importieren, danach startet die Clip-Suche von selbst. Abo-VODs brauchen das
+  `auth-token` eines Kontos mit Zugriff. Dateien heißen „Titel (Datum)“, ihr Zeitstempel wird auf 0 gesetzt (Twitch startet oft später).
 - **Masken** (Vorlagen für Hochformat-Layouts, Menü „Masken“; schneller geht es im Clip-Studio, Schritt „Layout“): pro Szene/Overlay eine Maske bauen. Links das
   Standbild der Quelle (aus einem Job oder einer Datei, Zeitpunkt per Regler), darauf Rahmen ziehen = was aus
   dem Video genommen wird; rechts das 9:16-Bild, dort jeden Ausschnitt frei platzieren und skalieren (rastet an
@@ -144,6 +146,7 @@ zuletzt geöffneter Clip, sonst der nächste offene).
 - **Retention:** Caption, Bait-Hook (provokante Aussage vorneweg, weicher Übergang), Jump-Cuts (nur in
   echten Sprechpausen), Fortschrittsbalken und Socials am Ende pro Job schaltbar. Socials und
   Standard-Animation unter **Einstellungen → Shorts-Standards**.
+  Kanalnamen auch direkt im Schritt „Feinschliff“; ohne Namen wird nichts eingeblendet.
 - **Job-Ansicht:** Fortschritt live, Protokoll, alle Clips mit Vorschau. Titel, Beschreibung und
   Hashtags lassen sich direkt bearbeiten (Speichern beim Verlassen des Felds). Start und Ende
   verschieben, danach „Neu rendern“. Mit „Original“ siehst du die Stelle im Originalvideo.
@@ -366,7 +369,7 @@ Alles landet in `data\jobs\<videoname>\`:
 | `grafik/` | Grafik-Einblendungen: Vorlagen (HTML + GSAP), Rendern mit HyperFrames, Zeitplan, Overlay |
 | `voices.py` / `elevenlabs.py` | KI-Stimme und Stimmklon über ElevenLabs |
 | `audio_events.py` | Audio-Modell (MIT AST, AudioSet) für Lachen und Ausrufe, optional, braucht PyTorch |
-| `llm.py` | umschaltbare KI: Claude Code (Abo) oder OpenAI API |
+| `llm.py` | umschaltbare KI: Claude-Abo (Claude Code), ChatGPT-Abo (Codex) oder OpenAI API; Einrichtung |
 | `highlights.py` | Prompt (inkl. Bait-Hook-/Retention-Regeln), JSON-Schema, Ausrichtung an Wortgrenzen |
 | `reframe.py` | 9:16-Layouts, Gesichtsverfolgung, Facecam-Erkennung, Masken → ffmpeg-Filter |
 | `lernen.py` | Analyse: YouTube-Zahlen, Vergleich, KI-Vorschläge, gelernte Regeln |
@@ -381,6 +384,8 @@ Alles landet in `data\jobs\<videoname>\`:
 | `posts.py` | Veröffentlichungen und Planer (Hintergrund-Thread) |
 | `youtube.py` / `tiktok.py` / `meta.py` | Login und Upload je Plattform (`meta.py` = Instagram und Facebook) |
 | `downloader.py` | YouTube-Download per yt-dlp in den Upload-Ordner; B-Roll: YouTube-Suche + Download nur eines Abschnitts nach `data/broll/` |
+| `update.py` | Updates der installierten Windows-Version aus der App (Ablauf: `docs/INSTALLER.md`) |
+| `twitch.py` | Twitch-VODs auflisten, Anmeldung für Abo-VODs (Token nur in `data/secrets/twitch.json`), Merkliste geladener VODs |
 | `accounts.py` | Zugangsdaten (`data\secrets`) und Einstellungen |
 | `web/` | React-Oberfläche (Vite) |
 

@@ -555,14 +555,14 @@ class ProjectManager:
     # ---------------- 1) Skript
     def _run_script(self, pid: str) -> None:
         p = self._read(pid)
-        self._set(pid, status="skript wird geschrieben", stage="Claude schreibt das Skript", progress=0.1)
-        self._log(pid, "Claude schreibt das Skript …")
+        self._set(pid, status="skript wird geschrieben", stage="Die KI schreibt das Skript", progress=0.1)
+        self._log(pid, "Die KI schreibt das Skript …")
         style = styles.resolve(p.get("style_id"), "long")
         prompt = SCRIPT_PROMPT.format(idea=p["idea"], minutes=p["target_minutes"],
                                       words=int(p["target_minutes"] * WORDS_PER_MIN),
                                       extra=f"Notizen des Creators (echte Erlebnisse und Fakten, unbedingt verwenden):\n{p['notes']}\n" if p.get("notes") else "",
                                       style=styles.prompt_block(style, "long"))
-        script = llm.ask("claude", prompt, SCRIPT_SCHEMA)
+        script = llm.ask("abo", prompt, SCRIPT_SCHEMA)
         words = len(" ".join([script.get("hook", "")] + [s["text"] for c in script["kapitel"] for s in c["abschnitte"]]).split())
         self._log(pid, f"Skript fertig: {len(script['kapitel'])} Kapitel, {words} Wörter (≈ {words / WORDS_PER_MIN:.1f} min)")
         self._set(pid, script=script, title=script.get("titel") or p["title"], status="skript",
@@ -570,8 +570,8 @@ class ProjectManager:
 
     # ---------------- Bildregie
     def _run_scenes(self, pid: str) -> None:
-        self._set(pid, status="bildregie", stage="Claude plant die Szenen", progress=0.1)
-        self._log(pid, "Claude plant, was wann zu sehen ist …")
+        self._set(pid, status="bildregie", stage="Die KI plant die Szenen", progress=0.1)
+        self._log(pid, "Die KI plant, was wann zu sehen ist …")
         p = self._read(pid)
         m = p["material"]
         camera = m["mode"] == "aufnahme" and (not m["recordings"] or all(_probe(r)["has_video"] for r in m["recordings"]))
@@ -693,7 +693,7 @@ class ProjectManager:
         entry = {"zeit": datetime.now().isoformat(timespec="seconds"), "bereich": job["area"], "punkte": texts}
         log("Feedback: " + " | ".join(t[:120] for t in texts))
         if job["area"] == "skript":
-            self._set(pid, status="skript wird geschrieben", stage="Claude überarbeitet das Skript", progress=0.2)
+            self._set(pid, status="skript wird geschrieben", stage="Die KI überarbeitet das Skript", progress=0.2)
             style = styles.prompt_block(styles.resolve(p.get("style_id"), "long"), "long")
             script = feedback.revise_script(p["script"], texts, SCRIPT_SCHEMA, style)
             log("Skript überarbeitet")

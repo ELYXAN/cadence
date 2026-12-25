@@ -442,7 +442,7 @@ def _visual_style(frames: list[Path], log) -> dict | None:
         f"Bilddateien:\n{listing}\n\nAntworte ausschließlich im vorgegebenen JSON-Format."
     )
     try:
-        return llm.ask_claude_code(prompt, VISUAL_SCHEMA, tools="Read", add_dir=str(frames[0].parent), timeout=600)
+        return llm.ask_images(prompt, VISUAL_SCHEMA, frames, frames[0].parent, timeout=600)
     except llm.LLMError as exc:
         log(f"  Optische Analyse nicht möglich: {exc}")
         return None
@@ -478,7 +478,7 @@ def analyze_folder(style: dict, log) -> dict:
                                stdin=subprocess.DEVNULL, timeout=60)
                 if out.exists():
                     frames.append(out)
-    log("  Optischer Stil: Claude schaut sich Standbilder an …")
+    log("  Optischer Stil: Die KI schaut sich Standbilder an …")
     visual = _visual_style(frames[:8], log)
     return {
         "anzahl": len(files),
@@ -616,9 +616,9 @@ def _analyze(style_id: str) -> None:
         folder_info = None
         if style.get("folder"):
             folder_info = analyze_folder(style, log)
-        log("Claude leitet das Stilprofil ab …")
+        log("Die KI leitet das Stilprofil ab …")
         style = load(style_id)
-        profile = llm.ask("claude", _profile_prompt(style, folder_info), PROFILE_SCHEMA)
+        profile = llm.ask("abo", _profile_prompt(style, folder_info), PROFILE_SCHEMA)
         style = load(style_id)
         style["profile"] = profile
         style["folder_info"] = folder_info
@@ -628,7 +628,7 @@ def _analyze(style_id: str) -> None:
             sub_refs = references.by_ids(((style.get("aspekte") or {}).get("untertitel") or {}).get("refs", []))
             imgs = [references.REF_DIR / b for r in sub_refs for b in r["bilder"] if (references.REF_DIR / b).exists()][:8]
             if imgs:
-                log("  Untertitel-Stil: Claude schaut sich die Screenshots der Untertitel-Referenzen an …")
+                log("  Untertitel-Stil: Die KI schaut sich die Screenshots der Untertitel-Referenzen an …")
                 optik = _visual_style(imgs, log)
         if optik and optik.get("untertitel_vorhanden"):
             style["subtitles"] = {

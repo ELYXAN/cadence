@@ -26,7 +26,7 @@ export function buildPreview(p, act) {
 
 export default function Szenen({ p, running, dirty, act, onChange }) {
   const scenes = p.scenes || [];
-  const plan = () => act(() => api.planScenes(p.id), "Claude plant die Szenen", scenes.length ? "Szenenplan neu erstellen? Gewähltes Material bleibt nur bei Szenen, deren Text gleich bleibt." : null);
+  const plan = () => act(() => api.planScenes(p.id), "Die KI plant die Szenen", scenes.length ? "Szenenplan neu erstellen? Gewähltes Material bleibt nur bei Szenen, deren Text gleich bleibt." : null);
   const auto = () => buildPreview(p, act);
   const patch = async (sid, data, msg) => {
     try {
@@ -42,7 +42,7 @@ export default function Szenen({ p, running, dirty, act, onChange }) {
     return (
       <section className="card empty">
         <Clapperboard size={26} />
-        <div>Claude legt zu jeder Stelle im Skript fest, was zu sehen ist. Danach wählst du das Material, oder die KI baut gleich die ganze Vorschau.</div>
+        <div>Die KI legt zu jeder Stelle im Skript fest, was zu sehen ist. Danach wählst du das Material, oder die KI baut gleich die ganze Vorschau.</div>
         <button className="btn primary" disabled={running || dirty} onClick={auto}><Wand2 size={15} />Vorschau bauen lassen</button>
         <button className="btn" disabled={running || dirty} onClick={plan}>{running ? <Loader2 size={15} className="spin" /> : <Clapperboard size={15} />}Szenenplan erstellen</button>
       </section>

@@ -550,10 +550,10 @@ def suggest(ref_id: str) -> dict:
                        "Wörter pro Einblendung), Layout, Grafiken/Overlays, Farben, Thumbnail-Gestaltung:\n" + "\n".join(imgs))
             prompt += ("\nBilder, deren Name mit „vorschau_“ beginnt, sind die Vorschaubilder (Thumbnails) der Videos – "
                        "achte dort auf Gestaltung, Text, Gesichter, Farben.") if any("vorschau_" in i for i in imgs) else ""
-            res = llm.ask_claude_code(prompt + "\n\nAntworte ausschließlich im JSON-Format.", SUGGEST_SCHEMA,
-                                      tools="Read", add_dir=str(REF_DIR.parent.parent), timeout=600)
+            res = llm.ask_images(prompt + "\n\nAntworte ausschließlich im JSON-Format.", SUGGEST_SCHEMA,
+                                      imgs, REF_DIR.parent.parent, timeout=600)
         else:
-            res = llm.ask("claude", prompt + "\nKeine Screenshots vorhanden – stütze dich auf Metadaten und Notiz.\n"
+            res = llm.ask("abo", prompt + "\nKeine Screenshots vorhanden – stütze dich auf Metadaten und Notiz.\n"
                           "Antworte ausschließlich im JSON-Format.", SUGGEST_SCHEMA)
         ref = load(ref_id)
         if not ref["gut"] and res.get("gut"):

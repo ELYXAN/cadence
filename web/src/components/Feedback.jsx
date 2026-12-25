@@ -119,7 +119,7 @@ export function ScriptFeedback({ p, running, dirty, onSent }) {
     try {
       await api.projectFeedback(p.id, "skript", [{ text }]);
       setText("");
-      toast("Claude überarbeitet das Skript");
+      toast("Die KI überarbeitet das Skript");
       onSent();
     } catch (e) {
       toast(e.message, "bad");
@@ -129,7 +129,7 @@ export function ScriptFeedback({ p, running, dirty, onSent }) {
     <div className="studio-box">
       <strong className="small">Passt etwas nicht?</strong>
       <textarea rows={2} value={text} disabled={running} aria-label="Feedback zum Skript" placeholder="z. B. „Der Anfang ist zu lahm“ oder „Kapitel 3 kürzer, dafür mehr zu den Bossen“" onChange={(e) => setText(e.target.value)} />
-      <div className="row-between"><span className="muted small">Claude ändert nur, was du schreibst. Du kannst den Text auch direkt bearbeiten.</span>
+      <div className="row-between"><span className="muted small">Die KI ändert nur, was du schreibst. Du kannst den Text auch direkt bearbeiten.</span>
         <button className="btn sm" disabled={running || dirty || !text.trim()} onClick={send}><Send size={13} />Überarbeiten lassen</button></div>
       <Rounds p={p} area="skript" running={running} onUndone={onSent} />
     </div>

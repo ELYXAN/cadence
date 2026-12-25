@@ -104,7 +104,8 @@ def _choose(jobs: list[dict], pool: list[dict], folder: Path, strict: str) -> li
     """Ein KI-Aufruf: jobs = [{i, text, dauer}], pool = Videos mit Bogen. → [{i, video, sekunde, grund}]"""
     listing = "\n".join(f"- {v['sheet']}: Video {k}, {v['duration']:.0f} s, Titel „{v['title'][:100]}“" for k, v in enumerate(pool))
     wanted = "\n".join(f"[{j['i']}] ({j['dauer']:.0f} s) {j['text']}" for j in jobs)
-    res = llm.ask_claude_code(PROMPT.format(listing=listing, wanted=wanted, strict=strict), SCHEMA, tools="Read", add_dir=str(folder.resolve()))
+    res = llm.ask_images(PROMPT.format(listing=listing, wanted=wanted, strict=strict), SCHEMA,
+                         [folder.resolve() / v["sheet"] for v in pool], folder.resolve())
     ids = {j["i"] for j in jobs}
     out = []
     for t in res.get("treffer") or []:
@@ -212,7 +213,7 @@ def fill(scenes: list[dict], work: Path, seconds, camera: bool, log=print, progr
             progress(0.05)
             boards([v for q in queries for v in found[q]])
             progress(0.12)
-            log(f"{sum(sheets.values())} Videos gefunden, Claude sucht die passenden Stellen …")
+            log(f"{sum(sheets.values())} Videos gefunden, die KI sucht die passenden Stellen …")
 
             def ask(part: list[int]) -> list[dict]:
                 pool = list({v["id"]: v for i in part for v in boards(found[scenes[i]["suche"]])}.values())
