@@ -49,6 +49,29 @@ def _quiet_connection_resets() -> None:
 
 
 app.router.on_startup.append(_quiet_connection_resets)
+
+
+class MediaInPieces:
+    """Videos in Stücken ausliefern. Der Browser fragt „ab Byte x bis Ende“ und hält die Verbindung offen, solange sein Puffer voll ist.
+    Mehr als 6 Verbindungen erlaubt er pro Adresse nicht: Die Vorschau braucht 3 und mehr, mit zwei offenen Tabs hing die ganze App."""
+
+    PIECE = 256 * 1024  # ab etwa 4 MB hält Firefox auch fertig gesendete Stücke fest, und alles hängt wieder
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and b"download=" not in scope.get("query_string", b""):
+            headers = []
+            for k, v in scope["headers"]:
+                if k == b"range" and v.startswith(b"bytes=") and v.endswith(b"-") and v[6:-1].isdigit():
+                    v += str(int(v[6:-1]) + self.PIECE - 1).encode()
+                headers.append((k, v))
+            scope = {**scope, "headers": headers}
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(MediaInPieces)
 manager: JobManager | None = None
 
 
@@ -65,9 +88,10 @@ def _startup() -> None:
     posts()
     projects()
     if not config.TEST_SERVER:
-        from . import update
+        from . import gpu, update
 
         update.cleanup()
+        gpu.cleanup()
         lernen.start_background()
 
 
@@ -1712,7 +1736,7 @@ class UpdateTokenIn(BaseModel):
 
 def _busy() -> list[str]:
     """Was gerade läuft und durch einen Neustart abbräche."""
-    from . import posts as posts_mod, projects as projects_mod
+    from . import gpu, posts as posts_mod, projects as projects_mod
     from .jobs import RUNNING
 
     out = []
@@ -1722,9 +1746,27 @@ def _busy() -> list[str]:
         out.append("ein Long-Form-Video ist in Arbeit")
     if any(p["status"] == posts_mod.UPLOADING for p in posts().list()):
         out.append("ein Post wird hochgeladen")
-    if any(d["status"] not in ("fertig", "fehler") for d in list(downloads.items.values())):
+    if any(d["status"] not in ("fertig", "fehler") for d in list(downloads.items.values())) or gpu.loading():
         out.append("ein Download läuft")
     return out
+
+
+@app.get("/api/gpu")
+def gpu_status():
+    from . import gpu
+
+    return gpu.status()
+
+
+@app.post("/api/gpu/download")
+def gpu_download():
+    from . import gpu
+
+    try:
+        gpu.download()
+    except gpu.GpuError as e:
+        raise HTTPException(400, str(e))
+    return gpu.status()
 
 
 @app.get("/api/update")

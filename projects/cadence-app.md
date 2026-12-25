@@ -109,4 +109,6 @@
 - 2026-12-25 | Updates aus der App (Einstellungen → Updates, Hinweis in der Seitenleiste). Server-Teil gegen nachgebautes GitHub getestet, Startprogramm und Installer-Lauf unter Windows noch offen (Test dafür steckt im Installer-Workflow).
 - 2026-12-25 | GitHub-Repo auf Wunsch des Users öffentlich geschaltet (Updates gehen dadurch ohne Schlüssel). Achtung: Kanal-Profil, Notizen und alles, was committet wird, ist öffentlich.
 - 2026-12-25 | ChatGPT-Abo als Alternative zu Claude (Einstellungen → KI, über Codex, `llm.ask_codex`); die Einstellung gilt für alle KI-Aufgaben. Mit echtem Codex 0.180 gegen nachgebauten Server getestet; echte Anmeldung, Qualität der Clip-Auswahl und Einrichtung unter Windows noch offen.
+- 2026-12-25 | Vorschau hing in Firefox bei mehreren offenen Tabs: Firefox hält Videoabrufe offen und erlaubt nur 6 Verbindungen. Videos gehen jetzt in 256-KB-Stücken raus (`MediaInPieces` in `api.py`; mit 4 MB hing es weiter).
+- 2026-12-25 | Installer ohne NVIDIA-Bibliotheken: `gpu.py` lädt sie bei Bedarf nach (Übersicht, Einstellungen → Grafikkarte), ffmpeg „essentials“ statt „full“.
 - 2026-12-25 | Version 0.5.0: Twitch-Import, Updates aus der App, ChatGPT-Abo, Socials-Hinweis, farbige Zeitleiste.

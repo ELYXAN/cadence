@@ -21,12 +21,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"; $PSNativeCommandUseErrorActionPreference = $true
-          Get-Content requirements.txt | Where-Object { $_ -notmatch '^\s*(#|transformers)' } | Set-Content req-ci.txt
+          Get-Content requirements.txt | Where-Object { $_ -notmatch '^\s*(#|transformers|nvidia-)' } | Set-Content req-ci.txt
           python -m pip install -q -r req-ci.txt -c installer/versionen.txt
           npm ci --prefix web
           $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
-          Invoke-WebRequest https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.zip -OutFile $zip
-          if ((Get-FileHash $zip).Hash -ne "F9A83BE8F97B8989A223A15E4AF234ACCD0842BACF7C126AF5A3AAE759785E48") { throw "ffmpeg: Prüfsumme passt nicht" }
+          Invoke-WebRequest https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne "B9BBBB3ACECE000CBEEC994F856649354E52C773807841E78908374B24D658FD") { throw "ffmpeg: Prüfsumme passt nicht" }
           Expand-Archive $zip "$env:RUNNER_TEMP\ffmpeg"
           $bin = (Get-ChildItem "$env:RUNNER_TEMP\ffmpeg\*\bin\ffmpeg.exe").FullName
           "CF_FFMPEG=$bin" >> $env:GITHUB_ENV
@@ -69,8 +69,10 @@ jobs:
           if ($html -notmatch "assets/") { throw "Oberfläche fehlt" }
           "Cadence $ver läuft"
           $env:CF_FFMPEG = "$app\ffmpeg\ffmpeg.exe"; $env:CF_FFPROBE = "$app\ffmpeg\ffprobe.exe"; $env:PYTHONIOENCODING = "utf-8"
+          $env:CADENCE_UPDATE_DIR = "$env:RUNNER_TEMP\pruefung\update"
           & "$app\python\python.exe" installer\pruefung.py
           if ($LASTEXITCODE -ne 0) { throw "Prüfung fehlgeschlagen" }
+          Remove-Item Env:CADENCE_UPDATE_DIR
           # Update aus der App: Cadence muss sich beenden, die höhere Version installieren und wieder starten
           $up = "$env:CADENCE_HOME\update"
           New-Item -ItemType Directory -Force $up | Out-Null
@@ -93,4 +95,8 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"; $PSNativeCommandUseErrorActionPreference = $true
           $ver = python -c "import cadence; print(cadence.__version__)"
+          # Früheren Entwurf derselben Version ersetzen, Veröffentlichtes nie anfassen
+          $old = gh release list --limit 100 --json tagName,isDraft | ConvertFrom-Json | Where-Object { $_.tagName -eq "v$ver" }
+          if ($old | Where-Object { -not $_.isDraft }) { throw "$ver ist schon veröffentlicht: Version erhöhen" }
+          foreach ($r in $old) { gh release delete "v$ver" --yes }
           gh release create "v$ver" "build/Cadence-$ver.msi" docs/INSTALLATION.md docs/EINRICHTUNG.md --draft --target $env:GITHUB_SHA --title "Cadence $ver" --notes "Entwurf"

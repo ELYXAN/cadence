@@ -8,7 +8,7 @@ from pathlib import Path
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
-from . import config
+from . import config, gpu
 
 
 def transcribe(video: Path, out_json: Path, model_name: str = config.DEFAULT_WHISPER_MODEL,
@@ -18,17 +18,7 @@ def transcribe(video: Path, out_json: Path, model_name: str = config.DEFAULT_WHI
         log(f"Transkript vorhanden: {out_json.name}")
         return json.loads(out_json.read_text(encoding="utf-8"))
 
-    config.setup_cuda_dlls()
-    from faster_whisper import WhisperModel  # erst nach DLL-Setup importieren
-
-    try:
-        model = WhisperModel(model_name, device="cuda", compute_type="float16")
-        device = "cuda"
-    except Exception as exc:  # z. B. keine GPU / CUDA-Problem
-        log(f"GPU nicht nutzbar ({exc}); weiche auf CPU aus – das ist deutlich langsamer.")
-        model = WhisperModel(model_name, device="cpu", compute_type="int8")
-        device = "cpu"
-
+    model, device = gpu.whisper(model_name, log)
     log(f"Transkribiere mit {model_name} auf {device} …")
     segments, info = model.transcribe(
         load_audio(video, track=track), language=language, word_timestamps=True,

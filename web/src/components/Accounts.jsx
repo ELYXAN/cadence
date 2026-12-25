@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpCircle, AudioLines, Bot, Copy, KeyRound, LogIn, Mic, Smartphone, Unplug, Upload } from "lucide-react";
+import { ArrowUpCircle, AudioLines, Bot, Copy, Cpu, KeyRound, LogIn, Mic, Smartphone, Unplug, Upload } from "lucide-react";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
 import { PlatformIcon } from "./Status.jsx";
@@ -7,6 +7,7 @@ import MetaAccount from "./MetaAccount.jsx";
 import VoiceSettings from "./VoiceSettings.jsx";
 import ShortsSettings from "./ShortsSettings.jsx";
 import KiSettings from "./KiSettings.jsx";
+import GpuSettings from "./GpuSettings.jsx";
 import Updates from "./Updates.jsx";
 import { Voices } from "./Projects.jsx";
 
@@ -28,6 +29,7 @@ const NAV = [
     { id: "stimmen", label: "Eigene Stimmen", icon: Mic, hint: "Stimmklon" },
   ] },
   { group: "App", items: [
+    { id: "grafikkarte", label: "Grafikkarte", icon: Cpu, hint: "Schneller transkribieren" },
     { id: "updates", label: "Updates", icon: ArrowUpCircle, hint: "Neue Versionen" },
   ] },
 ];
@@ -303,6 +305,7 @@ export default function Accounts({ query }) {
       {tab === "ki-stimme" && <VoiceSettings data={data} onReload={load} />}
       {tab === "stimmen" && <Voices />}
       {tab === "ki" && <KiSettings />}
+      {tab === "grafikkarte" && <GpuSettings />}
       {tab === "updates" && <Updates />}
         </div>
       </div>

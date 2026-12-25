@@ -1,5 +1,5 @@
 """Rauchtest der installierten Version (läuft im Installer-Workflow mit deren Python): Module laden, einen Short mit Bild,
-Socials und herausgeschnittenem Ähm rendern. Braucht weder Grafikkarte noch Internet."""
+Socials und herausgeschnittenem Ähm rendern, auf dem Prozessor transkribieren, NVIDIA-Zusatzdateien laden. Braucht Internet, aber keine Grafikkarte."""
 import importlib
 import io
 import os
@@ -36,4 +36,19 @@ out = render.render_clip(video, clip, words, tmp / "clips", layout="fit", opts={
 assert out.stat().st_size > 50_000, out
 assert clip["cuts"] == 1 and clip["broll_count"] == 1, clip
 assert abs(clip["rendered_duration"] - (6.5 - 0.8 + 2.5)) < 0.2, clip["rendered_duration"]
+
+# Whisper ohne NVIDIA-Karte: muss auf dem Prozessor durchlaufen
+import ctypes  # noqa: E402
+
+from cadence import gpu, transcribe  # noqa: E402
+
+assert not gpu.libs_ready() and not gpu.status()["offer"], gpu.status()
+transcribe.transcribe(video, tmp / "transkript.json", model_name="tiny")
+# Zusatzdateien wie auf einem PC mit Karte laden; Windows muss sie öffnen können (rechnen geht hier nicht)
+gpu.BASE.mkdir(parents=True)
+gpu._download()
+assert gpu.status()["download"]["status"] == "fertig" and gpu.libs_ready(), gpu.status()
+gpu._add_dll_dirs()
+for name in gpu.NEEDED:
+    ctypes.WinDLL(name)
 print("Prüfung bestanden:", cadence.__version__, out.name, clip["rendered_duration"], "s", config.video_encoder()[1])

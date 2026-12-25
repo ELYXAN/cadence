@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import os
 import shutil
-import site
 import subprocess
-import sys
 from functools import lru_cache
 from pathlib import Path
 
@@ -95,35 +93,6 @@ def video_encoder() -> list[str]:
     if ok:
         return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "21", "-b:v", "0"]
     return ["-c:v", "libx264", "-preset", "medium", "-crf", "20"]
-
-
-@lru_cache
-def _preload_cuda_libs() -> None:
-    """Linux: cuBLAS/cuDNN (CUDA 12) vorab laden, ctranslate2 findet sie dann über ihren Namen im Prozess."""
-    import ctypes
-
-    for root in site.getsitepackages():
-        for pattern in ("cublas/lib/libcublasLt.so.12", "cublas/lib/libcublas.so.12", "cudnn/lib/libcudnn.so.9", "cudnn/lib/libcudnn_*.so.9"):
-            for lib in sorted((Path(root) / "nvidia").glob(pattern)):
-                try:
-                    ctypes.CDLL(str(lib), mode=ctypes.RTLD_GLOBAL)
-                except OSError:
-                    pass  # fehlt eine Bibliothek, meldet sich ctranslate2 selbst
-
-
-def setup_cuda_dlls() -> None:
-    """Macht die CUDA-Bibliotheken aus den nvidia-*-pip-Paketen für ctranslate2 auffindbar."""
-    if sys.platform != "win32":
-        _preload_cuda_libs()
-        return
-    roots = [Path(p) for p in site.getsitepackages()] + [Path(site.getusersitepackages())]
-    for root in roots:
-        nv = root / "nvidia"
-        if not nv.is_dir():
-            continue
-        for bin_dir in nv.glob("*/bin"):
-            os.add_dll_directory(str(bin_dir))
-            os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
 
 
 def relocate(path: str | os.PathLike) -> Path:

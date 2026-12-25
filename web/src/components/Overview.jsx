@@ -59,12 +59,14 @@ function useGreeting({ open, running, next }) {
 export default function Overview({ jobs }) {
   const [posts, setPosts] = useState([]);
   const [accounts, setAccounts] = useState(null);
+  const [gpu, setGpu] = useState(null);
 
   useEffect(() => {
     const load = () => {
       api.posts().then(setPosts).catch(() => {});
       api.accounts().then(setAccounts).catch(() => {});
     };
+    api.gpu().then(setGpu).catch(() => {});
     load();
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
@@ -114,6 +116,16 @@ export default function Overview({ jobs }) {
           </div>
         ))}
       </div>
+
+      {gpu?.offer && gpu.download.status !== "läuft" && (
+        <a className="callout" href="#/einstellungen?bereich=grafikkarte">
+          <span>
+            <strong>Schneller transkribieren mit deiner {gpu.card}.</strong>{" "}
+            Dafür braucht Cadence einmalig {(gpu.size / 1e9).toFixed(1).replace(".", ",")} GB Zusatzdateien.
+          </span>
+          <ArrowRight size={16} />
+        </a>
+      )}
 
       {notConnected?.length > 0 && (
         <a className="callout" href={`#/einstellungen?bereich=${notConnected[0]}`}>
