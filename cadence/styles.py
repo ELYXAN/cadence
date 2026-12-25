@@ -27,7 +27,7 @@ from pathlib import Path
 
 import requests
 
-from . import accounts, config, llm, references
+from . import accounts, config, gpu, llm, references
 
 STYLES_DIR = config.DATA_DIR / "styles"
 API = "https://www.googleapis.com/youtube/v3"
@@ -394,15 +394,9 @@ def _hook_text(path: Path, log) -> str:
     """Die ersten ~12 Sekunden transkribieren (Hook)."""
     import numpy as np
 
-    config.setup_cuda_dlls()
-    from faster_whisper import WhisperModel
-
     global _whisper
     if "_whisper" not in globals() or _whisper is None:
-        try:
-            _whisper = WhisperModel("large-v3-turbo", device="cuda", compute_type="float16")
-        except Exception:  # keine NVIDIA-Karte
-            _whisper = WhisperModel("large-v3-turbo", device="cpu", compute_type="int8")
+        _whisper, _ = gpu.whisper("large-v3-turbo")
     raw = subprocess.run([config.ffmpeg_bin(), "-nostdin", "-loglevel", "error", "-t", "12", "-i", str(path),
                           "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], capture_output=True, timeout=60).stdout
     audio = np.frombuffer(raw, np.int16).astype(np.float32) / 32768

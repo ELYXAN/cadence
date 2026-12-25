@@ -3,7 +3,8 @@
   .venv\\Scripts\\python installer\\build.py            alles
   .venv\\Scripts\\python installer\\build.py --schnell  Python-Pakete aus dem letzten Lauf behalten
 
-Der Installer enthält Python, alle Pakete, die NVIDIA-Bibliotheken für Whisper, ffmpeg und die fertige Oberfläche.
+Der Installer enthält Python, alle Pakete, ffmpeg und die fertige Oberfläche. Die NVIDIA-Bibliotheken für Whisper (über 1 GB)
+lädt Cadence bei Bedarf selbst (cadence/gpu.py).
 Nie enthalten: data/ (Videos, Einstellungen, Zugangsdaten).
 """
 from __future__ import annotations
@@ -32,7 +33,8 @@ DOWNLOADS = {  # Datei → (Adresse, SHA-256 oder None = nur anzeigen)
                    {"3.13.4": "514ca14ec356ecb7749a7c0a1ef1eac9fd9c67d57af4812cb1f0822b0d3a85e8"}.get(PY)),
     "wix.zip": ("https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip", None),
 }
-SKIP = {"transformers"}          # bräuchte PyTorch (4 GB): Lachen erkennt Cadence dann nur aus dem Text
+SKIP = {"transformers",          # bräuchte PyTorch (4 GB): Lachen erkennt Cadence dann nur aus dem Text
+        "nvidia-cublas-cu12", "nvidia-cudnn-cu12"}   # lädt cadence/gpu.py, wenn eine NVIDIA-Karte da ist
 CONTENT = ["content/kanal.md", "content/playbooks", "content/references"]
 NAMESPACE = uuid.UUID("6f0d3c1e-6b0f-4c39-9a53-0f3f5b1c9ad2")  # nie ändern: feste Komponenten-IDs für Updates
 
@@ -75,11 +77,9 @@ def python_runtime() -> None:
     for f in (site / "googleapiclient/discovery_cache/documents").glob("*.json"):  # 100 MB, gebraucht werden zwei
         if f.name not in ("youtube.v3.json", "youtubeAnalytics.v2.json"):
             f.unlink()
-    for f in site.glob("nvidia/*/bin/*"):  # von Whisper nicht benutzt
-        if f.name in ("nvblas64_12.dll", "nvrtc64_120_0.alt.dll"):
-            f.unlink()
-    for d in [*site.glob("nvidia/*/include"), *site.glob("nvidia/*/lib"), site / "bin"]:
-        shutil.rmtree(d, ignore_errors=True)
+    shutil.rmtree(site / "bin", ignore_errors=True)
+    if (site / "nvidia").exists():
+        raise SystemExit("Die NVIDIA-Bibliotheken gehören nicht in den Installer (cadence/gpu.py)")
     run(sys.executable, "-m", "compileall", "-q", "-j", "0", "--invalidation-mode", "unchecked-hash", site, stdout=subprocess.DEVNULL)
 
 

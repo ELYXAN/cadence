@@ -18,7 +18,7 @@ import uuid
 
 import numpy as np
 
-from . import config
+from . import config, gpu
 
 ARTEN = ("laut", "wort", "doppelt")
 PROMPT = "Ähm, also, äh, ich hab, ich hab halt, ähm, öh, hm, so sozusagen, äh, das gemacht. Und, ähm, ja, äh, genau."
@@ -68,15 +68,9 @@ def _chunks(words: list[dict], a: float, b: float) -> list[tuple[float, float]]:
 def _listen(video, words: list[dict], a: float, b: float, track) -> tuple[list[dict], np.ndarray]:
     from .render import read_audio
 
-    config.setup_cuda_dlls()
-    from faster_whisper import WhisperModel
-
     audio = read_audio(video, a, b, sr=SR, track=track).mean(axis=1)
     with _lock:
-        try:
-            model = WhisperModel(config.DEFAULT_WHISPER_MODEL, device="cuda", compute_type="float16")
-        except Exception:
-            model = WhisperModel(config.DEFAULT_WHISPER_MODEL, device="cpu", compute_type="int8")
+        model, _ = gpu.whisper(config.DEFAULT_WHISPER_MODEL)
         out = []
         for x, y in _chunks(words, a, b):
             segs, _ = model.transcribe(audio[int((x - a) * SR):int((y - a) * SR)], language=config.DEFAULT_LANGUAGE, initial_prompt=PROMPT, beam_size=5,

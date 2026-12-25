@@ -1,6 +1,6 @@
 # Cadence installieren
 
-**Du brauchst:** Windows 10 oder 11 (64 Bit), etwa 5 GB Platz plus Platz für deine Videos, Internet und ein Claude-
+**Du brauchst:** Windows 10 oder 11 (64 Bit), etwa 5 GB Platz (mit NVIDIA-Karte etwa 4 GB mehr) plus Platz für deine Videos, Internet und ein Claude-
 oder ChatGPT-Abo.
 Eine NVIDIA-Grafikkarte ist sehr zu empfehlen: Ohne sie dauern Transkript und Rendern deutlich länger.
 
@@ -15,6 +15,8 @@ Eine NVIDIA-Grafikkarte ist sehr zu empfehlen: Ohne sie dauern Transkript und Re
 **Gut zu wissen**
 - Cadence sitzt als Symbol neben der Uhr (evtl. hinter dem kleinen Pfeil). Rechtsklick: öffnen, KI einrichten, beenden.
 - Für geplante Posts auf TikTok, Instagram und Facebook müssen PC und Cadence laufen.
+- **NVIDIA-Karte?** Dann bietet Cadence auf der Übersicht einmalig 1,2 GB Zusatzdateien an. Damit läuft die Transkription auf der
+  Grafikkarte und deutlich schneller. Ohne sie rechnet der Prozessor.
 - Beim ersten Video lädt Cadence einmalig das Spracherkennungs-Modell (etwa 1,6 GB). Das dauert ein paar Minuten.
 - **Deine Daten** (Videos, Clips, Einstellungen, Zugangsdaten) liegen in `%LOCALAPPDATA%\Cadence`. Sie bleiben bei Updates und
   auch nach dem Deinstallieren erhalten. Den Unterordner `data\secrets` nie weitergeben.

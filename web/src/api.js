@@ -66,6 +66,8 @@ export const api = {
   ki: () => request("GET", "/api/ki"),
   kiReady: () => request("GET", "/api/ki/bereit"),
   kiSetup: (name) => request("POST", `/api/ki/${name}/einrichten`),
+  gpu: () => request("GET", "/api/gpu"),
+  gpuDownload: () => request("POST", "/api/gpu/download"),
   update: (suchen) => request("GET", `/api/update${suchen ? "?suchen=true" : ""}`),
   updateDownload: () => request("POST", "/api/update/download"),
   updateInstall: () => request("POST", "/api/update/install"),
