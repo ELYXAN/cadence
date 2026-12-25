@@ -408,6 +408,7 @@ Alles landet in `data\jobs\<videoname>\`:
 | `posts.py` | Veröffentlichungen und Planer (Hintergrund-Thread) |
 | `youtube.py` / `tiktok.py` / `meta.py` | Login und Upload je Plattform (`meta.py` = Instagram und Facebook) |
 | `downloader.py` | YouTube-Download per yt-dlp in den Upload-Ordner; B-Roll: YouTube-Suche + Download nur eines Abschnitts nach `data/broll/` |
+| `patch.py` | Schnell-Patches aus dem Testkanal einspielen und zurücknehmen (hochladen: `installer/patch.py`) |
 | `update.py` | Updates der installierten Windows-Version aus der App (Ablauf: `docs/INSTALLER.md`) |
 | `twitch.py` | Twitch-VODs auflisten, Anmeldung für Abo-VODs (Token nur in `data/secrets/twitch.json`), Merkliste geladener VODs |
 | `accounts.py` | Zugangsdaten (`data\secrets`) und Einstellungen |

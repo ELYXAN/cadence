@@ -86,12 +86,13 @@ export default function App() {
 
   useEffect(() => { api.kiReady().then((d) => setKiReady(d.bereit)).catch(() => {}); api.config().then(setConfig).catch(() => {}); }, [route.view]);
 
+  const testing = !!update?.patch?.an; // Testkanal: neue Patches sollen gleich auftauchen
   useEffect(() => { // gibt es eine neue Version? (der Server fragt höchstens alle 6 Stunden nach)
     const look = () => api.update().then(setUpdate).catch(() => {});
     look();
-    const t = setInterval(look, 3600_000);
+    const t = setInterval(look, testing ? 30_000 : 3600_000);
     return () => clearInterval(t);
-  }, []);
+  }, [testing]);
 
   let page;
   if (route.view === "settings") page = <Accounts query={route.query} />;
@@ -120,7 +121,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Sidebar jobs={jobs} route={route} update={update?.new} />
+      <Sidebar jobs={jobs} route={route} update={update?.new} patch={update?.patch} />
       <main className={`main ${full ? "full" : ""}`}>
         {offline && (
           <div className="banner error floating">

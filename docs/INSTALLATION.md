@@ -22,6 +22,8 @@ Eine NVIDIA-Grafikkarte ist sehr zu empfehlen: Ohne sie dauern Transkript und Re
   auch nach dem Deinstallieren erhalten. Den Unterordner `data\secrets` nie weitergeben.
 - **Update:** Unten links erscheint „Update …“, sobald es eine neue Version gibt: laden, einspielen, fertig (**Einstellungen → Updates**).
   Falls dort ein Update-Schlüssel verlangt wird: bei uns melden. Von Hand geht es weiter mit der neuen `.msi`, einfach drüber installieren.
+- **Testversionen:** Unter Einstellungen → Updates lassen sich neue Änderungen sofort ausprobieren. Zurück geht es dort oder per Rechtsklick auf das
+  Symbol → „Testversion zurücknehmen“.
 - **Problem?** Rechtsklick aufs Symbol → „Protokoll öffnen“ und die Datei schicken.
 
 **Fehlt gegenüber der Entwicklerversion:** Lachen und Jubel erkennt Cadence nur aus dem Text statt aus dem Ton

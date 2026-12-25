@@ -88,9 +88,10 @@ def _startup() -> None:
     posts()
     projects()
     if not config.TEST_SERVER:
-        from . import gpu, update
+        from . import gpu, patch, update
 
         update.cleanup()
+        patch.cleanup()
         gpu.cleanup()
         lernen.start_background()
 
@@ -103,6 +104,9 @@ def _err(exc: Exception, code: int = 400) -> HTTPException:
 
 @app.get("/api/config")
 def get_config():
+    from . import patch
+
+    patch.confirm()
     app_settings = accounts.load_settings()["app"]
     return {
         "einstieg": not app_settings["einstieg_fertig"] and not any(config.JOBS_DIR.glob("*/job.json")),   # neue Installation
@@ -1804,9 +1808,10 @@ def gpu_download():
 
 @app.get("/api/update")
 def update_status(suchen: bool = False):
-    from . import update
+    from . import patch, update
 
     update.check(force=suchen)
+    patch.check(force=suchen)
     return {**update.status(), "busy": _busy()}
 
 
@@ -1828,6 +1833,29 @@ def update_install():
     try:
         update.install(_busy())
     except update.UpdateError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/patch/install")
+def patch_install():
+    """Neueste Testversion laden und damit neu starten."""
+    from . import patch
+
+    try:
+        return {"nr": patch.install(_busy())}
+    except patch.PatchError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/patch/zurueck")
+def patch_back():
+    """Zurück zur installierten Version."""
+    from . import patch
+
+    try:
+        patch.back(_busy())
+    except patch.PatchError as e:
         raise HTTPException(400, str(e))
     return {"ok": True}
 

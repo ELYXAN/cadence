@@ -21,8 +21,10 @@ static class Cadence
     static readonly object LogLock = new object();
     static Process server;
     static NotifyIcon tray;
-    static bool quitting;
+    static bool quitting, dropping;
     const int ExitUpdate = 42;  // Server will ein geladenes Update einspielen lassen (cadence/update.py)
+    const int ExitRestart = 43; // Neustart mit einem Schnell-Patch oder ohne (cadence/patch.py, Auswahl in start.py)
+    static readonly string Patch = Path.Combine(Home, "patch");
     static readonly bool AfterUpdate = Array.IndexOf(Environment.GetCommandLineArgs(), "--nach-update") > 0;
     static SynchronizationContext ui;
 
@@ -48,6 +50,7 @@ static class Cadence
             menu.Items.Add("KI einrichten …", null, delegate { Open(Url + "/#/einstellungen?bereich=ki"); });
             menu.Items.Add("Datenordner öffnen", null, delegate { Open(Home); });
             menu.Items.Add("Protokoll öffnen", null, delegate { Open(Log); });
+            menu.Items.Add("Testversion zurücknehmen", null, delegate { DropPatch(); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Beenden", null, delegate { Quit(); });
             tray.ContextMenuStrip = menu;
@@ -64,7 +67,7 @@ static class Cadence
     {
         if (File.Exists(Log) && new FileInfo(Log).Length > 5000000) File.Delete(Log);
         Write("=== Start " + DateTime.Now);
-        var p = new ProcessStartInfo(Path.Combine(App, @"python\python.exe"), "-m cadence web --port " + Port)
+        var p = new ProcessStartInfo(Path.Combine(App, @"python\python.exe"), "start.py web --port " + Port)
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.Combine(App, "app"),
             RedirectStandardOutput = true, RedirectStandardError = true,
@@ -73,6 +76,8 @@ static class Cadence
         Preset(p, "CF_DATA_DIR", Path.Combine(Home, "data"));
         Preset(p, "CF_CONTENT_DIR", Path.Combine(Home, "content"));
         p.EnvironmentVariables["CADENCE_UPDATE_DIR"] = Path.Combine(Home, "update");
+        Directory.CreateDirectory(Patch);
+        p.EnvironmentVariables["CADENCE_PATCH_DIR"] = Patch;
         p.EnvironmentVariables["CF_FFMPEG"] = Path.Combine(App, @"ffmpeg\ffmpeg.exe");
         p.EnvironmentVariables["CF_FFPROBE"] = Path.Combine(App, @"ffmpeg\ffprobe.exe");
         p.EnvironmentVariables["PATH"] = Path.Combine(App, "ffmpeg") + ";" + p.EnvironmentVariables["PATH"];
@@ -141,8 +146,46 @@ static class Cadence
             Application.Exit();
             return;
         }
+        // Kam ein neuer Patch nicht hoch („versuch“ liegt noch da), startet start.py beim zweiten Mal die Version davor
+        bool failed = File.Exists(Path.Combine(Patch, "versuch"));
+        if (server.ExitCode == ExitRestart || dropping || failed)
+        {
+            dropping = false;
+            try
+            {
+                Start();
+                tray.Text = "Cadence startet …";
+                tray.Visible = true;
+                new Thread(AfterRestart) { IsBackground = true }.Start();
+                return;
+            }
+            catch (Exception e) { Error("Cadence konnte nicht neu starten: " + e.Message); Application.Exit(); return; }
+        }
         Error("Cadence wurde unerwartet beendet. Was passiert ist, steht in:\n" + Log);
         Application.Exit();
+    }
+
+    // Nach einem Patch: Die offene Seite lädt sich selbst neu. Antwortet er nicht, gilt er als gescheitert
+    static void AfterRestart()
+    {
+        Process p = server;
+        if (WaitReady(60)) { ui.Post(delegate { tray.Text = "Cadence läuft"; }, null); return; }
+        if (File.Exists(Path.Combine(Patch, "versuch"))) try { p.Kill(); } catch (InvalidOperationException) { }
+    }
+
+    // Notausgang, falls ein Patch die Oberfläche unbrauchbar macht
+    static void DropPatch()
+    {
+        string f = Path.Combine(Patch, "stand.json");
+        if (!File.Exists(f) || !System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), "\"aktiv\":\\s*\\d"))
+        {
+            MessageBox.Show("Es läuft gerade keine Testversion.", "Cadence", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (MessageBox.Show("Zur normalen Version zurück? Cadence startet neu, laufende Arbeiten brechen ab.", "Cadence", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        File.WriteAllText(Path.Combine(Patch, "zurueck"), "");
+        dropping = true;
+        try { server.Kill(); } catch (InvalidOperationException) { }
     }
 
     // Der Installer ersetzt auch dieses Programm. Deshalb wartet eine unsichtbare PowerShell, bis es beendet ist, installiert
