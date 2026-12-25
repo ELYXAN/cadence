@@ -14,6 +14,12 @@ NVIDIA-Bibliotheken, ffmpeg, App, Oberfläche), `installer/Cadence.cs` ist das S
 unsichtbar), `installer/cadence.wxs` die Installer-Beschreibung (WiX 3.14, kein .NET-SDK nötig). In den Installer kommen nur Dateien, die
 Git nicht ignoriert, also nie `data/` oder Zugangsdaten.
 
+**Updates aus der App** (`cadence/update.py`, ab der ersten Version mit dieser Funktion): Cadence fragt den neuesten veröffentlichten Release ab,
+lädt die `.msi`, vergleicht sie mit der SHA-256 von GitHub und beendet sich mit Code 42. `Cadence.cs` startet dann den Installer und Cadence neu.
+Der Release-Text erscheint in der App (bis „**Installieren …“ bzw. „SHA-256“). Das Repo ist seit 2026-12-25 öffentlich, ein Schlüssel ist nicht nötig. Wäre es wieder privat, bräuchte jede Installation einen
+Lese-Schlüssel: GitHub → Settings → Developer settings → Fine-grained tokens, nur `ELYXAN/cadence`, nur „Contents: Read-only“. Er erlaubt auch das
+Lesen des Quellcodes und läuft ab. Liegen die Releases in einem öffentlichen Repo, reicht es, `REPO` in `update.py` zu ändern.
+
 **Pfade der installierten Version:** Programm `%LOCALAPPDATA%\Programs\Cadence`, Daten `%LOCALAPPDATA%\Cadence\data`, Referenzen
 `%LOCALAPPDATA%\Cadence\content` (über `CF_DATA_DIR`, `CF_CONTENT_DIR`). Playbooks und Kanal-Profil kommen aus dem Programmordner
 und werden mit Updates erneuert. Neuer Code darf nie in `PROJECT_ROOT` schreiben.

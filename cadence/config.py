@@ -70,7 +70,18 @@ def claude_bin() -> str:
     found = shutil.which("claude")
     if found:
         return found
-    raise FileNotFoundError("Claude Code CLI nicht gefunden (npm install -g @anthropic-ai/claude-code).")
+    raise FileNotFoundError("Claude ist auf diesem PC nicht eingerichtet. Das geht unter „Einstellungen → KI“.")
+
+
+def codex_bin() -> str:
+    """Findet Codex (OpenAI), das mit dem ChatGPT-Abo läuft."""
+    found = os.environ.get("CF_CODEX") or _first_existing([
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe",
+        Path.home() / ".local" / "bin" / "codex",
+    ]) or shutil.which("codex")
+    if found:
+        return found
+    raise FileNotFoundError("ChatGPT ist auf diesem PC nicht eingerichtet. Das geht unter „Einstellungen → KI“.")
 
 
 @lru_cache

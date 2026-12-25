@@ -1,4 +1,4 @@
-"""YouTube-Videos in den Upload-Ordner von Cadence herunterladen (yt-dlp).
+"""YouTube-Videos und Twitch-VODs in den Upload-Ordner von Cadence herunterladen (yt-dlp).
 
 Ganze Videos: gedacht für eigene Videos oder Videos, an denen man die Rechte hat – die Oberfläche
 fragt das vor jedem Download ab.
@@ -8,6 +8,7 @@ durch den User im Storyboard – Content-ID-Risiko trägt der User bewusst.
 from __future__ import annotations
 
 import re
+import subprocess
 import threading
 import time
 import uuid
@@ -15,7 +16,7 @@ from pathlib import Path
 
 from glob import escape as glob_escape
 
-from . import config
+from . import config, twitch
 from .render import slug
 
 DOWNLOAD_DIR = config.DATA_DIR / "uploads"
@@ -44,6 +45,16 @@ def _check_url(url: str) -> str:
     return url
 
 
+def _check_source(url: str) -> str:
+    """Ganze Videos: YouTube oder ein Twitch-VOD (B-Roll-Abschnitte nur von YouTube)."""
+    url = (url or "").strip()
+    if vid := twitch.vod_id(url):
+        return f"https://www.twitch.tv/videos/{vid}"
+    if "twitch.tv/" in url:
+        raise DownloadError("Bitte den Link eines einzelnen VODs verwenden (twitch.tv/videos/…).")
+    return _check_url(url)
+
+
 def _base_opts() -> dict:
     return {
         "quiet": True, "no_warnings": True, "noplaylist": True, "noprogress": True,
@@ -55,19 +66,23 @@ def info(url: str) -> dict:
     """Titel, Kanal, Länge und Vorschaubild – ohne Download."""
     import yt_dlp
 
-    url = _check_url(url)
+    url = _check_source(url)
+    is_twitch = bool(twitch.vod_id(url))
     try:
         with yt_dlp.YoutubeDL(_base_opts()) as ydl:
+            if is_twitch:
+                twitch.add_login(ydl)
             i = ydl.extract_info(url, download=False)
     except Exception as e:  # yt-dlp wirft viele Fehlertypen
         raise DownloadError(_clean_error(e))
     if i.get("_type") == "playlist":
         raise DownloadError("Das ist eine Playlist – bitte den Link eines einzelnen Videos verwenden.")
-    if i.get("is_live"):
+    if i.get("is_live") or i.get("live_status") == "is_live":
         raise DownloadError("Laufende Livestreams können nicht heruntergeladen werden.")
     heights = sorted({f.get("height") for f in i.get("formats", []) if f.get("height")})
     return {"id": i.get("id"), "title": i.get("title"), "channel": i.get("channel") or i.get("uploader"),
             "duration": i.get("duration"), "thumbnail": i.get("thumbnail"),
+            "timestamp": i.get("timestamp"),
             "max_height": heights[-1] if heights else None, "url": i.get("webpage_url") or url}
 
 
@@ -83,11 +98,32 @@ def _clean_error(e: Exception) -> str:
         return BLOCKED
 
     msg = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")
+    if "subscriber-only" in msg:
+        return twitch.subscriber_error()
     if "Private video" in msg or "Sign in" in msg:
         return "Das Video ist privat oder erfordert eine Anmeldung."
     if "unavailable" in msg.lower():
         return "Das Video ist nicht verfügbar."
     return msg[:300]
+
+
+def _start_at_zero(path: Path) -> None:
+    """Twitch-VODs beginnen oft nicht bei 0 (gemessen: 62 s). Ohne Neukodieren verschieben, sonst passen Transkript,
+    Vorschau und Schnitt nicht zusammen."""
+    probe = subprocess.run([config.ffmpeg_bin("ffprobe"), "-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0", str(path)],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+    try:
+        if abs(float(probe.stdout.strip())) < 0.1:
+            return
+    except ValueError:
+        raise DownloadError("Die geladene Datei ist nicht lesbar. Bitte noch einmal importieren.")
+    tmp = path.with_name(f"{path.stem}.null{path.suffix}")
+    res = subprocess.run([config.ffmpeg_bin(), "-y", "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(path), "-map", "0:v:0", "-map", "0:a?",
+                          "-c", "copy", "-movflags", "+faststart", str(tmp)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if res.returncode:
+        tmp.unlink(missing_ok=True)
+        raise DownloadError(f"Die Datei ließ sich nicht fertigstellen (genug Speicherplatz frei?): {res.stderr.strip()[-200:]}")
+    tmp.replace(path)
 
 
 class DownloadManager:
@@ -98,7 +134,11 @@ class DownloadManager:
         self.lock = threading.Lock()
 
     def start(self, url: str, quality: str = "1440") -> dict:
-        url = _check_url(url)
+        url = _check_source(url)
+        with self.lock:   # zweiter Klick auf dasselbe Video: laufenden Download weiterverwenden
+            for x in self.items.values():
+                if x["url"] == url and "start" not in x and x["status"] not in ("fertig", "fehler"):
+                    return dict(x)
         height = QUALITIES.get(quality, 1440)
         did = uuid.uuid4().hex[:10]
         item = {"id": did, "url": url, "status": "läuft", "progress": 0.0, "speed": None, "eta": None,
@@ -178,6 +218,7 @@ class DownloadManager:
         DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
         limit = f"[height<={height}]" if height else ""
         parts = {"bytes": {}}
+        vid = twitch.vod_id(item["url"])
 
         def hook(d):
             if d["status"] == "downloading":
@@ -186,27 +227,38 @@ class DownloadManager:
                                                      d.get("total_bytes") or d.get("total_bytes_estimate") or 0)
                 done = sum(a for a, _ in parts["bytes"].values())
                 total = sum(b for _, b in parts["bytes"].values()) or 1
-                item.update(progress=min(0.97, done / total * (0.97 if len(parts["bytes"]) > 1 else 0.6)),
+                share = done / total * (0.97 if len(parts["bytes"]) > 1 else 0.6)
+                if vid:   # Twitch: eine Datei aus vielen Stücken
+                    share = (d.get("fragment_index") or 0) / (d.get("fragment_count") or 1) * 0.97
+                item.update(progress=min(0.97, share),
                             speed=d.get("speed"), eta=d.get("eta"))
             elif d["status"] == "finished":
                 item["status"] = "läuft"
 
         def post_hook(d):
-            if d.get("status") == "started" and d.get("postprocessor") == "Merger":
+            if d.get("status") == "started" and d.get("postprocessor") in ("Merger", "FixupM3u8"):
                 item.update(status="zusammenführen", progress=0.97)
 
         try:
+            if vid and (have := twitch.loaded(vid)):
+                item.update(status="fertig", progress=1.0, path=str(have), title=have.stem)
+                return
             meta = info(item["url"])
             item["title"] = meta["title"]
             name = file_title(meta["title"] or meta["id"])
+            if vid:   # Streams heißen oft gleich: Datum dazu, sonst gälte der falsche als „schon geladen“
+                day = time.strftime(" (%d.%m.%Y)", time.localtime(meta["timestamp"])) if meta.get("timestamp") else f" ({vid})"
+                name = file_title(meta["title"], 130) + day
+                if (DOWNLOAD_DIR / f"{name}.mp4").exists():
+                    name = f"{file_title(meta['title'], 130)} ({vid})"
             target = DOWNLOAD_DIR / f"{name}.mp4"
             # schon geladen? (auch unter dem früheren Namensschema „titel-als-slug-<id>“)
             old = DOWNLOAD_DIR / f"{slug(meta['title'] or meta['id'], 60)}-{meta['id']}.mp4"
-            for done in (target, old):
+            for done in () if vid else (target, old):
                 if done.exists():
                     item.update(status="fertig", progress=1.0, path=str(done))
                     return
-            if any(DOWNLOAD_DIR.glob(f"{glob_escape(name)}.*")):  # gleicher Titel, anderes Video
+            if not vid and any(DOWNLOAD_DIR.glob(f"{glob_escape(name)}.*")):  # gleicher Titel, anderes Video
                 name = f"{name} ({meta['id']})"
                 target = DOWNLOAD_DIR / f"{name}.mp4"
             opts = {
@@ -219,11 +271,19 @@ class DownloadManager:
                 "progress_hooks": [hook], "postprocessor_hooks": [post_hook],
                 "retries": 5, "fragment_retries": 5, "concurrent_fragment_downloads": 4,
             }
+            if vid:   # Bild und Ton stecken in einer Datei
+                opts.update(format=f"b{limit}/b", concurrent_fragment_downloads=8)
             with yt_dlp.YoutubeDL(opts) as ydl:
+                if vid:
+                    twitch.add_login(ydl)
                 ydl.download([meta["url"]])
             found = target if target.exists() else next(iter(sorted(DOWNLOAD_DIR.glob(f"{glob_escape(name)}.*"))), None)
             if not found:
                 raise DownloadError("Download abgeschlossen, aber keine Datei gefunden.")
+            if vid:
+                item.update(status="zusammenführen", progress=0.97)
+                _start_at_zero(found)
+                twitch.remember(vid, found)
             item.update(status="fertig", progress=1.0, path=str(found))
         except Exception as e:
             item.update(status="fehler", error=e.args[0] if isinstance(e, DownloadError) else _clean_error(e))

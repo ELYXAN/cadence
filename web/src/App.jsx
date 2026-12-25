@@ -63,6 +63,8 @@ export default function App() {
   const [jobs, setJobs] = useState([]);
   const [config, setConfig] = useState(null);
   const [offline, setOffline] = useState(false);
+  const [update, setUpdate] = useState(null);
+  const [kiReady, setKiReady] = useState(true);
 
   const refreshJobs = useCallback(async () => {
     try {
@@ -79,6 +81,15 @@ export default function App() {
     const t = setInterval(refreshJobs, 2500);
     return () => clearInterval(t);
   }, [refreshJobs]);
+
+  useEffect(() => { api.kiReady().then((d) => setKiReady(d.bereit)).catch(() => {}); api.config().then(setConfig).catch(() => {}); }, [route.view]);
+
+  useEffect(() => { // gibt es eine neue Version? (der Server fragt höchstens alle 6 Stunden nach)
+    const look = () => api.update().then(setUpdate).catch(() => {});
+    look();
+    const t = setInterval(look, 3600_000);
+    return () => clearInterval(t);
+  }, []);
 
   let page;
   if (route.view === "settings") page = <Accounts query={route.query} />;
@@ -101,12 +112,15 @@ export default function App() {
 
   return (
     <div className="app">
-      <Sidebar jobs={jobs} route={route} />
+      <Sidebar jobs={jobs} route={route} update={update?.new} />
       <main className={`main ${full ? "full" : ""}`}>
         {offline && (
           <div className="banner error floating">
             <WifiOff size={16} /> Keine Verbindung zum Backend. Läuft „python -m cadence web“?
           </div>
+        )}
+        {!kiReady && !offline && route.view !== "settings" && (
+          <div className="banner error floating">Es ist noch keine KI eingerichtet. <a className="link" href="#/einstellungen?bereich=ki">Claude oder ChatGPT verbinden</a></div>
         )}
         {page}
       </main>

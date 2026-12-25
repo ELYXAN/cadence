@@ -1,4 +1,4 @@
-import { CalendarClock, ChartLine, Clapperboard, LayoutDashboard, Library, Palette, PanelsTopLeft, Plus, Settings, SquareDashed } from "lucide-react";
+import { ArrowUpCircle, CalendarClock, ChartLine, Clapperboard, LayoutDashboard, Library, Palette, PanelsTopLeft, Plus, Settings, SquareDashed } from "lucide-react";
 import { go } from "../router.js";
 import Logo from "./Logo.jsx";
 import { isRunning } from "./Status.jsx";
@@ -32,7 +32,7 @@ function NavItem({ item, route, badge }) {
   );
 }
 
-export default function Sidebar({ jobs, route }) {
+export default function Sidebar({ jobs, route, update }) {
   const running = jobs.filter((j) => isRunning(j.status)).length;
   const open = jobs.reduce((n, j) => n + (isRunning(j.status) ? 0 : j.open_count || 0), 0);
   return (
@@ -63,6 +63,7 @@ export default function Sidebar({ jobs, route }) {
       </nav>
 
       <nav className="nav side-bottom">
+        {update && <a href="#/einstellungen?bereich=updates" className="nav-item update"><ArrowUpCircle size={17} />Update {update.version}</a>}
         <NavItem item={{ view: "settings", href: "#/einstellungen", label: "Einstellungen", icon: Settings }} route={route} />
       </nav>
     </aside>

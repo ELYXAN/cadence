@@ -52,6 +52,12 @@ DEFAULT_SETTINGS = {
         "socials": {"youtube": "", "twitch": "", "tiktok": "", "instagram": "", "facebook": "", "x": "", "kick": "",
                     "spotify": "", "applepodcasts": ""},
     },
+    "ki": {
+        "anbieter": "",               # "claude" oder "codex" (ChatGPT-Abo); leer = was installiert ist
+    },
+    "twitch": {
+        "kanal": "",                  # Kanal für den VOD-Import (leer = Twitch-Name aus den Socials)
+    },
     "texte": {
         "description": "",            # Standard-Beschreibung für alle Shorts (leer = Text des Clips)
     },

@@ -736,7 +736,7 @@ class JobManager:
         todo = [c for c in clips if (not clip_ids or c["id"] in clip_ids) and c.get("status") != "verworfen"]
         n = len(todo)
         # Untertitel spätestens jetzt von der KI prüfen lassen (nur Clips, die noch nicht geprüft sind)
-        if meta.get("backend") in ("claude", "openai") and todo:
+        if meta.get("backend") in ("abo", "claude", "codex", "openai") and todo:
             from . import korrektur
             data = korrektur.load(d)
             if not all(korrektur._covered(data, c) for c in todo):

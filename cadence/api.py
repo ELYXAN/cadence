@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import accounts, config, lernen, meta, tiktok, youtube
+from . import __version__, accounts, config, lernen, meta, tiktok, youtube
 from . import llm as llm_mod
 from .jobs import JobError, JobManager
 from .posts import PostError, PostManager
@@ -25,7 +25,7 @@ VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".flv", ".ts"}
 UPLOAD_DIR = config.DATA_DIR / "uploads"
 WEB_DIST = config.PROJECT_ROOT / "web" / "dist"
 
-app = FastAPI(title="Cadence", version="0.2.0")
+app = FastAPI(title="Cadence", version=__version__)
 
 
 def _quiet_connection_resets() -> None:
@@ -65,6 +65,9 @@ def _startup() -> None:
     posts()
     projects()
     if not config.TEST_SERVER:
+        from . import update
+
+        update.cleanup()
         lernen.start_background()
 
 
@@ -84,11 +87,11 @@ def get_config():
             {"id": "fit", "label": "Ganzes Bild", "hint": "Komplettes Bild, unscharfer Hintergrund"},
         ],
         "backends": [
-            {"id": "claude", "label": "Claude (dein Abo über Claude Code)"},
+            {"id": "abo", "label": f"{llm_mod.NAMES[llm_mod.provider()]} (dein Abo)"},
             {"id": "openai", "label": "OpenAI API", "available": bool(os.environ.get("OPENAI_API_KEY"))},
         ],
         "whisper_models": ["large-v3-turbo", "large-v3", "medium", "small"],
-        "defaults": {"layout": "face", "backend": "claude", "count": config.DEFAULT_CLIP_COUNT,
+        "defaults": {"layout": "face", "backend": "abo", "count": config.DEFAULT_CLIP_COUNT,
                      "whisper": config.DEFAULT_WHISPER_MODEL, "auto_render": False},
     }
 
@@ -98,7 +101,7 @@ def get_config():
 class JobIn(BaseModel):
     video: str
     layout: str = "gaming"                      # nur fürs Startformat; Maske wählt man im Clip-Studio
-    backend: str = "claude"
+    backend: str = "abo"
     count: int = Field(default=config.DEFAULT_CLIP_COUNT, ge=1, le=30)
     whisper: str = config.DEFAULT_WHISPER_MODEL
     llm_model: str | None = None
@@ -1598,6 +1601,52 @@ def download_start(body: DownloadIn):
         raise HTTPException(400, str(e))
 
 
+# Twitch-VODs: Liste und Anmeldung (cadence/twitch.py); geladen wird über /api/download
+
+class TwitchTokenIn(BaseModel):
+    token: str
+
+
+@app.get("/api/twitch")
+def twitch_status():
+    from . import twitch
+
+    return {"kanal": twitch.default_channel(), "konto": twitch.login_name()}
+
+
+@app.get("/api/twitch/vods")
+def twitch_vods(kanal: str):
+    from . import twitch
+
+    try:
+        found = twitch.vods(kanal)
+        name = twitch.channel_name(kanal)
+    except twitch.TwitchError as e:
+        raise HTTPException(400, str(e))
+    if found:
+        accounts.save_settings({"twitch": {"kanal": name}})
+    used = {Path(j["video"]).name: j["id"] for j in jobs().list_jobs() if j.get("video")}
+    return [{**v, "job": used.get(Path(v["path"]).name) if v["path"] else None} for v in found]
+
+
+@app.put("/api/twitch/login")
+def twitch_login(body: TwitchTokenIn):
+    from . import twitch
+
+    try:
+        return {"konto": twitch.save_token(body.token)}
+    except twitch.TwitchError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/twitch/login")
+def twitch_logout():
+    from . import twitch
+
+    twitch.remove_token()
+    return {"konto": None}
+
+
 class BrollSearchIn(BaseModel):
     query: str
 
@@ -1633,6 +1682,90 @@ def download_status(did: str):
     if not item:
         raise HTTPException(404, "Download nicht gefunden")
     return item
+
+
+# ---------------------------------------------------------------- KI-Abo (cadence/llm.py)
+
+@app.get("/api/ki")
+def ki_status():
+    return {"anbieter": llm_mod.provider(), "abos": llm_mod.status()}
+
+
+@app.get("/api/ki/bereit")
+def ki_ready():
+    """Schnelle Prüfung für den Hinweis beim Start (ohne Anmeldestatus)."""
+    return {"bereit": llm_mod.installed(llm_mod.provider())}
+
+
+@app.post("/api/ki/{name}/einrichten")
+def ki_setup(name: str):
+    if name not in llm_mod.SETUP:
+        raise HTTPException(404, "Unbekannte KI")
+    return llm_mod.setup(name)
+
+
+# ---------------------------------------------------------------- Updates (cadence/update.py)
+
+class UpdateTokenIn(BaseModel):
+    token: str = ""
+
+
+def _busy() -> list[str]:
+    """Was gerade läuft und durch einen Neustart abbräche."""
+    from . import posts as posts_mod, projects as projects_mod
+    from .jobs import RUNNING
+
+    out = []
+    if any(j["status"] in RUNNING for j in jobs().list_jobs()):
+        out.append("ein Short-Video ist in Arbeit")
+    if any(p["status"] in projects_mod.RUNNING for p in projects().list()):
+        out.append("ein Long-Form-Video ist in Arbeit")
+    if any(p["status"] == posts_mod.UPLOADING for p in posts().list()):
+        out.append("ein Post wird hochgeladen")
+    if any(d["status"] not in ("fertig", "fehler") for d in list(downloads.items.values())):
+        out.append("ein Download läuft")
+    return out
+
+
+@app.get("/api/update")
+def update_status(suchen: bool = False):
+    from . import update
+
+    update.check(force=suchen)
+    return {**update.status(), "busy": _busy()}
+
+
+@app.post("/api/update/download")
+def update_download():
+    from . import update
+
+    try:
+        update.download()
+    except update.UpdateError as e:
+        raise HTTPException(400, str(e))
+    return {**update.status(), "busy": _busy()}
+
+
+@app.post("/api/update/install")
+def update_install():
+    from . import update
+
+    try:
+        update.install(_busy())
+    except update.UpdateError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.put("/api/update/token")
+def update_token(body: UpdateTokenIn):
+    from . import update
+
+    try:
+        update.save_token(body.token)
+    except update.UpdateError as e:
+        raise HTTPException(400, str(e))
+    return {**update.status(), "busy": _busy()}
 
 
 # ---------------------------------------------------------------- Weboberfläche

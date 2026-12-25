@@ -196,13 +196,13 @@ function Timeline({ data, dur, lines, sel, locked, cb, head, zoomer }) {
           <div className="tl-label" />
           {ticks.list.filter((x) => (dur - x) * pps > 14).map((x) => <span key={x} className="tl-tick" style={{ left: GUT + x * pps }}>{ticks.step < 1 ? clock(x) : short(x)}</span>)}
         </div>
-        {row("one", Type, "Caption", caption ? block({ kind: "caption", t0: caption.from, t1: caption.until }, "cap", "Caption")
+        {row("one c-cap", Type, "Caption", caption ? block({ kind: "caption", t0: caption.from, t1: caption.until }, "cap", "Caption")
           : <button className="tl-empty" onPointerDown={(e) => e.stopPropagation()} onClick={() => cb.current.open({ kind: "caption" })}>Caption einblenden</button>)}
-        {row("one", AtSign, "Socials", socials ? block({ kind: "socials", mode: socials.mode, t0: socials.s0, t1: Math.min(socials.s1, dur) }, "soc", socials.mode === "outro" ? "Abspann" : "Socials")
-          : <button className="tl-empty" onPointerDown={(e) => e.stopPropagation()} onClick={() => cb.current.open({ kind: "socials" })}>Socials einblenden</button>)}
-        {row("subs", Subtitles, "Untertitel", <Subs lines={lines} pps={pps} cb={cb} />)}
+        {row("one c-soc", AtSign, "Socials", socials ? block({ kind: "socials", mode: socials.mode, t0: socials.s0, t1: Math.min(socials.s1, dur) }, "soc", socials.mode === "outro" ? "Abspann" : "Socials")
+          : <button className="tl-empty" onPointerDown={(e) => e.stopPropagation()} onClick={() => cb.current.open({ kind: "socials" })}>{data.look?.opts?.socials ? <span className="warn-text">Kanalnamen fehlen, hier eintragen</span> : "Socials einblenden"}</button>)}
+        {row("subs c-sub", Subtitles, "Untertitel", <Subs lines={lines} pps={pps} cb={cb} />)}
         {Array.from({ length: lanesN + 1 }, (_, i) => lanesN - i).map((n) => (
-          <div key={`f${n}`} className={`tl-row foot ${n === lanesN ? "free" : ""}`} style={{ height: LANE }}>
+          <div key={`f${n}`} className={`tl-row foot c-foot ${n === lanesN ? "free" : ""}`} style={{ height: LANE }}>
             <div className="tl-label">{n === lanesN && lanesN > 0 ? <span className="muted">+ Ebene</span> : n === 0 ? <><Film size={13} /><span>Bild & Footage</span></> : <span className="muted">Ebene {n + 1}</span>}</div>
             <div className="tl-lane" style={{ width: dur * pps }}>
               {lanesN === 0 && <span className="tl-empty static">Bild hierher ziehen oder oben „Bild“ bzw. „Footage“ wählen</span>}
@@ -211,7 +211,7 @@ function Timeline({ data, dur, lines, sel, locked, cb, head, zoomer }) {
             </div>
           </div>
         ))}
-        {row("video", Clapperboard, "Video", <>
+        {row("video c-video", Clapperboard, "Video", <>
           {pieces.map((p, i) => (
             <div key={i} className={`tl-piece ${p.src}`} style={{ left: p.o0 * pps, width: Math.max(1, (p.o1 - p.o0) * pps - 1.5) }}>
               {p.zooms.map(([a, b], j) => <span key={j} className="tl-zoom" style={{ left: (a - p.o0) * pps, width: (b - a) * pps }} />)}

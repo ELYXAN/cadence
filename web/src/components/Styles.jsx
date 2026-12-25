@@ -199,7 +199,7 @@ function StyleDetail({ styleId, defaults, hasKey, onChange, onDeleted }) {
 
       <section className="card form-section">
         <div className="form-section-head"><span className="step-num"><FolderOpen size={14} /></span><h2>Videos aus Ordner <span className="muted">(optional)</span></h2></div>
-        <p className="muted small">Eigene oder Referenz-Shorts als Dateien. Daraus lernt Cadence Hooks, Schnitttempo und den Untertitel-Stil (Claude schaut sich Standbilder an).</p>
+        <p className="muted small">Eigene oder Referenz-Shorts als Dateien. Daraus lernt Cadence Hooks, Schnitttempo und den Untertitel-Stil (Die KI schaut sich Standbilder an).</p>
         {s.folder ? (
           <div className="chosen"><FolderOpen size={18} /><strong className="ellipsis">{s.folder.path}</strong><span className="chip-soft">{s.folder.count} Videos</span>
             <button className="icon-btn sm push" onClick={() => act(() => api.setStyleFolder(styleId, null))}><X size={14} /></button></div>

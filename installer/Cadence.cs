@@ -22,6 +22,8 @@ static class Cadence
     static Process server;
     static NotifyIcon tray;
     static bool quitting;
+    const int ExitUpdate = 42;  // Server will ein geladenes Update einspielen lassen (cadence/update.py)
+    static readonly bool AfterUpdate = Array.IndexOf(Environment.GetCommandLineArgs(), "--nach-update") > 0;
     static SynchronizationContext ui;
 
     [STAThread]
@@ -43,7 +45,7 @@ static class Cadence
             var menu = new ContextMenuStrip();
             ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
             menu.Items.Add("Cadence öffnen", null, delegate { Open(Url); });
-            menu.Items.Add("Claude einrichten …", null, delegate { SetupClaude(); });
+            menu.Items.Add("KI einrichten …", null, delegate { Open(Url + "/#/einstellungen?bereich=ki"); });
             menu.Items.Add("Datenordner öffnen", null, delegate { Open(Home); });
             menu.Items.Add("Protokoll öffnen", null, delegate { Open(Log); });
             menu.Items.Add(new ToolStripSeparator());
@@ -70,6 +72,7 @@ static class Cadence
         };
         Preset(p, "CF_DATA_DIR", Path.Combine(Home, "data"));
         Preset(p, "CF_CONTENT_DIR", Path.Combine(Home, "content"));
+        p.EnvironmentVariables["CADENCE_UPDATE_DIR"] = Path.Combine(Home, "update");
         p.EnvironmentVariables["CF_FFMPEG"] = Path.Combine(App, @"ffmpeg\ffmpeg.exe");
         p.EnvironmentVariables["CF_FFPROBE"] = Path.Combine(App, @"ffmpeg\ffprobe.exe");
         p.EnvironmentVariables["PATH"] = Path.Combine(App, "ffmpeg") + ";" + p.EnvironmentVariables["PATH"];
@@ -95,40 +98,14 @@ static class Cadence
         {
             tray.Text = "Cadence läuft";
             if (Environment.GetEnvironmentVariable("CADENCE_QUIET") == "1") return;
+            if (AfterUpdate)  // die offene Seite lädt sich selbst neu, kein zweiter Tab
+            {
+                tray.ShowBalloonTip(5000, "Cadence ist wieder da", "Das Update ist durch. Doppelklick auf dieses Symbol öffnet Cadence.", ToolTipIcon.None);
+                return;
+            }
             Open(Url);
             tray.ShowBalloonTip(5000, "Cadence läuft", "Cadence sitzt hier neben der Uhr. Für geplante Posts muss es laufen.", ToolTipIcon.None);
-            if (FindClaude() == null)
-            {
-                var a = MessageBox.Show("Cadence sucht die besten Stellen mit Claude Code. Das ist auf diesem PC noch nicht installiert.\n\n" +
-                    "Jetzt von claude.ai installieren und anmelden? Du brauchst dafür ein Claude-Abo.\n\n" +
-                    "Später geht es über das Cadence-Symbol neben der Uhr → „Claude einrichten“.",
-                    "Cadence", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                if (a == DialogResult.Yes) SetupClaude();
-            }
         }, null);
-    }
-
-    // dieselben Orte wie config.claude_bin()
-    static string FindClaude()
-    {
-        string npm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe");
-        string own = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @".local\bin\claude.exe");
-        if (File.Exists(npm)) return npm;
-        if (File.Exists(own)) return own;
-        foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
-            try { string f = Path.Combine(dir.Trim('"', ' '), "claude.exe"); if (dir.Trim() != "" && File.Exists(f)) return f; } catch (ArgumentException) { }
-        return null;
-    }
-
-    static void SetupClaude()
-    {
-        string install = FindClaude() == null ? "Write-Host 'Claude Code wird installiert ...'; irm https://claude.ai/install.ps1 | iex; " : "";
-        string find = "$c = \"$env:USERPROFILE\\.local\\bin\\claude.exe\"; ";
-        if (install == "") find = "$c = '" + FindClaude().Replace("'", "''") + "'; ";
-        string cmd = install + find + "Write-Host 'Jetzt im Browser mit deinem Claude-Konto anmelden ...'; & $c auth login; & $c auth status; " +
-            "Write-Host ''; Write-Host 'Fertig, wenn oben loggedIn true steht. Dieses Fenster kannst du schliessen.'";
-        Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NoExit -ExecutionPolicy Bypass -EncodedCommand " +
-            Convert.ToBase64String(Encoding.Unicode.GetBytes(cmd))) { UseShellExecute = true });
     }
 
     // Mitgelieferte Referenzen nur beim allerersten Start kopieren; danach gehören sie dem Nutzer
@@ -157,9 +134,34 @@ static class Cadence
     {
         if (quitting) return;
         tray.Visible = false;
+        if (server.ExitCode == ExitUpdate)
+        {
+            try { InstallUpdate(); }
+            catch (Exception e) { Error("Das Update konnte nicht starten: " + e.Message); }
+            Application.Exit();
+            return;
+        }
         Error("Cadence wurde unerwartet beendet. Was passiert ist, steht in:\n" + Log);
         Application.Exit();
     }
+
+    // Der Installer ersetzt auch dieses Programm. Deshalb wartet eine unsichtbare PowerShell, bis es beendet ist, installiert
+    // (nur Fortschrittsbalken) und startet Cadence neu. Schlägt es fehl, stellt Windows die alte Version wieder her.
+    static void InstallUpdate()
+    {
+        string dir = Path.Combine(Home, "update"), msi = Path.Combine(dir, "Cadence.msi"), log = Path.Combine(dir, "install.log");
+        if (!File.Exists(msi)) throw new FileNotFoundException("Die Update-Datei fehlt.");
+        Write("=== Update " + DateTime.Now);
+        string cmd = "Wait-Process -Id " + Process.GetCurrentProcess().Id + " -Timeout 60 -ErrorAction SilentlyContinue; " +
+            "$p = Start-Process msiexec.exe -ArgumentList " + Quote("/i \"" + msi + "\" /passive /norestart /l*v \"" + log + "\"") + " -Wait -PassThru; " +
+            "if ($p.ExitCode -notin 0, 1602, 3010) { Add-Type -AssemblyName System.Windows.Forms; " +
+            "[void][System.Windows.Forms.MessageBox]::Show(" + Quote("Das Update hat nicht geklappt, Cadence startet mit der bisherigen Version. Einzelheiten stehen in:\n" + log) + ", 'Cadence') }; " +
+            "Start-Process -FilePath " + Quote(Application.ExecutablePath) + " -ArgumentList '--nach-update'";
+        Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
+            Convert.ToBase64String(Encoding.Unicode.GetBytes(cmd))) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Home });
+    }
+
+    static string Quote(string text) { return "'" + text.Replace("'", "''") + "'"; }
 
     static bool Answers()
     {

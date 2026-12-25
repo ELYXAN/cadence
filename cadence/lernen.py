@@ -548,7 +548,7 @@ def analyse() -> dict:
         vergleich="\n".join(f"- {c['merkmal']} ({c['ja']}): {c['n']} Shorts, {c['aufrufe']} Aufrufe, {c['gesehen']} % | {c['nein']}: "
                             f"{c['n_rest']} Shorts, {c['aufrufe_rest']} Aufrufe, {c['gesehen_rest']} % | mittlere Wertung {c['wertung']} zu {c['wertung_rest']} | Beleg: {c['stufe']}" for c in comp) or "zu wenig Daten",
         shorts="\n".join(_describe(v) for v in shown))
-    res = llm.ask("claude", prompt, SCHEMA)
+    res = llm.ask("abo", prompt, SCHEMA)
     by_key = {c["merkmal"]: c for c in comp}
     ids = {v["id"] for v in vs}
     found = []

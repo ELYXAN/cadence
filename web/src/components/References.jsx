@@ -452,7 +452,7 @@ function FolderPage({ folderId }) {
             <button className="btn sm" disabled={suggesting} onClick={async () => {
               setSuggesting(true);
               try { setR(await api.suggestReference(folderId)); toast("KI-Vorschlag übernommen – bitte prüfen"); } catch (e) { toast(e.message, "bad"); } finally { setSuggesting(false); }
-            }} title="Claude schaut sich Screenshots, Vorschaubilder und Video-Titel an und füllt leere Felder">
+            }} title="Die KI schaut sich Screenshots, Vorschaubilder und Video-Titel an und füllt leere Felder">
               {suggesting ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}{suggesting ? "Analysiert …" : "KI-Vorschlag"}
             </button>
           </div>

@@ -38,7 +38,7 @@ Gib das ganze Skript im vorgegebenen JSON-Format zurück."""
 
 def revise_script(script: dict, notes: list[str], schema: dict, style: str = "") -> dict:
     import json
-    new = llm.ask("claude", SCRIPT_PROMPT.format(notes="\n".join(f"- {n}" for n in notes), script=json.dumps(script, ensure_ascii=False, indent=1),
+    new = llm.ask("abo", SCRIPT_PROMPT.format(notes="\n".join(f"- {n}" for n in notes), script=json.dumps(script, ensure_ascii=False, indent=1),
                                                  style=style), schema)
     if not new.get("kapitel") or not any(a["text"].strip() for c in new["kapitel"] for a in c["abschnitte"]):
         raise szenen.SceneError("Die KI hat kein brauchbares Skript geliefert. Bitte noch einmal versuchen.")
@@ -128,7 +128,8 @@ def check(scenes: list[dict], ids: list[int], seconds, work: Path, log=print) ->
         wanted = "\n".join(f"[{i + 1}] {'Ersatzbild aus dem Spiel ' + scenes[i]['spiel'] if scenes[i]['typ'] == 'kamera' else scenes[i]['spiel'] + ': ' + scenes[i]['beschreibung']}"
                            f" – gesprochen: „{scenes[i]['text'][:220]}“" for i in part)
         try:
-            res = llm.ask_claude_code(CHECK_PROMPT.format(sheets=", ".join(sheets), wanted=wanted), CHECK_SCHEMA, tools="Read", add_dir=str(folder.resolve()))
+            res = llm.ask_images(CHECK_PROMPT.format(sheets=", ".join(sheets), wanted=wanted), CHECK_SCHEMA,
+                                 [folder.resolve() / s for s in sheets], folder.resolve())
         except (llm.LLMError, ValueError) as exc:  # Prüfung ist Zugabe: ohne sie geht es weiter
             log(f"  Prüfung teilweise ausgefallen: {str(exc)[:160]}")
             return []
@@ -212,7 +213,7 @@ def interpret(scenes: list[dict], times: dict[str, float], notes: list[dict], te
         f"zeigt: {(s['grund'] + ' (aus „' + s['quelle_titel'][:70] + '“)') if s['file'] and s['quelle_titel'] else Path(s['file']).name if s['file'] else 'noch nichts'}"
         f"{' · Grafik ' + s['grafik']['vorlage'] + ' „' + s['grafik']['titel'] + '“' if s['grafik'] else ''} · Text: „{s['text']}“" for i, s in enumerate(scenes))
     voice = "Beides ist erlaubt." if text_ok else "Der Ton ist schon aufgenommen: \"text\" geht nicht, \"loeschen\" schon. Neue Sätze müsste der Creator neu einsprechen."
-    return llm.ask("claude", EDIT_PROMPT.format(notes="\n".join(map(note, notes)), plan=plan, voice=voice, music=_music_text(p, index)), EDIT_SCHEMA)
+    return llm.ask("abo", EDIT_PROMPT.format(notes="\n".join(map(note, notes)), plan=plan, voice=voice, music=_music_text(p, index)), EDIT_SCHEMA)
 
 
 def _music_text(p: dict | None, index: dict[str, int]) -> str:

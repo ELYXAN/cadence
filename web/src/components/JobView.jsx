@@ -101,7 +101,7 @@ export default function JobView({ jobId, onChange }) {
           <h1 title={job.name}>{job.name}</h1>
           <div className="meta-chips">
             <span className="meta-chip" title={job.layout === "mask" ? "Eigene Maske (Kopie beim Anlegen des Jobs)" : undefined}><Layers size={13} />{job.layout === "mask" ? `Maske: ${job.mask?.name || "?"}` : LAYOUT_NAMES[job.layout] || job.layout}</span>
-            <span className="meta-chip"><Bot size={13} />{job.backend === "claude" ? "Claude" : "OpenAI"}</span>
+            <span className="meta-chip"><Bot size={13} />{job.backend === "openai" ? "OpenAI API" : "KI-Abo"}</span>
             <span className="meta-chip"><Clapperboard size={13} />{clips.length || job.count} Clips</span>
             {trackInfo && <span className="meta-chip"><AudioLines size={13} />{trackInfo}</span>}
             <button className="meta-chip chip-btn" onClick={() => setStyleOpen(true)} disabled={running && job.status !== "wartet"} title="Stil dieses Jobs ansehen oder wechseln">

@@ -26,10 +26,21 @@ export const ANIMATIONS = [
   ["minimal", "Minimal – ohne Effekte"],
 ];
 
+/** Ein Feld je Plattform, gespeichert beim Verlassen (Einstellungen und Clip-Studio → Feinschliff). */
+export function SocialFields({ saved, onSave }) {
+  const [handles, setHandles] = useState(saved);
+  return PLATFORMS.map(([k, label, ph]) => (
+    <label key={k} className="field"><span>{label}</span>
+      <input value={handles[k] || ""} placeholder={ph}
+        onChange={(e) => setHandles({ ...handles, [k]: e.target.value })}
+        onBlur={() => (handles[k] || "") !== (saved[k] || "") && onSave(handles)} />
+    </label>
+  ));
+}
+
 /** Shorts-Voreinstellungen: Socials-Einblendung, Standard-Animation. */
 export default function ShortsSettings({ data, onReload }) {
   const s = data.settings.shorts;
-  const [handles, setHandles] = useState(s.socials);
   const [text, setText] = useState(s.socials_text);
   const [desc, setDesc] = useState(data.settings.texte.description);
   const saveDesc = async () => {
@@ -67,13 +78,7 @@ export default function ShortsSettings({ data, onReload }) {
         <span><strong>Socials einblenden</strong><span className="muted small block">Gilt für neue Renderings; beim Anlegen eines Jobs einzeln abschaltbar</span></span>
       </label>
       <div className="form-grid settings">
-        {PLATFORMS.map(([k, label, ph]) => (
-          <label key={k} className="field"><span>{label}</span>
-            <input value={handles[k] || ""} placeholder={ph}
-              onChange={(e) => setHandles({ ...handles, [k]: e.target.value })}
-              onBlur={() => handles[k] !== s.socials[k] && save({ socials: handles }, "Gespeichert")} />
-          </label>
-        ))}
+        <SocialFields saved={s.socials} onSave={(socials) => save({ socials }, "Gespeichert")} />
         <label className="field"><span>Überschrift</span>
           <input value={text} onChange={(e) => setText(e.target.value)} onBlur={() => text !== s.socials_text && save({ socials_text: text }, "Gespeichert")} />
         </label>

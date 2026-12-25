@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AudioLines, Copy, KeyRound, LogIn, Mic, Smartphone, Unplug, Upload } from "lucide-react";
+import { ArrowUpCircle, AudioLines, Bot, Copy, KeyRound, LogIn, Mic, Smartphone, Unplug, Upload } from "lucide-react";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
 import { PlatformIcon } from "./Status.jsx";
 import MetaAccount from "./MetaAccount.jsx";
 import VoiceSettings from "./VoiceSettings.jsx";
 import ShortsSettings from "./ShortsSettings.jsx";
+import KiSettings from "./KiSettings.jsx";
+import Updates from "./Updates.jsx";
 import { Voices } from "./Projects.jsx";
 
 // Einstellungen mit eigener Seitenleiste: Bereiche in Gruppen, je ein Tab (#/einstellungen?bereich=<id>).
@@ -18,11 +20,15 @@ const NAV = [
     { id: "facebook", label: "Facebook", platform: "facebook" },
   ] },
   { group: "Produktion", items: [
+    { id: "ki", label: "KI", icon: Bot, hint: "Claude oder ChatGPT" },
     { id: "shorts", label: "Shorts-Standards", icon: Smartphone, hint: "Socials, Animation" },
   ] },
   { group: "Stimmen", items: [
     { id: "ki-stimme", label: "KI-Stimme", icon: AudioLines, hint: "ElevenLabs" },
     { id: "stimmen", label: "Eigene Stimmen", icon: Mic, hint: "Stimmklon" },
+  ] },
+  { group: "App", items: [
+    { id: "updates", label: "Updates", icon: ArrowUpCircle, hint: "Neue Versionen" },
   ] },
 ];
 const IDS = NAV.flatMap((g) => g.items.map((i) => i.id));
@@ -296,6 +302,8 @@ export default function Accounts({ query }) {
       {tab === "shorts" && <ShortsSettings data={data} onReload={load} />}
       {tab === "ki-stimme" && <VoiceSettings data={data} onReload={load} />}
       {tab === "stimmen" && <Voices />}
+      {tab === "ki" && <KiSettings />}
+      {tab === "updates" && <Updates />}
         </div>
       </div>
     </div>

@@ -158,7 +158,7 @@ export default function ProjectView({ projectId, query = {} }) {
       {p.output && <OutputCard p={p} onShorts={(layout) => act(async () => { const j = await api.shortsFromProject(projectId, layout, 6); go(`/job/${encodeURIComponent(j.id)}`); }, "Shorts-Job gestartet")} />}
 
       {!script ? (
-        <div className="empty"><Loader2 size={26} className="spin" /><div>Claude schreibt das Skript …</div></div>
+        <div className="empty"><Loader2 size={26} className="spin" /><div>Die KI schreibt das Skript …</div></div>
       ) : (
         <div className="project-grid">
           <div className="project-main">

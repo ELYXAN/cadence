@@ -232,7 +232,7 @@ def find_highlights(transcript: dict, backend: str = "claude", count: int = conf
         return llm.ask(backend, prompt, CLIP_SCHEMA, model=model).get("clips", [])
 
     if duration <= LONG_VIDEO_SEC:
-        log(f"Suche die besten Stellen mit Backend '{backend}' …")
+        log(f"Suche die besten Stellen mit {llm.NAMES.get(llm.resolve(backend), backend)} …")
         ordered = sorted(ask(transcript, audio, count), key=lambda c: -int(c.get("score", 0)))
     else:
         ordered = _search_long(transcript, audio, count, duration, ask, backend, model, style_rules, log)
