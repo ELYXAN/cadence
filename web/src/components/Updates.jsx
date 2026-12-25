@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpCircle, Download, KeyRound, Loader2, RefreshCw, RotateCw } from "lucide-react";
+import { ArrowUpCircle, Download, FlaskConical, KeyRound, Loader2, RefreshCw, RotateCw } from "lucide-react";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
 
@@ -65,7 +65,7 @@ export default function Updates() {
   );
 
   const next = u?.new, ready = next && u.ready === next.version;
-  return (
+  return (<>
     <section className="card account-card">
       <div className="account-head"><ArrowUpCircle size={20} /><div>
         <h2>{next ? `Cadence ${next.version} ist da` : "Updates"}</h2>
@@ -89,6 +89,52 @@ export default function Updates() {
           : <button className="btn primary" disabled={busy} onClick={() => run(api.updateDownload)}><Download size={15} />Update laden{next.size ? ` (${gb(next.size)})` : ""}</button>)}
       </div>
       {u && (u.need_token || u.has_token) && <Token has={u.has_token && !u.need_token} onSaved={(x) => { setU(x); setError(null); }} />}
+    </section>
+    {u?.patch.moeglich && <Patches u={u} setU={setU} />}
+  </>);
+}
+
+/** Testkanal: Schnell-Patches einspielen und zurücknehmen (cadence/patch.py). */
+function Patches({ u, setU }) {
+  const { an, aktiv, notiz, neu, gescheitert, braucht, error: searchError } = u.patch;
+  const [error, setError] = useState(null);
+  const [wait, setWait] = useState(null); // Zeitpunkt des Neustarts
+  useEffect(() => {
+    if (!wait) return undefined;
+    let gone = false;
+    const t = setInterval(async () => {
+      try {
+        const now = await api.update();
+        if (gone || now.patch.aktiv !== aktiv) window.location.reload();
+      } catch { gone = true; }
+      if (Date.now() - wait > 3 * 60_000) { setWait(null); setError("Der Neustart dauert ungewöhnlich lange. Rechtsklick auf das Cadence-Symbol neben der Uhr → „Testversion zurücknehmen“."); }
+    }, 1000);
+    return () => clearInterval(t);
+  }, [wait, aktiv]);
+  const go = async (fn) => { setError(null); setWait(0); try { await fn(); setWait(Date.now()); } catch (e) { setWait(null); setError(e.message); } };
+  const toggle = async (testkanal) => {
+    setError(null);
+    try { await api.saveSettings({ app: { testkanal } }); setU(await api.update(true)); } catch (e) { setError(e.message); }
+  };
+  const working = wait !== null, blocked = u.busy.length > 0;
+  return (
+    <section className="card account-card">
+      <div className="account-head"><FlaskConical size={20} /><div>
+        <h2>{working ? "Cadence startet neu …" : aktiv ? `Testversion ${aktiv} läuft` : "Testversionen"}</h2>
+        <p className="muted small">{working ? "Das dauert ein paar Sekunden, danach lädt sich diese Seite neu." : aktiv && notiz ? notiz
+          : "Neue Änderungen sofort ausprobieren, noch vor dem nächsten Update. Zurück geht jederzeit."}</p>
+      </div></div>
+      {(error || searchError) && <div className="banner error">{error || searchError}</div>}
+      {gescheitert && !working && <div className="banner error">Testversion {gescheitert} ist nicht gestartet. Cadence läuft mit der Version davor weiter.</div>}
+      <label className="check-inline" style={{ alignSelf: "flex-start" }}><input type="checkbox" checked={an} disabled={working} onChange={(e) => toggle(e.target.checked)} /> Testversionen anbieten</label>
+      {braucht && <p className="muted small">Testversionen gibt es gerade für Cadence {braucht}. Spiel zuerst das Update ein.</p>}
+      {neu && !working && <p className="small"><strong>Testversion {neu.nr}:</strong> {neu.notiz}</p>}
+      {an && !neu && !braucht && !working && !searchError && <p className="muted small">Gerade gibt es keine neue. Cadence sieht alle 30 Sekunden nach.</p>}
+      {blocked && (neu || aktiv) && <p className="muted small">Noch nicht möglich: {u.busy.join(", ")}.</p>}
+      {(neu || aktiv) && <div className="row-between">
+        {aktiv ? <button className="btn sm ghost" disabled={working || blocked} onClick={() => go(api.patchBack)}>Zurück zu {u.version}</button> : <span />}
+        {neu && <button className="btn primary" disabled={working || blocked} onClick={() => go(api.patchInstall)}>{working ? <Loader2 size={15} className="spin" /> : <RotateCw size={15} />}Einspielen und neu starten</button>}
+      </div>}
     </section>
   );
 }

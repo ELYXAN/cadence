@@ -75,6 +75,8 @@ export const api = {
   update: (suchen) => request("GET", `/api/update${suchen ? "?suchen=true" : ""}`),
   updateDownload: () => request("POST", "/api/update/download"),
   updateInstall: () => request("POST", "/api/update/install"),
+  patchInstall: () => request("POST", "/api/patch/install"),
+  patchBack: () => request("POST", "/api/patch/zurueck"),
   updateToken: (token) => request("PUT", "/api/update/token", { token }),
   twitch: () => request("GET", "/api/twitch"),
   twitchVods: (kanal) => request("GET", `/api/twitch/vods?kanal=${encodeURIComponent(kanal)}`),

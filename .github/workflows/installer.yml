@@ -1,6 +1,7 @@
 name: Windows-Installer
 # Baut die .msi auf Windows, prüft sie dort (Update von der letzten Version, Start, Rendern) und legt einen Release-ENTWURF an.
 # Starten: gh workflow run installer.yml   (docs/INSTALLER.md)
+# Währenddessen keine Änderung an dieser Datei pushen: GitHub verweigert dem Lauf dann den Release (403)
 # Der Test „Update aus der App“ (knapp 6 Minuten) läuft nur, wenn sich seit dem letzten Release etwas an Installer oder Update-Funktion
 # geändert hat. Erzwingen: gh workflow run installer.yml -f update_test=true
 on:
@@ -50,7 +51,7 @@ jobs:
           if ("${{ inputs.update_test }}" -ne "true" -and $LASTEXITCODE -eq 0 -and $last) {
             git fetch -q --depth 1 origin "refs/tags/${last}:refs/tags/${last}"
             if ($LASTEXITCODE -eq 0) {
-              $files = git diff --name-only $last HEAD -- installer cadence/update.py cadence/cli.py cadence/__main__.py .github/workflows/installer.yml ":!installer/pruefung.py" ":!installer/versionen.txt"
+              $files = git diff --name-only $last HEAD -- installer cadence/update.py cadence/patch.py cadence/cli.py cadence/__main__.py .github/workflows/installer.yml ":!installer/pruefung.py" ":!installer/versionen.txt"
               if ($LASTEXITCODE -eq 0) { $test = [bool]$files }
             }
           }
@@ -86,6 +87,7 @@ jobs:
           # Wie beim Nutzer: ohne die Umgebung des Workflows
           Remove-Item Env:PYTHONUTF8, Env:CF_FFMPEG, Env:CF_FFPROBE -ErrorAction SilentlyContinue
           $env:CADENCE_PORT = "8011"; $env:CADENCE_QUIET = "1"; $env:CADENCE_HOME = "$env:RUNNER_TEMP\home"
+          $env:CADENCE_PATCH_URL = "http://127.0.0.1:8012/"   # Testkanal: installer/pruefung_patch.py
           Start-Process $exe
           $ok = $false
           foreach ($i in 1..60) { try { Invoke-RestMethod http://127.0.0.1:8011/api/config | Out-Null; $ok = $true; break } catch { Start-Sleep 2 } }
@@ -99,6 +101,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Prüfung fehlgeschlagen" }
           Remove-Item Env:CADENCE_UPDATE_DIR
           if ("${{ steps.update.outputs.test }}" -eq "true") {
+            python installer\pruefung_patch.py 8011
+            if ($LASTEXITCODE -ne 0) { Get-Content "$env:CADENCE_HOME\cadence.log" -Tail 60; throw "Schnell-Patches klappen nicht" }
             # Update aus der App: Cadence muss sich beenden, die höhere Version installieren und wieder starten
             $up = "$env:CADENCE_HOME\update"
             New-Item -ItemType Directory -Force $up | Out-Null
@@ -114,9 +118,13 @@ jobs:
             }
             if ($now -ne "255.0.0") { Get-Content "$up\install.log" -Tail 60 -ErrorAction SilentlyContinue; throw "Update aus der App fehlgeschlagen (läuft: $now)" }
             if (Test-Path "$up\Cadence.msi") { throw "Installer nach dem Update nicht aufgeräumt" }
+            if ($null -ne (Invoke-RestMethod http://127.0.0.1:8011/api/update).patch.aktiv) { throw "Patch der alten Version läuft nach dem Update weiter" }
             "Update aus der App klappt"
           } else { "Update aus der App nicht getestet: Installer und Update-Funktion sind unverändert" }
           Stop-Process -Name Cadence -Force
+      - name: Installer sichern (falls der Entwurf scheitert)
+        uses: actions/upload-artifact@v4
+        with: { name: installer, path: "build/Cadence-*.msi", compression-level: 0, retention-days: 3 }
       - name: Entwurf anlegen
         shell: pwsh
         run: |

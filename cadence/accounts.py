@@ -55,6 +55,7 @@ DEFAULT_SETTINGS = {
     "app": {
         "einstieg_fertig": False,     # Einführung beim ersten Start gesehen
         "schritte_aus": False,        # „Erste Schritte“ auf der Übersicht ausgeblendet
+        "testkanal": False,           # Schnell-Patches anbieten (patch.py)
     },
     "ki": {
         "anbieter": "",               # "claude" oder "codex" (ChatGPT-Abo); leer = was installiert ist

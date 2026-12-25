@@ -94,6 +94,7 @@ def app_files() -> None:
             (app / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, app / name)
     shutil.copytree(ROOT / "web" / "dist", app / "web" / "dist")
+    shutil.copy2(HERE / "start.py", app)
     run(sys.executable, "-m", "compileall", "-q", "--invalidation-mode", "unchecked-hash", app / "cadence")
 
     from cadence import config

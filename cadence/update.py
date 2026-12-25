@@ -16,7 +16,7 @@ from pathlib import Path
 
 import requests
 
-from . import __version__, accounts, config
+from . import __version__, accounts, config, patch
 
 API = "https://api.github.com"
 REPO = "ELYXAN/cadence"     # hier liegen die Releases; ist das Repo privat, braucht jede Installation einen Lese-Schlüssel
@@ -191,4 +191,5 @@ def status() -> dict:
     new = bool(rel) and _num(rel["version"]) > _num(__version__)
     return {"version": __version__, "installed": bool(DIR), "checked": _found["at"] or None, "error": _found["error"],
             "need_token": _found["need_token"], "has_token": has_token(), "ready": _ready(), "download": dict(_load),
-            "new": {k: rel[k] for k in ("version", "notes", "date", "size")} if new else None}
+            "new": {k: rel[k] for k in ("version", "notes", "date", "size")} if new else None,
+            "patch": patch.status()}
