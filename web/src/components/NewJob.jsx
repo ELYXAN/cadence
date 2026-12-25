@@ -7,6 +7,7 @@ import MinScore, { savedMinScore } from "./MinScore.jsx";
 import TwitchImport from "./TwitchImport.jsx";
 import { clearSessionState, useSessionState } from "../persist.js";
 import { LongFormIdea } from "./Projects.jsx";
+import { LONGFORM } from "../umfang.js";
 
 function Section({ n, title, icon: Icon, children, aside }) {
   return (
@@ -29,22 +30,23 @@ const KINDS = [
 ];
 
 export default function NewJob({ config, query, onCreated }) {
-  const kind = query?.art === "long" ? "long" : "shorts";
+  const kind = LONGFORM && query?.art === "long" ? "long" : "shorts";
   return (
     <div className="page narrow">
       <header className="page-head">
-        <h1>Neu erstellen</h1>
-        <p className="muted">Was soll entstehen? Danach geht es im Clip-Studio bzw. in der Projektansicht weiter bis zur Veröffentlichung.</p>
+        <h1>{LONGFORM ? "Neu erstellen" : "Neue Shorts"}</h1>
+        <p className="muted">{LONGFORM ? "Was soll entstehen? Danach geht es im Clip-Studio bzw. in der Projektansicht weiter bis zur Veröffentlichung."
+          : "Langes Video auswählen: Cadence transkribiert es, findet die besten Stellen und schneidet Hochformat-Clips. Danach geht es im Clip-Studio weiter."}</p>
       </header>
-      <div className="kind-cards">
+      {LONGFORM && <div className="kind-cards">
         {KINDS.map(({ id, icon: Icon, title, text }) => (
           <a key={id} className={`kind-card ${kind === id ? "on" : ""}`} href={`#/neu?art=${id}`}>
             <span className="kind-icon"><Icon size={20} /></span>
             <span><strong>{title}</strong><span className="muted small block">{text}</span></span>
           </a>
         ))}
-      </div>
-      {kind === "long" ? <LongFormIdea /> : <ShortsForm config={config} onCreated={onCreated} />}
+      </div>}
+      {LONGFORM && kind === "long" ? <LongFormIdea /> : <ShortsForm config={config} onCreated={onCreated} />}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { Clapperboard, Film, PanelsTopLeft, Plus, Search, Smartphone } from "luc
 import { api } from "../api.js";
 import { toast } from "../toast.js";
 import { go } from "../router.js";
+import { LONGFORM } from "../umfang.js";
 import { ProjectList } from "./Projects.jsx";
 import { thumbUrl } from "./Sidebar.jsx";
 import { JobBadge, Progress, isRunning } from "./Status.jsx";
@@ -35,7 +36,7 @@ async function openStudio(jobId) {
 }
 
 export default function Videos({ jobs, query }) {
-  const [tab, setTab] = useState(query?.tab === "long" ? "long" : "shorts");
+  const [tab, setTab] = useState(LONGFORM && query?.tab === "long" ? "long" : "shorts");
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("alle");
   const switchTab = (t) => { setTab(t); window.history.replaceState(null, "", `#/videos?tab=${t}`); };
@@ -49,20 +50,20 @@ export default function Videos({ jobs, query }) {
       <header className="page-head row-between videos-head">
         <div>
           <h1>Videos</h1>
-          <p className="muted">Alles in Produktion: Shorts aus langen Videos und Long-Form-Videos. Öffnen, bearbeiten, freigeben – geplant wird unter „Planung“.</p>
+          <p className="muted">{LONGFORM ? "Alles in Produktion: Shorts aus langen Videos und Long-Form-Videos." : "Deine importierten Videos und die Shorts daraus."} Öffnen, bearbeiten, freigeben – geplant wird unter „Planung“.</p>
         </div>
         <button className="btn primary" onClick={() => go(`/neu?art=${tab === "long" ? "long" : "shorts"}`)}><Plus size={16} />{tab === "long" ? "Neues Long-Form-Video" : "Neue Shorts"}</button>
       </header>
 
       <div className="toolbar">
-        <div className="segmented">
+        {LONGFORM && <div className="segmented">
           <button className={tab === "shorts" ? "active" : ""} onClick={() => switchTab("shorts")}><Smartphone size={14} />Shorts <span className="count">{jobs.length}</span></button>
           <button className={tab === "long" ? "active" : ""} onClick={() => switchTab("long")}><Film size={14} />Long-Form</button>
-        </div>
+        </div>}
         <div className="search-box"><Search size={14} /><input placeholder="Suchen …" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       </div>
 
-      {tab === "long" ? <ProjectList query={q} /> : (
+      {LONGFORM && tab === "long" ? <ProjectList query={q} /> : (
         <>
           <div className="segmented videos-filter">
             {SHORT_FILTERS.map((x) => (

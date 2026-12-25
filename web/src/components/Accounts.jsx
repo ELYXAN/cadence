@@ -10,6 +10,7 @@ import KiSettings from "./KiSettings.jsx";
 import GpuSettings from "./GpuSettings.jsx";
 import Updates from "./Updates.jsx";
 import { Voices } from "./Projects.jsx";
+import { LONGFORM } from "../umfang.js";
 
 // Einstellungen mit eigener Seitenleiste: Bereiche in Gruppen, je ein Tab (#/einstellungen?bereich=<id>).
 // Neue Einstellungen bekommen hier einen eigenen Eintrag statt die Seite zu verlängern. Früher „Konten“ – #/konten leitet hierher.
@@ -24,10 +25,10 @@ const NAV = [
     { id: "ki", label: "KI", icon: Bot, hint: "Claude oder ChatGPT" },
     { id: "shorts", label: "Shorts-Standards", icon: Smartphone, hint: "Socials, Animation" },
   ] },
-  { group: "Stimmen", items: [
+  ...(LONGFORM ? [{ group: "Stimmen", items: [
     { id: "ki-stimme", label: "KI-Stimme", icon: AudioLines, hint: "ElevenLabs" },
     { id: "stimmen", label: "Eigene Stimmen", icon: Mic, hint: "Stimmklon" },
-  ] },
+  ] }] : []),
   { group: "App", items: [
     { id: "grafikkarte", label: "Grafikkarte", icon: Cpu, hint: "Schneller transkribieren" },
     { id: "updates", label: "Updates", icon: ArrowUpCircle, hint: "Neue Versionen" },
@@ -302,8 +303,8 @@ export default function Accounts({ query }) {
       {(tab === "instagram" || tab === "facebook") && data[tab] && <MetaAccount key={tab} platform={tab} acc={data[tab]} settings={settings[tab]} act={act} setSetting={setSetting} />}
 
       {tab === "shorts" && <ShortsSettings data={data} onReload={load} />}
-      {tab === "ki-stimme" && <VoiceSettings data={data} onReload={load} />}
-      {tab === "stimmen" && <Voices />}
+      {LONGFORM && tab === "ki-stimme" && <VoiceSettings data={data} onReload={load} />}
+      {LONGFORM && tab === "stimmen" && <Voices />}
       {tab === "ki" && <KiSettings />}
       {tab === "grafikkarte" && <GpuSettings />}
       {tab === "updates" && <Updates />}

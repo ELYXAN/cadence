@@ -6,6 +6,7 @@ import { FORMAT_LABEL, refThumb } from "./References.jsx";
 import { toast } from "../toast.js";
 import FileBrowser from "./FileBrowser.jsx";
 import { Badge } from "./Status.jsx";
+import { LONGFORM } from "../umfang.js";
 
 const fmt = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} Mio.` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n ?? 0));
 
@@ -18,6 +19,7 @@ export default function Styles() {
   const load = useCallback(async () => {
     try {
       const d = await api.styles();
+      if (!LONGFORM) d.styles = d.styles.filter((s) => s.format !== "long");
       setData(d);
       setActiveId((cur) => cur || d.styles[0]?.id || null);
     } catch (e) {
@@ -48,8 +50,8 @@ export default function Styles() {
         <h1>Stile</h1>
         <p className="muted">
           Bau deinen Stil aus Referenzen zusammen – pro Aspekt (Hook, Schnitt, Untertitel, Motion Graphics …) die passenden
-          Vorbilder. Dazu optional erfolgreiche Kanäle und eigene Videos. Der Stil fließt in Clip-Auswahl, Hooks, Titel,
-          Untertitel und Long-Form-Skripte ein.
+          Vorbilder. Dazu optional erfolgreiche Kanäle und eigene Videos. Der Stil fließt in Clip-Auswahl, Hooks,
+          Titel{LONGFORM ? ", Untertitel und Long-Form-Skripte" : " und Untertitel"} ein.
         </p>
       </header>
 
@@ -79,10 +81,10 @@ export default function Styles() {
               <span className="style-item-text">
                 <span className="ellipsis">{s.name}</span>
                 <span className="muted small">
-                  {FORMAT_LABEL[s.format || "beide"]} · {s.running ? "Analyse läuft …" : s.profile ? "analysiert" : Object.keys(s.aspekte || {}).length ? `${Object.keys(s.aspekte).length} Aspekte` : "leer"}
+                  {LONGFORM && `${FORMAT_LABEL[s.format || "beide"]} · `}{s.running ? "Analyse läuft …" : s.profile ? "analysiert" : Object.keys(s.aspekte || {}).length ? `${Object.keys(s.aspekte).length} Aspekte` : "leer"}
                 </span>
               </span>
-              {Object.values(data.defaults || {}).includes(s.id) && <Star size={14} className="star" fill="currentColor" />}
+              {(LONGFORM ? Object.values(data.defaults || {}) : [data.defaults?.shorts]).includes(s.id) && <Star size={14} className="star" fill="currentColor" />}
             </button>
           ))}
           <div className="inline-form">
@@ -145,7 +147,7 @@ function StyleDetail({ styleId, defaults, hasKey, onChange, onDeleted }) {
 
   if (!s) return <div className="skeleton hero-skeleton" />;
   const p = s.profile;
-  const kinds = (s.format || "beide") === "beide" ? ["shorts", "long"] : [s.format];
+  const kinds = !LONGFORM ? ["shorts"] : (s.format || "beide") === "beide" ? ["shorts", "long"] : [s.format];
   const KIND = { shorts: "Shorts", long: "Long-Form" };
   const hasAspects = Object.keys(s.aspekte || {}).length > 0;
   const sub = s.subtitles || {};
@@ -156,7 +158,7 @@ function StyleDetail({ styleId, defaults, hasKey, onChange, onDeleted }) {
         <div className="style-title">
           <h2>{s.name}</h2>
           {s.running ? <Badge tone="busy" pulse>Analyse läuft</Badge> : s.status === "fertig" ? <Badge tone="ok">Analysiert</Badge> : s.status === "fehler" ? <Badge tone="bad">Fehler</Badge> : <Badge>Neu</Badge>}
-          {Object.entries(defaults).filter(([, id]) => id === styleId).map(([k]) => <Badge key={k} tone="warn">Standard {KIND[k]}</Badge>)}
+          {Object.entries(defaults).filter(([k, id]) => id === styleId && kinds.includes(k)).map(([k]) => <Badge key={k} tone="warn">Standard {KIND[k]}</Badge>)}
         </div>
         <div className="job-actions">
           {(p || hasAspects || s.schnitt_manuell) && kinds.map((k) => defaults[k] === styleId ? (
@@ -231,7 +233,7 @@ function StyleDetail({ styleId, defaults, hasKey, onChange, onDeleted }) {
             <p>{p.zusammenfassung}</p>
             <div className="profile-facts">
               <div><span className="muted small">Shorts-Länge</span><strong>{p.shorts_laenge?.min}–{p.shorts_laenge?.max} s</strong></div>
-              <div><span className="muted small">Langvideos</span><strong>{p.long_laenge?.min}–{p.long_laenge?.max} min</strong></div>
+              {LONGFORM && <div><span className="muted small">Langvideos</span><strong>{p.long_laenge?.min}–{p.long_laenge?.max} min</strong></div>}
               <div className="wide"><span className="muted small">Veröffentlichen</span><strong className="small">{p.veroeffentlichung}</strong></div>
             </div>
           </section>
@@ -248,7 +250,7 @@ function StyleDetail({ styleId, defaults, hasKey, onChange, onDeleted }) {
             <section className="card"><h3 className="profile-h">Beispieltitel</h3><ul className="examples">{p.beispiel_titel.map((r) => <li key={r}>{r}</li>)}</ul></section>
             <section className="card"><h3 className="profile-h">Beispiel-Hooks</h3><ul className="examples">{p.beispiel_hooks.map((r) => <li key={r}>„{r}“</li>)}</ul></section>
             <section className="card"><h3 className="profile-h">Themen, die laufen</h3><div className="tags">{p.themen.map((t) => <span key={t} className="chip-soft">{t}</span>)}</div>
-              <h3 className="profile-h" style={{ marginTop: 16 }}>Aufbau von Langvideos</h3><p className="muted small">{p.long_struktur}</p></section>
+              {LONGFORM && <><h3 className="profile-h" style={{ marginTop: 16 }}>Aufbau von Langvideos</h3><p className="muted small">{p.long_struktur}</p></>}</section>
             <section className="card">
               <h3 className="profile-h">Untertitel-Stil</h3>
               <div className="sub-preview" data-pos={sub.position}>
@@ -328,7 +330,7 @@ function StyleBuilder({ s, onSave }) {
   const aspekte = s.aspekte || {};
 
   useEffect(() => {
-    api.references().then((d) => setRefs(d.references)).catch(() => {});
+    api.references().then((d) => setRefs(d.references.filter((r) => LONGFORM || r.format !== "long" || Object.values(aspekte).some((a) => a.refs?.includes(r.id))))).catch(() => {});
   }, []);
   useEffect(() => {
     setNotes(Object.fromEntries(Object.entries(aspekte).map(([k, v]) => [k, v.notiz || ""])));
@@ -345,11 +347,11 @@ function StyleBuilder({ s, onSave }) {
     <section className="card form-section builder">
       <div className="form-section-head">
         <span className="step-num"><Blocks size={14} /></span><h2>Stil-Baukasten</h2>
-        <div className="segmented push">
+        {LONGFORM && <div className="segmented push">
           {["shorts", "long", "beide"].map((f) => (
             <button key={f} className={(s.format || "beide") === f ? "active" : ""} onClick={() => onSave({ format: f })}>{{ shorts: "Shorts", long: "Long-Form", beide: "Beides" }[f]}</button>
           ))}
-        </div>
+        </div>}
       </div>
       <p className="muted small">Pro Aspekt Referenz-Ordner aus dem <a className="link inline" href="#/referenzen">Referenz-Board</a> wählen und optional eine eigene Vorgabe schreiben. Leere Aspekte bleiben dem Playbook überlassen.</p>
       <div className="builder-rows">

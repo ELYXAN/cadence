@@ -1,5 +1,6 @@
 import { ArrowUpCircle, CalendarClock, ChartLine, CircleHelp, Clapperboard, FlaskConical, LayoutDashboard, Library, Palette, PanelsTopLeft, Plus, Settings, SquareDashed } from "lucide-react";
 import { go } from "../router.js";
+import { STILE } from "../umfang.js";
 import Logo from "./Logo.jsx";
 import { isRunning } from "./Status.jsx";
 
@@ -16,9 +17,9 @@ const MAIN = [
   { view: "lernen", href: "#/analyse", label: "Analyse", icon: ChartLine },
 ];
 const DESIGN = [
-  { view: "styles", href: "#/stil", label: "Stile", icon: Palette },
+  ...(STILE ? [{ view: "styles", href: "#/stil", label: "Stile", icon: Palette }] : []),
   { view: "masks", href: "#/masken", label: "Masken", icon: SquareDashed },
-  { view: "references", href: "#/referenzen", label: "Referenzen", icon: Library, also: ["reference"] },
+  ...(STILE ? [{ view: "references", href: "#/referenzen", label: "Referenzen", icon: Library, also: ["reference"] }] : []),
 ];
 
 function NavItem({ item, route, badge }) {

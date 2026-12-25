@@ -102,13 +102,21 @@ def _escape(text: str) -> str:
 _CONTINUATION = re.compile(r"^([.,]\d|[^\w]+$)")  # ".000" nach "20" oder reine Satzzeichen
 
 
+_HYPHEN = re.compile(r"^-(?=[^\W\d_])")  # „-Karten“ nach „Pokémon“
+
+
 def merge_fragments(words: list[dict]) -> list[dict]:
-    """Fügt Whisper-Bruchstücke wie '20' + '.000' wieder zu einem Wort zusammen."""
+    """Fügt Whisper-Bruchstücke wie '20' + '.000' wieder zu einem Wort zusammen. „Pokémon“ + „-Karten“ wird zu „Pokémon-“ + „Karten“:
+    zwei Wörter, damit lange Zusammensetzungen umbrechen können. Gleich in LivePreview.jsx (mergeFragments)."""
     merged: list[dict] = []
     for w in words:
         if merged and _CONTINUATION.match(w["word"]):
             prev = merged[-1]
-            merged[-1] = dict(prev, word=prev["word"] + w["word"], end=max(prev["end"], w["end"]))
+            frag = w["word"][1:] if w["word"][0] == "%" and prev["word"].endswith("%") else w["word"]  # „20“ von Hand zu „25%“ geändert
+            merged[-1] = dict(prev, word=prev["word"] + frag, end=max(prev["end"], w["end"]))
+        elif merged and _HYPHEN.match(w["word"]) and re.search(r"[\w-]$", merged[-1]["word"]):
+            merged[-1] = dict(merged[-1], word=merged[-1]["word"].rstrip("-") + "-")
+            merged.append(dict(w, word=w["word"][1:]))
         else:
             merged.append(dict(w))
     return merged
@@ -209,6 +217,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     if anim == "bunt":
         return _write_bunt(words, out, header, style, x, y, width, height, emph, extra_events)
 
+    words = merge_fragments(words)  # vor _t, sonst fehlt „%“ bei „20“ + „%“
     for w in words:
         w["_t"] = _escape(w["word"].strip().upper() if upper else w["word"].strip())
     chunks = [[w for w in c if w["_t"]] for c in chunk_words(words, max_words)]
@@ -284,6 +293,7 @@ def _write_bunt(words, out: Path, header: str, style: dict, x: int, y: int, widt
     styles = (f"Style: Bunt,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,{bold},0,0,0,100,100,0,0,1,"
               f"{outline},{max(3, size // 16)},5,40,40,0,1\n")
     header = header.replace("[Events]", styles + "\n[Events]")
+    words = merge_fragments(words)  # vor _t, sonst fehlt „%“ bei „20“ + „%“
     for w in words:  # wie in den Referenzen: Großbuchstaben, ohne Kommas/Punkte (? und ! bleiben)
         w["_t"] = _escape(re.sub(r"[,.;:]+$", "", w["word"].strip()).upper())
     words = [w for w in words if w["_t"]]
