@@ -85,6 +85,9 @@ class PostManager:
             posts = self._load()
             for p in posts:
                 if p["id"] == post_id:
+                    if fields.get("status") not in (None, p.get("status")):
+                        print(f"{NAMES.get(p['platform'], p['platform'])}-Post „{fields.get('title') or p.get('title') or p['clip_id']}“: {fields['status']}"
+                              + (f": {fields['error']}" if fields.get("error") else ""))
                     p.update(fields)
                     p["updated"] = iso(now_utc())
                     self._save(posts)

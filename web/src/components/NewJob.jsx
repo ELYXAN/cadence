@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { AudioLines, ChevronDown, ChevronRight, Film, FileVideo, HardDrive, Rocket, Settings2, Radio, Smartphone, UploadCloud, Link2 } from "lucide-react";
+import { AudioLines, ChevronDown, ChevronRight, Film, FileVideo, Rocket, Settings2, Radio, Smartphone, UploadCloud, Link2 } from "lucide-react";
 import { api, formatSize, uploadFile } from "../api.js";
-import FileBrowser from "./FileBrowser.jsx";
 import YouTubeDownload from "./YouTubeDownload.jsx";
 import MinScore, { savedMinScore } from "./MinScore.jsx";
 import TwitchImport from "./TwitchImport.jsx";
@@ -25,7 +24,7 @@ function Section({ n, title, icon: Icon, children, aside }) {
 
 // „Neu erstellen“: ein Einstieg für beide Formate – Shorts aus einem langen Video oder ein Long-Form-Video aus einer Idee.
 const KINDS = [
-  { id: "shorts", icon: Smartphone, title: "Shorts aus einem langen Video", text: "Video von der Platte, hochladen, Twitch-Stream oder YouTube-Link. Cadence transkribiert, findet die besten Stellen und schneidet Hochformat-Clips." },
+  { id: "shorts", icon: Smartphone, title: "Shorts aus einem langen Video", text: "Video hochladen, Twitch-Stream oder YouTube-Link. Cadence transkribiert, findet die besten Stellen und schneidet Hochformat-Clips." },
   { id: "long", icon: Film, title: "Long-Form-Video", text: "Von der Idee zum fertig geschnittenen YouTube-Video: Skript schreiben lassen, selbst aufnehmen oder die KI-Stimme sprechen lassen." },
 ];
 
@@ -53,7 +52,7 @@ export default function NewJob({ config, query, onCreated }) {
 
 function ShortsForm({ config, onCreated }) {
   const d = config.defaults;
-  const [source, setSource] = useSessionState("newjob:source", "pc");
+  const [source, setSource] = useSessionState("newjob:source", "upload");
   const [video, setVideo] = useSessionState("newjob:video", "");
   const [minScore, setMinScore] = useState(() => savedMinScore(d.min_score));
   const [whisper, setWhisper] = useState(d.whisper);
@@ -78,9 +77,11 @@ function ShortsForm({ config, onCreated }) {
   }, [video]);
   const trackValue = (v) => (v === "auto" || v === "mix" ? v : v === "standard" ? null : Number(v));
 
+  const uploading = !!upload && !upload.done;
   const doUpload = async (file) => {
-    if (!file) return;
+    if (!file || uploading) return;
     setError(null);
+    setVideo("");
     setUpload({ name: file.name, size: file.size, progress: 0 });
     try {
       const res = await uploadFile(file, (p) => setUpload((u) => ({ ...u, progress: p })));
@@ -91,6 +92,20 @@ function ShortsForm({ config, onCreated }) {
       setError(e.message);
     }
   };
+
+  // Überall auf der Seite ablegen: Neben dem Feld losgelassen, würde der Browser sonst das Video öffnen und die App verlassen
+  const drop = useRef(null);
+  drop.current = (file) => { if (file && !uploading) { setSource("upload"); doUpload(file); } };
+  useEffect(() => {
+    const isFile = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+    const over = (e) => { if (isFile(e)) { e.preventDefault(); setDragOver(true); } };
+    const leave = (e) => { if (!e.relatedTarget) setDragOver(false); };
+    const done = (e) => { if (isFile(e)) { e.preventDefault(); setDragOver(false); drop.current(e.dataTransfer.files[0]); } };
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", done);
+    return () => { window.removeEventListener("dragover", over); window.removeEventListener("dragleave", leave); window.removeEventListener("drop", done); };
+  }, []);
 
   const submit = async (path = video) => {
     setError(null);
@@ -119,45 +134,31 @@ function ShortsForm({ config, onCreated }) {
 
       <Section n={1} title="Video auswählen">
         <div className="segmented wide">
-          <button className={source === "pc" ? "active" : ""} onClick={() => setSource("pc")}><HardDrive size={15} />Von diesem PC</button>
-          <button className={source === "upload" ? "active" : ""} onClick={() => setSource("upload")}><UploadCloud size={15} />Hochladen</button>
+          <button className={!["twitch", "youtube"].includes(source) ? "active" : ""} onClick={() => setSource("upload")}><UploadCloud size={15} />Hochladen</button>
           <button className={source === "twitch" ? "active" : ""} onClick={() => setSource("twitch")}><Radio size={15} />Von Twitch</button>
           <button className={source === "youtube" ? "active" : ""} onClick={() => setSource("youtube")}><Link2 size={15} />YouTube-Link</button>
         </div>
-        {source === "pc" ? (
-          <>
-            <FileBrowser selected={video} onSelect={setVideo} />
-            <input
-              className="path-input"
-              placeholder="… oder Pfad einfügen, z. B. D:\Videos\folge12.mp4"
-              value={video}
-              onChange={(e) => setVideo(e.target.value.trim().replace(/^"(.*)"$/, "$1"))}
-            />
-          </>
-        ) : source === "twitch" ? (
+        {source === "twitch" ? (
           <TwitchImport onDone={(path) => { setVideo(path); submit(path); }} />
         ) : source === "youtube" ? (
           <YouTubeDownload onDone={setVideo} />
         ) : (
           <div
             className={`dropzone ${dragOver ? "over" : ""}`}
-            onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-            onDragLeave={() => setDragOver(false)}
-            onDrop={(e) => { e.preventDefault(); setDragOver(false); doUpload(e.dataTransfer.files[0]); }}
-            onClick={() => fileInput.current?.click()}
+            onClick={() => !uploading && fileInput.current?.click()}
           >
-            <input ref={fileInput} type="file" accept="video/*" hidden onChange={(e) => doUpload(e.target.files[0])} />
+            <input ref={fileInput} type="file" accept="video/*,.mkv,.flv,.ts,.m4v,.avi" hidden onClick={(e) => e.stopPropagation()} onChange={(e) => { doUpload(e.target.files[0]); e.target.value = ""; }} />
             {upload ? (
               <div className="upload-state">
                 <div className="row-between"><strong className="ellipsis">{upload.name}</strong><span className="muted">{formatSize(upload.size)}</span></div>
                 <div className="progress"><div className="bar" style={{ width: `${Math.round(upload.progress * 100)}%` }} /></div>
-                <div className="muted small">{upload.done ? "Hochgeladen" : `${Math.round(upload.progress * 100)} %`}</div>
+                <div className="muted small">{upload.done ? "Fertig. Für ein anderes Video hier klicken oder es hierher ziehen." : `${Math.round(upload.progress * 100)} %`}</div>
               </div>
             ) : (
               <>
                 <span className="drop-icon"><UploadCloud size={26} /></span>
                 <strong>Video hierher ziehen oder klicken</strong>
-                <span className="muted small">Bei großen Dateien ist „Von diesem PC“ schneller – dann wird nichts kopiert.</span>
+                <span className="muted small">MP4, MKV, MOV und andere. Das Video bleibt auf deinem PC, Cadence legt sich eine Kopie an.</span>
               </>
             )}
           </div>

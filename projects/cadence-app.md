@@ -124,3 +124,4 @@
 - 2026-12-25 | KI-Feinschnitt für Shorts samt Endkontrolle nach dem Rendern (`feinschnitt.py`, `KiFeinschnitt.jsx`), mit Claude und ChatGPT an drei Podcast-Clips getestet. Soundeffekte auf Wunsch des Users vorerst weggelassen. Offen: Bilder schon bei der Clip-Suche nutzen.
 - 2026-12-25 | ChatGPT-Abo mit echter Anmeldung getestet (Linux): Clip-Suche, Caption/Titel, B-Roll, Untertitel, Skript, Bilder, Rendern. Bewertet großzügiger als Claude (Trophy-Hour-Folge: 5 statt 2 Clips ab 70). OpenAI API auf Wunsch des Users entfernt, es zählt nur das Abo.
 - 2026-12-25 | Version 0.5.0: Twitch-Import, Updates aus der App, ChatGPT-Abo, Socials-Hinweis, farbige Zeitleiste.
+- 2026-12-25 | Live-Log in der App; „Von diesem PC“ entfernt, nur noch Hochladen (Wunsch des Users). Codex-Installation scheiterte in der Windows-VM an `OSArchitecture` in PowerShell 5.1, umgangen in `llm.CODEX_WIN`; unter Windows noch nicht geprüft (Test steckt in `installer/pruefung.py`).

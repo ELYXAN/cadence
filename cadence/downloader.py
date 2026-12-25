@@ -273,6 +273,7 @@ class DownloadManager:
             }
             if vid:   # Bild und Ton stecken in einer Datei
                 opts.update(format=f"b{limit}/b", concurrent_fragment_downloads=8)
+            print(f"Download läuft: {name}")
             with yt_dlp.YoutubeDL(opts) as ydl:
                 if vid:
                     twitch.add_login(ydl)
@@ -285,8 +286,10 @@ class DownloadManager:
                 _start_at_zero(found)
                 twitch.remember(vid, found)
             item.update(status="fertig", progress=1.0, path=str(found))
+            print(f"Download fertig: {found.name}")
         except Exception as e:
             item.update(status="fehler", error=e.args[0] if isinstance(e, DownloadError) else _clean_error(e))
+            print(f"Fehler beim Download: {item['error']}")
 
 
 # ---------------------------------------------------------------- B-Roll: YouTube-Suche + Abschnitt laden

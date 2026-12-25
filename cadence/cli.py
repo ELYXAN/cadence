@@ -82,6 +82,12 @@ def main(argv: list[str] | None = None) -> int:
             import os
             os.environ["CADENCE_TESTSERVER"] = "1"
             config.TEST_SERVER = True
+        import platform
+
+        from . import __version__, livelog
+
+        livelog.install()   # vor uvicorn, damit auch dessen Fehlermeldungen ankommen
+        print(f"Cadence {__version__} auf {platform.system()} {platform.release()} ({platform.machine()})")
         url = f"http://{'localhost' if a.host in ('127.0.0.1', '0.0.0.0') else a.host}:{a.port}"
         print(f"Cadence läuft auf {url}{'  [TEST-SERVER: kein Planer]' if a.test else ''}  (beenden mit Strg+C)")
         if a.browser:
