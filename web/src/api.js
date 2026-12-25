@@ -31,6 +31,7 @@ async function uploadImage(url, file) {
 }
 
 export const api = {
+  log: (nach) => request("GET", `/api/log?nach=${nach}`),
   config: () => request("GET", "/api/config"),
   jobs: () => request("GET", "/api/jobs"),
   job: (id) => request("GET", `/api/jobs/${encodeURIComponent(id)}`),
@@ -205,11 +206,14 @@ export const mediaUrl = (path) => `/api/media?path=${encodeURIComponent(path)}`;
 export const sourceUrl = (jobId) => `/api/jobs/${encodeURIComponent(jobId)}/source`;
 
 // Hochladen mit Fortschritt (fetch kann keinen Upload-Fortschritt melden).
-export function uploadFile(file, onProgress) {
+export async function uploadFile(file, onProgress) {
+  const { path } = await request("POST", "/api/upload/pruefen", { name: file.name, size: file.size, modified: file.lastModified });
+  if (path) return { path, size: file.size }; // schon da, nicht noch einmal kopieren
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/upload");
-    xhr.setRequestHeader("X-Filename", file.name);
+    xhr.setRequestHeader("X-Filename", encodeURIComponent(file.name)); // Header erlauben nur Latin-1
+    xhr.setRequestHeader("X-Modified", String(file.lastModified));
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) resolve(JSON.parse(xhr.responseText));

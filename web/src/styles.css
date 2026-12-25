@@ -83,7 +83,7 @@ button { font: inherit; color: inherit; }
 *::-webkit-scrollbar-thumb { background: #27272a; border-radius: 99px; border: 3px solid transparent; background-clip: padding-box; }
 
 /* ---------------------------------------------------------------- Layout */
-.app { display: grid; grid-template-columns: 248px 1fr; height: 100vh; background: var(--bg); }
+.app { display: grid; grid-template-columns: 248px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: 100vh; background: var(--bg); }
 .main { overflow-y: auto; position: relative; background: var(--bg); }
 .page { padding: 24px 32px 80px; max-width: 1440px; margin: 0 auto; animation: fade-in 0.2s ease; }
 .page.narrow { max-width: 900px; }
@@ -93,6 +93,7 @@ button { font: inherit; color: inherit; }
 
 /* ---------------------------------------------------------------- Sidebar */
 .sidebar {
+  grid-row: 1 / -1;
   display: flex; flex-direction: column; gap: 12px; min-height: 0;
   padding: 14px 10px;
   background: var(--bg);
@@ -110,6 +111,8 @@ button { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) { .logo-mark.animated rect { animation: none !important; } }
 .nav { display: flex; flex-direction: column; gap: 1px; }
 .nav-item { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 9px; border-radius: var(--r-sm); color: var(--text-2); text-decoration: none; font-weight: 500; font-size: 13px; transition: background 0.12s, color 0.12s; }
+button.nav-item { border: 0; font-family: inherit; cursor: pointer; text-align: left; }
+button.nav-item:not(:hover, .active) { background: none; }
 .nav-item svg { color: var(--text-3); transition: color 0.12s; }
 .nav-item:hover { background: var(--hover); color: var(--text); }
 .nav-item:hover svg { color: var(--text-2); }
@@ -330,6 +333,20 @@ select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmln
 .step.error .step-icon { background: rgba(239, 68, 68, 0.1); border-color: rgba(239, 68, 68, 0.4); color: var(--bad); }
 .progress-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .stage { font-weight: 500; color: var(--text-2); }
+/* Live-Log: Leiste unter der Seite */
+.livelog { grid-column: 2; position: relative; display: flex; flex-direction: column; min-height: 0; background: var(--bg-2); border-top: 1px solid var(--border-2); }
+.livelog-grip { position: absolute; left: 0; right: 0; top: -4px; height: 8px; z-index: 31; cursor: ns-resize; touch-action: none; }
+.livelog-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 16px; border-bottom: 1px solid var(--border); }
+.livelog-dot { width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--ok); }
+.livelog-dot.off { background: var(--bad); }
+.livelog-list { flex: 1; min-height: 0; overflow: auto; padding: 8px 16px 12px; font: 12px/1.6 ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--text-2); }
+.livelog-row { display: flex; gap: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.livelog-row > span { min-width: 0; }
+.livelog-row time { flex: none; color: var(--text-3); }
+.livelog-row.fehler { color: #f87171; }
+.livelog-row.warnung { color: var(--warn); }
+.livelog-src { display: inline-block; max-width: 220px; margin-right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; color: var(--text-3); }
+.livelog-end { position: absolute; right: 24px; bottom: 14px; }
 .log { margin: 0; max-height: 300px; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 12px 14px; font: 12px/1.6 ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--text-2); white-space: pre-wrap; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
 
@@ -1208,7 +1225,7 @@ a.ref-card { text-decoration: none; color: inherit; }
 
 /* ---------------------------------------------------------------- Clip-Studio */
 .main.full { overflow: hidden; }
-.studio { height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--bg); }
+.studio { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--bg); }
 .studio-head { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); min-width: 0; }
 .studio-crumbs { margin: 0; flex: 1; min-width: 0; }
 .studio-crumbs .ellipsis { max-width: 360px; }

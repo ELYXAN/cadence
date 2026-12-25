@@ -12,6 +12,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
+from functools import wraps
 from pathlib import Path
 
 from . import accounts, config
@@ -19,6 +21,24 @@ from . import accounts, config
 
 class LLMError(RuntimeError):
     pass
+
+
+def _logged(name: str):
+    """Jede KI-Abfrage im Live-Log mit Dauer zeigen."""
+    def deco(fn):
+        @wraps(fn)
+        def run(prompt, *args, **kw):
+            t = time.monotonic()
+            print(f"KI: {name} arbeitet … ({len(prompt)} Zeichen{', mit Bildern' if kw.get('images') or kw.get('tools') else ''})")
+            try:
+                out = fn(prompt, *args, **kw)
+            except Exception as e:
+                print(f"Fehler: {name} nach {time.monotonic() - t:.0f} s: {str(e)[:500]}")
+                raise
+            print(f"KI: {name} fertig nach {time.monotonic() - t:.0f} s")
+            return out
+        return run
+    return deco
 
 
 def _extract_json(text: str) -> dict:
@@ -32,6 +52,7 @@ def _extract_json(text: str) -> dict:
     return json.loads(text[start:end + 1])
 
 
+@_logged("Claude")
 def ask_claude_code(prompt: str, schema: dict, model: str | None = None, timeout: int = 900,
                     tools: str = "", add_dir: str | None = None) -> dict:
     """Ruft Claude Code ohne Oberfläche auf. Nutzt den Login (Abo) von `claude`.
@@ -120,6 +141,7 @@ def _codex_error(stdout: str, stderr: str) -> str:
     return f"ChatGPT (Codex) meldet Fehler: {msg[-600:].strip() or 'keine Angabe'}"
 
 
+@_logged("ChatGPT")
 def ask_codex(prompt: str, schema: dict, model: str | None = None, timeout: int = 900, images: list | None = None) -> dict:
     """Codex ohne Oberfläche, angemeldet mit dem ChatGPT-Abo. Reine Textaufgabe in einem leeren Ordner ohne Shell und Websuche."""
     with tempfile.TemporaryDirectory(prefix="cadence-ki-", ignore_cleanup_errors=True) as tmp:
@@ -217,9 +239,16 @@ def status() -> list[dict]:
     return out
 
 
+# OpenAIs Installer fragt [RuntimeInformation]::OSArchitecture ab. In Windows PowerShell 5.1 fehlt die Eigenschaft je nach geladenen Modulen,
+# dann bricht er ab. Deshalb die Architektur vorher selbst bestimmen und einsetzen. Ändert OpenAI die Stelle, läuft das Skript unverändert.
+CODEX_WIN = ("$env:CODEX_NON_INTERACTIVE = '1'; "
+             "$cadArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'Arm64' } else { 'X64' }; "
+             "$cadSrc = [string](irm https://chatgpt.com/codex/install.ps1); "
+             "iex $cadSrc.Replace('[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture', \"'$cadArch'\")")
+
 SETUP = {  # offizielle Installer; danach Anmeldung im Browser
     "claude": {"win": "irm https://claude.ai/install.ps1 | iex", "sh": "curl -fsSL https://claude.ai/install.sh | bash", "login": "auth login"},
-    "codex": {"win": "$env:CODEX_NON_INTERACTIVE = '1'; irm https://chatgpt.com/codex/install.ps1 | iex",
+    "codex": {"win": CODEX_WIN,
               "sh": "curl -fsSL https://chatgpt.com/codex/install.sh | sh", "login": "login"},
 }
 

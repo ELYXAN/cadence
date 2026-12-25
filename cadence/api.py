@@ -6,14 +6,17 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import string
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.requests import ClientDisconnect
 
 from . import __version__, accounts, config, lernen, meta, tiktok, youtube
 from . import llm as llm_mod
@@ -72,6 +75,23 @@ class MediaInPieces:
 
 
 app.add_middleware(MediaInPieces)
+
+
+@app.exception_handler(HTTPException)
+async def _log_http_error(request: Request, exc: HTTPException):
+    """Was die Oberfläche als Fehler anzeigt, steht auch im Live-Log. Nur der Pfad: In den Parametern können Zugangsdaten stecken."""
+    if request.url.path.startswith("/api/") and (exc.status_code != 404 or request.method != "GET"):
+        print(f"Fehler {exc.status_code} bei {request.method} {request.url.path}: {exc.detail}")
+    return await http_exception_handler(request, exc)
+
+
+@app.get("/api/log")
+def get_log(nach: int = 0):
+    from . import livelog
+
+    return livelog.since(nach)
+
+
 manager: JobManager | None = None
 
 
@@ -754,10 +774,45 @@ def browse(path: str | None = None, audio: bool = False, images: bool = False):
     return {"path": str(p), "parent": parent, "dirs": dirs, "files": files}
 
 
+def _same_file(name: str, size: int, modified: int) -> Path | None:
+    """Dasselbe Video schon einmal hochgeladen? Name, Größe und Änderungszeit müssen passen."""
+    from .downloader import file_title
+    title, ext = file_title(Path(name).stem), Path(name).suffix.lower()
+    for i in range(100):
+        p = UPLOAD_DIR / (f"{title} ({i}){ext}" if i else f"{title}{ext}")
+        if not p.exists():
+            return None
+        st = p.stat()
+        if st.st_size == size and abs(st.st_mtime - modified / 1000) < 2:
+            return p
+    return None
+
+
+class UploadCheckIn(BaseModel):
+    name: str
+    size: int
+    modified: int
+
+
+@app.post("/api/upload/pruefen")
+def check_upload(body: UploadCheckIn):
+    """Vor dem Hochladen: Dateityp, freier Platz, und ob das Video schon da ist (dann ist path gesetzt)."""
+    ext = Path(body.name).suffix.lower()
+    if ext not in VIDEO_EXT:
+        raise HTTPException(400, f"Dateityp {ext or '?'} wird nicht unterstützt")
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    if done := _same_file(body.name, body.size, body.modified):
+        return {"path": str(done)}
+    free = shutil.disk_usage(UPLOAD_DIR).free
+    if body.size + 1_000_000_000 > free:
+        raise HTTPException(400, f"Zu wenig Platz auf der Festplatte: Das Video hat {body.size / 1e9:.1f} GB, frei sind {free / 1e9:.1f} GB.")
+    return {"path": None}
+
+
 @app.post("/api/upload")
 async def upload(request: Request):
-    """Rohes Hochladen (Body = Datei), Dateiname im Header X-Filename. Wird gestreamt gespeichert."""
-    name = request.headers.get("x-filename", "upload.mp4")
+    """Rohes Hochladen (Body = Datei), Dateiname (URL-kodiert) im Header X-Filename. Wird gestreamt gespeichert."""
+    name = unquote(request.headers.get("x-filename", "upload.mp4"))
     stem, ext = Path(name).stem, Path(name).suffix.lower()
     if ext not in VIDEO_EXT:
         raise HTTPException(400, f"Dateityp {ext or '?'} wird nicht unterstützt")
@@ -769,10 +824,23 @@ async def upload(request: Request):
         target = UPLOAD_DIR / f"{file_title(stem)} ({i}){ext}"
         i += 1
     tmp = target.with_suffix(target.suffix + ".part")
-    with open(tmp, "wb") as f:
-        async for chunk in request.stream():
-            f.write(chunk)
-    tmp.replace(target)
+    print(f"Video wird übernommen: {target.name}")
+    try:
+        with open(tmp, "wb") as f:
+            async for chunk in request.stream():
+                f.write(chunk)
+        if (modified := request.headers.get("x-modified", "")).isdigit():
+            os.utime(tmp, (int(modified) / 1000,) * 2)   # daran erkennt _same_file das Video wieder
+        tmp.replace(target)
+    except BaseException as exc:   # abgebrochen oder Platte voll: keine halben Dateien liegen lassen
+        tmp.unlink(missing_ok=True)
+        print(f"Übernahme abgebrochen: {target.name}")
+        if isinstance(exc, ClientDisconnect):   # Seite geschlossen oder neu geladen
+            return Response(status_code=499)
+        if isinstance(exc, OSError):
+            raise HTTPException(500, f"Das Video konnte nicht gespeichert werden: {exc.strerror or exc}")
+        raise
+    print(f"Video übernommen: {target.name} ({target.stat().st_size / 1e6:.0f} MB)")
     return {"path": str(target), "size": target.stat().st_size}
 
 

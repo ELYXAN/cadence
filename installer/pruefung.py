@@ -56,4 +56,12 @@ assert gpu.status()["download"]["status"] == "fertig" and gpu.libs_ready(), gpu.
 gpu._add_dll_dirs()
 for name in gpu.NEEDED:
     ctypes.WinDLL(name)
+# ChatGPT einrichten wie in der App: Windows PowerShell 5.1 mit geladenem PSReadLine, daran scheiterte OpenAIs Installer (llm.CODEX_WIN)
+from cadence import llm  # noqa: E402
+
+prop = "[bool][System.Runtime.InteropServices.RuntimeInformation].GetProperty('OSArchitecture')"
+subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                f"Import-Module PSReadLine; Write-Host 'OSArchitecture vorhanden:' ({prop}); {llm.CODEX_WIN}"], check=True, timeout=600)
+codex = Path(os.environ["LOCALAPPDATA"]) / "Programs/OpenAI/Codex/bin/codex.exe"
+print("Codex:", subprocess.run([str(codex), "--version"], capture_output=True, text=True, check=True).stdout.strip())
 print("Prüfung bestanden:", cadence.__version__, out.name, clip["rendered_duration"], "s", config.video_encoder()[1])

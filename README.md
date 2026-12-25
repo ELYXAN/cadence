@@ -171,6 +171,9 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   `config.DEFAULT_MIN_SCORE`), notfalls nichts. Der Rest liegt in `reserve.json` und lässt sich in der Job-Ansicht ohne neue KI-Suche dazunehmen.
 - **Einführung** (`web/src/components/Einstieg.jsx`): vier Schritte beim ersten Start einer Installation ohne Videos, später über die Seitenleiste.
   Dazu „Erste Schritte“ auf der Übersicht und ein einmaliger Hinweis im Clip-Studio. Stand in den Einstellungen unter `app`.
+- **Live-Log** (Seitenleiste unten, `cadence/livelog.py`, `LiveLog.jsx`): Leiste am unteren Rand mit allem, was der Server ausgibt, dazu KI-Abfragen mit
+  Dauer, Downloads, Posts und Fehler der Oberfläche. „Nur Probleme“ filtert, „Kopieren“ zum Weiterschicken. Nur im Speicher (letzte 2000 Einträge).
+- **Video hochladen:** ziehen oder auswählen; Cadence speichert eine Kopie in `data/uploads`. Dieselbe Datei wird wiedererkannt und nicht doppelt kopiert.
 - **Job-Ansicht:** Fortschritt live, Protokoll, alle Clips mit Vorschau. Titel, Beschreibung und
   Hashtags lassen sich direkt bearbeiten (Speichern beim Verlassen des Felds). Start und Ende
   verschieben, danach „Neu rendern“. Mit „Original“ siehst du die Stelle im Originalvideo.

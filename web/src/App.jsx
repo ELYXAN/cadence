@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { WifiOff } from "lucide-react";
 import { api } from "./api.js";
+import { useSessionState } from "./persist.js";
 import { go } from "./router.js";
 import { LONGFORM, STILE } from "./umfang.js";
 import Sidebar from "./components/Sidebar.jsx";
@@ -10,6 +11,7 @@ import NewJob from "./components/NewJob.jsx";
 import JobView from "./components/JobView.jsx";
 import Accounts from "./components/Accounts.jsx";
 import Planning from "./components/Planning.jsx";
+import LiveLog from "./components/LiveLog.jsx";
 import Toaster from "./components/Toaster.jsx";
 import Styles from "./components/Styles.jsx";
 import Videos from "./components/Videos.jsx";
@@ -69,6 +71,7 @@ export default function App() {
   const [offline, setOffline] = useState(false);
   const [update, setUpdate] = useState(null);
   const [kiReady, setKiReady] = useState(true);
+  const [showLog, setShowLog] = useSessionState("livelog", false);
   const [introSeen, setIntroSeen] = useState(false);
 
   const refreshJobs = useCallback(async () => {
@@ -124,7 +127,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Sidebar jobs={jobs} route={route} update={update?.new} patch={update?.patch} />
+      <Sidebar jobs={jobs} route={route} update={update?.new} patch={update?.patch} logOpen={showLog} onLog={() => setShowLog(!showLog)} />
       <main className={`main ${full ? "full" : ""}`}>
         {offline && (
           <div className="banner error floating">
@@ -136,6 +139,7 @@ export default function App() {
         )}
         {page}
       </main>
+      {showLog && <LiveLog jobs={jobs} onClose={() => setShowLog(false)} />}
       {intro && <Einstieg onClose={closeIntro} />}
       <Toaster />
     </div>
