@@ -3,6 +3,8 @@
 1. Version in `cadence/__init__.py` erhöhen (`MAJOR.MINOR.PATCH`; nur eine höhere Nummer ersetzt die alte Installation).
 2. Committen und pushen, dann `gh workflow run installer.yml`. GitHub baut die `.msi` auf Windows, installiert sie über den letzten Release,
    startet Cadence, rendert einen Test-Short (`installer/pruefung.py`) und legt einen Release-**Entwurf** an (ein älterer Entwurf derselben Version wird ersetzt).
+   Das Update aus der App testet er nur, wenn sich Installer, `update.py`, `cli.py` oder der Workflow seit dem letzten Release geändert haben
+   (spart knapp 6 Minuten); erzwingen mit `-f update_test=true`.
 3. Mit Okay veröffentlichen: `gh release edit v<version> --draft=false --latest --notes-file …`. GitHub erlaubt höchstens 2 GB pro Datei.
 
 Paketversionen stehen in `installer/versionen.txt` (aus der Entwicklung: `uv pip freeze`, bei Paket-Updates erneuern).

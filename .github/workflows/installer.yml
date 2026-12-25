@@ -1,7 +1,15 @@
 name: Windows-Installer
 # Baut die .msi auf Windows, prüft sie dort (Update von der letzten Version, Start, Rendern) und legt einen Release-ENTWURF an.
 # Starten: gh workflow run installer.yml   (docs/INSTALLER.md)
-on: workflow_dispatch
+# Der Test „Update aus der App“ (knapp 6 Minuten) läuft nur, wenn sich seit dem letzten Release etwas an Installer oder Update-Funktion
+# geändert hat. Erzwingen: gh workflow run installer.yml -f update_test=true
+on:
+  workflow_dispatch:
+    inputs:
+      update_test:
+        description: "Update aus der App auf jeden Fall testen"
+        type: boolean
+        default: false
 permissions:
   contents: write
 jobs:
@@ -33,7 +41,24 @@ jobs:
           "CF_FFPROBE=$($bin -replace 'ffmpeg.exe$', 'ffprobe.exe')" >> $env:GITHUB_ENV
       - name: Installer bauen
         run: python installer/build.py
+      - name: Update-Test nötig?
+        id: update
+        shell: pwsh
+        run: |
+          $test = $true   # im Zweifel testen
+          $last = gh release view --json tagName --jq .tagName
+          if ("${{ inputs.update_test }}" -ne "true" -and $LASTEXITCODE -eq 0 -and $last) {
+            git fetch -q --depth 1 origin "refs/tags/${last}:refs/tags/${last}"
+            if ($LASTEXITCODE -eq 0) {
+              $files = git diff --name-only $last HEAD -- installer cadence/update.py cadence/cli.py cadence/__main__.py .github/workflows/installer.yml ":!installer/pruefung.py" ":!installer/versionen.txt"
+              if ($LASTEXITCODE -eq 0) { $test = [bool]$files }
+            }
+          }
+          "Update-Test: $test (geändert seit ${last}: $($files -join ', '))"
+          "test=$($test.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          exit 0
       - name: Zweiter Installer mit höherer Version (nur für den Update-Test)
+        if: steps.update.outputs.test == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"; $PSNativeCommandUseErrorActionPreference = $true
@@ -73,22 +98,24 @@ jobs:
           & "$app\python\python.exe" installer\pruefung.py
           if ($LASTEXITCODE -ne 0) { throw "Prüfung fehlgeschlagen" }
           Remove-Item Env:CADENCE_UPDATE_DIR
-          # Update aus der App: Cadence muss sich beenden, die höhere Version installieren und wieder starten
-          $up = "$env:CADENCE_HOME\update"
-          New-Item -ItemType Directory -Force $up | Out-Null
-          Move-Item "$env:RUNNER_TEMP\neu\Cadence-255.0.0.msi" "$up\Cadence.msi"
-          $sha = (Get-FileHash "$up\Cadence.msi").Hash.ToLower()
-          [IO.File]::WriteAllText("$up\update.json", (@{ version = "255.0.0"; sha256 = $sha } | ConvertTo-Json))
-          Invoke-RestMethod -Method Post http://127.0.0.1:8011/api/update/install | Out-Null
-          $now = ""
-          foreach ($i in 1..300) {
-            Start-Sleep 2
-            try { $now = (Invoke-RestMethod http://127.0.0.1:8011/api/update).version } catch { }
-            if ($now -eq "255.0.0") { break }
-          }
-          if ($now -ne "255.0.0") { Get-Content "$up\install.log" -Tail 60 -ErrorAction SilentlyContinue; throw "Update aus der App fehlgeschlagen (läuft: $now)" }
-          if (Test-Path "$up\Cadence.msi") { throw "Installer nach dem Update nicht aufgeräumt" }
-          "Update aus der App klappt"
+          if ("${{ steps.update.outputs.test }}" -eq "true") {
+            # Update aus der App: Cadence muss sich beenden, die höhere Version installieren und wieder starten
+            $up = "$env:CADENCE_HOME\update"
+            New-Item -ItemType Directory -Force $up | Out-Null
+            Move-Item "$env:RUNNER_TEMP\neu\Cadence-255.0.0.msi" "$up\Cadence.msi"
+            $sha = (Get-FileHash "$up\Cadence.msi").Hash.ToLower()
+            [IO.File]::WriteAllText("$up\update.json", (@{ version = "255.0.0"; sha256 = $sha } | ConvertTo-Json))
+            Invoke-RestMethod -Method Post http://127.0.0.1:8011/api/update/install | Out-Null
+            $now = ""
+            foreach ($i in 1..300) {
+              Start-Sleep 2
+              try { $now = (Invoke-RestMethod http://127.0.0.1:8011/api/update).version } catch { }
+              if ($now -eq "255.0.0") { break }
+            }
+            if ($now -ne "255.0.0") { Get-Content "$up\install.log" -Tail 60 -ErrorAction SilentlyContinue; throw "Update aus der App fehlgeschlagen (läuft: $now)" }
+            if (Test-Path "$up\Cadence.msi") { throw "Installer nach dem Update nicht aufgeräumt" }
+            "Update aus der App klappt"
+          } else { "Update aus der App nicht getestet: Installer und Update-Funktion sind unverändert" }
           Stop-Process -Name Cadence -Force
       - name: Entwurf anlegen
         shell: pwsh
