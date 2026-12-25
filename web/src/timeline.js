@@ -1,7 +1,7 @@
 // Rechenteil der Zeitleiste im Clip-Studio (Oberfläche: components/Timeline.jsx). Spiegelt cadence/broll.py:
 // out_time, lanes, timeline. So stimmt das Bild sofort nach dem Loslassen, ohne auf den Server zu warten.
 
-export const MIN = { broll: 0.5, caption: 0.5, socials: 1 };
+export const MIN = { broll: 0.5, caption: 0.5, socials: 1, text: 0.5 };
 export const r2 = (x) => Math.round(x * 100) / 100;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const isImage = (p) => /\.(png|jpe?g|webp)$/i.test(p || "");
@@ -69,6 +69,7 @@ export function applyChange(data, c) {
     return { ...data, broll: data.broll.map((b) => (b.id === id ? { ...b, ...patch } : b)).sort((a, b) => a.spur - b.spur) };
   }
   if (c.kind === "caption") return data.caption ? { ...data, caption: { ...data.caption, from: c.t0, until: c.t1 } } : data;
+  if (c.kind === "text") return { ...data, texts: data.texts.map((x) => (x.id === c.id ? { ...x, t0: c.t0, t1: c.t1 } : x)) };
   if (c.kind === "socials") {
     return data.socials ? { ...data, outro: c.mode === "outro" ? c.t1 - c.t0 : c.keepOutro ? data.outro : 0,
       socials: { ...data.socials, mode: c.mode, s0: c.t0, s1: c.t1 } } : data;
@@ -106,3 +107,24 @@ export function dragTimes(b, mode, d, { total, snap, srcDur = Infinity }) {
   if (b.kind === "broll") out.src_start = mode === "l" && !b.bild ? r2(Math.max(0, (b.src_start || 0) + out.t0 - b.t0)) : b.src_start;
   return out;
 }
+
+// ---------------------------------------------------------------- Schnitte von Hand (cadence/handschnitt.py)
+
+const minus = (spans, holes) => holes.reduce((list, [x, y]) => list.flatMap(([a, b, ...r]) => [[a, Math.min(b, x), ...r], [Math.max(a, y), b, ...r]].filter(([p, q]) => q - p > 1e-6)), spans);
+
+/** Schnitt `old` {a, b} auf `next` {a, b} stellen. auto: automatische Lücken. → neuer Wert für clip.handschnitt */
+export function moveCut(hand, auto, old, next) {
+  const hull = [Math.min(old.a, next.a), Math.max(old.b, next.b)];
+  const own = !(auto || []).some(([a, b]) => a <= old.b + 0.03 && b >= old.a - 0.03);
+  const now = next.b - next.a > 0.002 ? [[next.a, next.b]] : [];
+  const kept = minus([hull], now);
+  return {
+    rein: [...minus(hand?.rein || [], [hull]), ...kept.flatMap(([a, b]) => (auto || []).map(([x, y]) => [Math.max(a, x), Math.min(b, y)]).filter(([p, q]) => q - p > 1e-6))],
+    raus: [...minus(hand?.raus || [], [hull]), ...minus(now, auto || []).map(([a, b]) => [a, b, own])],
+  };
+}
+
+export const cutId = (c) => c.rand || r2((c.a + c.b) / 2);
+/** Gewählter Schnitt: nach dem Verschieben liegt seine Mitte etwas anders. */
+export const findCut = (cuts, id) => (cuts || []).find((c) => c.rand === id)
+  || (typeof id === "number" ? (cuts || []).filter((c) => !c.rand && id >= c.a - 0.25 && id <= c.b + 0.25).sort((p, q) => Math.abs(cutId(p) - id) - Math.abs(cutId(q) - id))[0] : null) || null;

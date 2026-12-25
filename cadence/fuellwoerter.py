@@ -159,7 +159,9 @@ def cuts(clip: dict) -> list[tuple[float, float]]:
 
 def words_for(clip: dict, words: list[dict]) -> list[dict]:
     """Untertitelwörter ohne die herausgeschnittenen; Nachbarn, deren Zeiten in den Schnitt ragen, werden gekürzt statt verschluckt."""
-    items = active(clip)
+    from .handschnitt import restored
+
+    items = [i for i in active(clip) if not restored(clip, i)]
     if not items:
         return words
     drop = set()
@@ -189,9 +191,8 @@ def words_for(clip: dict, words: list[dict]) -> list[dict]:
     return out
 
 
-def subtract(pieces: list[dict], clip: dict, words: list[dict]) -> list[dict]:
+def subtract(pieces: list[dict], spans: list[tuple[float, float]], words: list[dict]) -> list[dict]:
     """Schnitte aus den Clip-Stücken herausnehmen. Reste ohne Wort (z. B. Atmer zwischen Ähm und Pause) fallen weg."""
-    spans = cuts(clip)
     if not spans:
         return pieces
     out = []

@@ -3,6 +3,7 @@ import { WifiOff } from "lucide-react";
 import { api } from "./api.js";
 import { go } from "./router.js";
 import Sidebar from "./components/Sidebar.jsx";
+import Einstieg from "./components/Einstieg.jsx";
 import Overview from "./components/Overview.jsx";
 import NewJob from "./components/NewJob.jsx";
 import JobView from "./components/JobView.jsx";
@@ -65,6 +66,7 @@ export default function App() {
   const [offline, setOffline] = useState(false);
   const [update, setUpdate] = useState(null);
   const [kiReady, setKiReady] = useState(true);
+  const [introSeen, setIntroSeen] = useState(false);
 
   const refreshJobs = useCallback(async () => {
     try {
@@ -107,7 +109,13 @@ export default function App() {
   else if (route.view === "job") page = <JobView key={route.id} jobId={route.id} onChange={refreshJobs} />;
   else if (route.view === "new")
     page = config && <NewJob key={route.query.art || "shorts"} config={config} query={route.query} onCreated={(job) => { refreshJobs(); go(`/job/${encodeURIComponent(job.id)}`); }} />;
-  else page = <Overview jobs={jobs} />;
+  else page = <Overview jobs={jobs} steps={config?.schritte} onHideSteps={() => { setConfig((c) => ({ ...c, schritte: false })); api.saveSettings({ app: { schritte_aus: true } }).catch(() => {}); }} />;
+  const intro = config && ((config.einstieg && !introSeen) || route.query.einfuehrung);
+  const closeIntro = (to) => {
+    setIntroSeen(true); // nicht über config: die wird beim Seitenwechsel neu geladen, evtl. noch mit altem Stand
+    api.saveSettings({ app: { einstieg_fertig: true } }).catch(() => {});
+    go(typeof to === "string" ? to : "/");
+  };
   const full = route.view === "studio" || route.view === "long-studio"; // Studio nutzt die ganze Fläche ohne Seitenrand
 
   return (
@@ -119,11 +127,12 @@ export default function App() {
             <WifiOff size={16} /> Keine Verbindung zum Backend. Läuft „python -m cadence web“?
           </div>
         )}
-        {!kiReady && !offline && route.view !== "settings" && (
+        {!kiReady && !offline && !intro && route.view !== "settings" && (
           <div className="banner error floating">Es ist noch keine KI eingerichtet. <a className="link" href="#/einstellungen?bereich=ki">Claude oder ChatGPT verbinden</a></div>
         )}
         {page}
       </main>
+      {intro && <Einstieg onClose={closeIntro} />}
       <Toaster />
     </div>
   );

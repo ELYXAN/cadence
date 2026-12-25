@@ -1,6 +1,6 @@
 """Kommandozeile von Cadence.
 
-  python -m cadence verarbeiten VIDEO [--layout face|gaming|center|fit] [--backend claude|openai]
+  python -m cadence verarbeiten VIDEO [--layout face|gaming|center|fit]
   python -m cadence rendern JOB_ORDNER [--clips 1,3,5]
   python -m cadence web [--port 8000] [--browser]
 """
@@ -47,11 +47,9 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("video", type=Path)
     v.add_argument("--layout", default="face", choices=["face", "gaming", "center", "fit"],
                    help="face = Podcast/Interview, gaming = Facecam oben + Spiel unten")
-    v.add_argument("--backend", default="abo", choices=["abo", "claude", "openai"],
-                   help="abo (früher claude) = Claude- oder ChatGPT-Abo laut Einstellungen → KI, openai = OpenAI API (OPENAI_API_KEY)")
-    v.add_argument("--anzahl", type=int, default=config.DEFAULT_CLIP_COUNT, help="Wie viele Clips vorschlagen")
+    v.add_argument("--min-wertung", type=int, default=config.DEFAULT_MIN_SCORE, help="Nur Clips ab dieser KI-Wertung (0-100) vorschlagen")
     v.add_argument("--whisper", default=config.DEFAULT_WHISPER_MODEL, help="Whisper-Modell")
-    v.add_argument("--modell", default=None, help="KI-Modell, z. B. opus/sonnet bzw. ein OpenAI-Modell")
+    v.add_argument("--modell", default=None, help="KI-Modell, z. B. opus oder sonnet; muss zum gewählten Abo passen")
     v.add_argument("--facecam", type=_facecam, default=None, help="Facecam-Bereich x,y,b,h (0..1), sonst automatisch")
     v.add_argument("--nur-vorschlaege", action="store_true", help="Nur Clips vorschlagen, nicht rendern")
     v.add_argument("--ohne-untertitel", action="store_true")
@@ -99,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def _run(a: argparse.Namespace) -> int:
     if a.cmd == "verarbeiten":
-        job = pipeline.process(a.video, layout=a.layout, backend=a.backend, count=a.anzahl,
+        job = pipeline.process(a.video, layout=a.layout, min_score=a.min_wertung,
                                whisper_model=a.whisper, facecam=a.facecam, llm_model=a.modell,
                                suggest_only=a.nur_vorschlaege, with_subs=not a.ohne_untertitel,
                                analysis_track=_track(a.analyse_spur), render_track=_track(a.video_spur))

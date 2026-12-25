@@ -32,7 +32,6 @@ Außerdem nötig:
 - **ffmpeg**: `winget install Gyan.FFmpeg` (wird automatisch gefunden)
 - **Claude Code CLI** oder **Codex** (ChatGPT-Abo), einzurichten unter Einstellungen → KI. Claude Code für die Clip-Auswahl über dein Abo: `npm install -g @anthropic-ai/claude-code`,
   dann einmalig im Terminal `claude` starten und `/login` eingeben.
-- Alternativ **OpenAI**: Umgebungsvariable `OPENAI_API_KEY` setzen und `--backend openai` nutzen.
 
 ## Weboberfläche (empfohlen)
 
@@ -57,7 +56,7 @@ Masken, Referenzen · **Einstellungen** (eigene Seitenleiste mit Tabs: YouTube, 
 zuletzt geöffneter Clip, sonst der nächste offene).
 
 - **Ablauf Shorts** (siehe `decisions/2026-12-19-clip-studio-live.md`): **Schritt 1 – Import** sucht nur die besten
-  Stellen (Video, Anzahl Clips, KI, Tonspuren). Startformat ist „Facecam oben, Spiel unten“ (Facecam automatisch
+  Stellen (Video, Mindestwertung, KI, Tonspuren). Startformat ist „Facecam oben, Spiel unten“ (Facecam automatisch
   erkannt, ohne Facecam „ganzes Bild“) – als Maske im Job. **Alles Weitere im Clip-Studio** mit Live-Vorschau;
   gerendert wird erst dort.
 - **Clip-Studio** (`#/job/<id>/clip/<n>?schritt=…`, aus der Seitenleiste, der Job-Seite oder per Klick auf einen Clip):
@@ -106,7 +105,7 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   das Video landet unter seinem **Originaltitel** in `data\uploads` (nur unter Windows verbotene Zeichen
   entfernt) und ist danach ausgewählt. Die Eingaben auf dieser Seite (Quelle, Einstellungen, laufender Download)
   bleiben beim Wechsel auf andere Seiten erhalten, bis der Job angelegt ist. Nur für eigene Videos oder mit Erlaubnis
-  des Rechteinhabers. Dann Anzahl der Clips festlegen und „Beste Stellen finden“.
+  des Rechteinhabers. Dann Mindestwertung wählen und „Beste Stellen finden“.
   **Von Twitch**: letzte Streams eines Kanals (oder VOD-Link) importieren, danach startet die Clip-Suche von selbst. Abo-VODs brauchen das
   `auth-token` eines Kontos mit Zugriff. Dateien heißen „Titel (Datum)“, ihr Zeitstempel wird auf 0 gesetzt (Twitch startet oft später).
 - **Masken** (Vorlagen für Hochformat-Layouts, Menü „Masken“; schneller geht es im Clip-Studio, Schritt „Layout“): pro Szene/Overlay eine Maske bauen. Links das
@@ -139,6 +138,23 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   Ton nach der Stimm-Pegelung dazugemischt. Code: `cadence/broll.py`, `web/src/components/BrollPanel.jsx`.
   **Eigene Bilder** (PNG, JPG, WebP, max. 40 MB) per „Bild hochladen“: liegen in `data/uploads/bilder/`, Handyfotos werden
   richtig gedreht, Transparenz bleibt; Stelle, Länge und Platz wie bei Videos (`POST /api/broll/bild`).
+- **KI-Feinschnitt** (Schritt „Zuschnitt“, `cadence/feinschnitt.py`, `clip["feinschnitt"]`, mit beiden Abos): Die KI bekommt den
+  Clip mit nummerierten Wörtern und sechs Einzelbilder, streicht zähe Satzteile. Danach setzt ein eigener Aufruf
+  Einblendungen (hochzählende Zahl, Kommentar; `cadence/einblendung.py`) und Zooms im Takt von rund 3 s. Cadence misst am fertigen
+  Schnitt nach (`feinschnitt.gaps`): Strecken über 4 s füllt die KI in einer zweiten Runde, den Rest Zooms. „Einblendungen neu“
+  (`?nur_einblendungen=true`) lässt die Schnitte stehen.
+  Ein zweiter Aufruf prüft nur die Schnitte (Sinn, Satzbau); abgelehnte bleiben abgeschaltet als Vorschlag stehen, ebenso alles, was
+  den Clip unter 12 s oder 55 % kürzen würde. Die Schnittkante liegt an der leisesten Stelle zwischen den Nachbarwörtern. Jeder
+  Vorschlag ist einzeln schaltbar, Texte sind in der Zeitleiste ziehbar. KI-Zooms ersetzen den festen Takt. Nach dem Rendern
+  solcher Clips sieht sich die KI den Short an (**Endkontrolle**, `clip["kontrolle"]`, Schritt „Posten & Rendern“, sonst per Klick).
+- **Schnitte von Hand** (`cadence/handschnitt.py`, `clip["handschnitt"]`, `web/src/components/SchnittLupe.jsx`): Klick auf eine
+  Schnittstelle in der Spur „Video“ (auch Clip-Anfang und -Ende) öffnet die Schnitt-Lupe mit Tonspur und Wörtern. Kanten ziehen
+  (Umschalt = feiner) oder bildweise schieben, danach steht der Abspielkopf kurz vor der Stelle. Schere oder Taste S setzt am Abspielkopf einen
+  eigenen Schnitt, Entf hebt einen auf. Gespeichert wird nur die Abweichung vom automatischen Schnitt (`rein`/`raus`, Quellzeiten).
+  Auch der **Einstieg** lässt sich so stellen (Klick auf den rosa Block oder „Nachstellen“); er gilt dann genau so (`teaser.genau`).
+  Der Übergang Einstieg → Clip blendet nur im Bild, der Ton beider Seiten bleibt vollständig.
+- **Zooms** treffen nur die Facecam, wenn das Layout eine Ebene mit „Cam“, „Kamera“ oder „Gesicht“ im Namen hat, sonst das ganze Bild
+  (`render.zoom_areas`). Eine feststehende Namensleiste unten in der Facecam wird erkannt und bleibt stehen (`_still_strip`).
 - **Ähms & Füllwörter** (Schritt „Zuschnitt“, `cadence/fuellwoerter.py`, `clip["fueller"]`): „Suchen & schneiden“ hört den Clip
   noch einmal mit einem Prompt voller Ähms ab, weil das normale Transkript sie meist weglässt. Ähms werden sofort geschnitten,
   Füllwörter (halt, quasi, …) und doppelte Wörter nur per Klick; jede Stelle lässt sich anhören und zurücknehmen. Wirkt auch ohne
@@ -147,6 +163,11 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   echten Sprechpausen), Fortschrittsbalken und Socials am Ende pro Job schaltbar. Socials und
   Standard-Animation unter **Einstellungen → Shorts-Standards**.
   Kanalnamen auch direkt im Schritt „Feinschliff“; ohne Namen wird nichts eingeblendet.
+- **Mindestwertung statt Anzahl:** Die KI bewertet Stellen nach einer festen Skala (`highlights.SCALE`, 0-100) und bekommt weder eine Wunschzahl
+  noch die Grenze genannt, sonst streckt sie schwache Videos. Vorgeschlagen wird alles ab der Mindestwertung (Standard 70,
+  `config.DEFAULT_MIN_SCORE`), notfalls nichts. Der Rest liegt in `reserve.json` und lässt sich in der Job-Ansicht ohne neue KI-Suche dazunehmen.
+- **Einführung** (`web/src/components/Einstieg.jsx`): vier Schritte beim ersten Start einer Installation ohne Videos, später über die Seitenleiste.
+  Dazu „Erste Schritte“ auf der Übersicht und ein einmaliger Hinweis im Clip-Studio. Stand in den Einstellungen unter `app`.
 - **Job-Ansicht:** Fortschritt live, Protokoll, alle Clips mit Vorschau. Titel, Beschreibung und
   Hashtags lassen sich direkt bearbeiten (Speichern beim Verlassen des Felds). Start und Ende
   verschieben, danach „Neu rendern“. Mit „Original“ siehst du die Stelle im Originalvideo.
@@ -183,7 +204,7 @@ Die Oberfläche ist nur auf diesem PC erreichbar (127.0.0.1). Frontend-Entwicklu
 .venv\Scripts\python -m cadence verarbeiten folge12.mp4 --nur-vorschlaege
 ```
 
-Weitere Optionen: `--anzahl 10`, `--backend openai`, `--modell sonnet`, `--whisper large-v3`,
+Weitere Optionen: `--min-wertung 80`, `--modell sonnet`, `--whisper large-v3`,
 `--ohne-untertitel`. Layouts: `face`, `gaming`, `center`, `fit` (ganzes Bild auf unscharfem Hintergrund).
 Eigene Masken gibt es nur über die Weboberfläche.
 
@@ -369,13 +390,16 @@ Alles landet in `data\jobs\<videoname>\`:
 | `grafik/` | Grafik-Einblendungen: Vorlagen (HTML + GSAP), Rendern mit HyperFrames, Zeitplan, Overlay |
 | `voices.py` / `elevenlabs.py` | KI-Stimme und Stimmklon über ElevenLabs |
 | `audio_events.py` | Audio-Modell (MIT AST, AudioSet) für Lachen und Ausrufe, optional, braucht PyTorch |
-| `llm.py` | umschaltbare KI: Claude-Abo (Claude Code), ChatGPT-Abo (Codex) oder OpenAI API; Einrichtung |
+| `llm.py` | umschaltbare KI: Claude-Abo (Claude Code) oder ChatGPT-Abo (Codex); Einrichtung |
 | `highlights.py` | Prompt (inkl. Bait-Hook-/Retention-Regeln), JSON-Schema, Ausrichtung an Wortgrenzen |
 | `reframe.py` | 9:16-Layouts, Gesichtsverfolgung, Facecam-Erkennung, Masken → ffmpeg-Filter |
 | `lernen.py` | Analyse: YouTube-Zahlen, Vergleich, KI-Vorschläge, gelernte Regeln |
 | `masks.py` | Eigene Masken: Schema, Speichern, Bilder, Standbild/Vorschau, Kopie in den Job |
 | `broll.py` | B-Roll-Einblendungen: Schema, Quellzeit → Short-Zeit, ffmpeg-Overlay, Ton-Mischung, KI-Vorschläge |
 | `fuellwoerter.py` | Ähms, Füllwörter und doppelte Wörter finden, aus Schnittliste und Untertiteln nehmen |
+| `einblendung.py` | Einblendungen zeichnen und animieren (gleiche Kurve für Render und Vorschau) |
+| `feinschnitt.py` | KI-Feinschnitt (Schnitte nach Inhalt, Einblendungen und Zooms im Takt) und Endkontrolle des fertigen Shorts |
+| `handschnitt.py` | Schnitte von Hand nachstellen, Tonspur für die Schnitt-Lupe |
 | `subtitles.py` | Untertitel (Animationen jump/pop/bounce/typewriter/karaoke/minimal), Schlüsselwörter, Socials-Badges |
 | `render.py` | Bild (ffmpeg, NVENC), Ton (eigene Pegelung), Bait-Hook mit Überblendung, Jump-Cuts in gemessener Stille (Stärke aus dem Stil), Punch-in-Zooms, Fortschrittsbalken, Socials |
 | `pipeline.py` | Gesamtablauf und Export |

@@ -1,5 +1,5 @@
 """Rauchtest der installierten Version (läuft im Installer-Workflow mit deren Python): Module laden, einen Short mit Bild,
-Socials und herausgeschnittenem Ähm rendern, auf dem Prozessor transkribieren, NVIDIA-Zusatzdateien laden. Braucht Internet, aber keine Grafikkarte."""
+Socials, Einstieg, Einblendungen, Zoom und Schnitten rendern, auf dem Prozessor transkribieren, NVIDIA-Zusatzdateien laden. Braucht Internet, aber keine Grafikkarte."""
 import importlib
 import io
 import os
@@ -30,12 +30,17 @@ bild = broll.save_image("Grün & Rot.png", buf.getvalue())
 words = [{"word": w, "start": 1 + i * 0.8, "end": 1.6 + i * 0.8} for i, w in enumerate("Das hier ähm ist ein Test".split())]
 clip = {"id": 1, "title": "Prüfung", "start": 0.5, "end": 7.0, "hook_text": "Läuft das?",
         "broll": [{"id": "b", "file": str(bild), "at": 3.4, "dur": 2, "box": [0.1, 0.1, 0.8, 0.3], "status": "aktiv"}],
-        "fueller": {"items": [{"id": "f", "text": "ähm", "art": "laut", "start": 2.55, "end": 3.35, "aktiv": True}]}}
-out = render.render_clip(video, clip, words, tmp / "clips", layout="fit", opts={"jumpcuts": False, "caption_cfg": None, "socials_cfg": {
+        "fueller": {"items": [{"id": "f", "text": "ähm", "art": "laut", "start": 2.55, "end": 3.35, "aktiv": True}]},
+        "teaser": {"start": 5.0, "end": 6.0, "genau": True}, "handschnitt": {"rein": [], "raus": [[6.6, 6.8, True]]},
+        "feinschnitt": {"start": 0.5, "end": 7.0, "staerke": 14, "items": [
+            {"id": "z", "art": "text", "stil": "zahl", "start": 1.0, "end": 1.5, "text": "300 € für *Größe*", "dur": 1.5, "y": None, "aktiv": True},
+            {"id": "t", "art": "text", "stil": "text", "start": 4.0, "end": 4.5, "text": "Klingt *teuer*", "dur": 1.5, "y": None, "aktiv": True},
+            {"id": "n", "art": "zoom", "start": 5.0, "end": 6.0, "text": "", "aktiv": True}]}}
+out = render.render_clip(video, clip, words, tmp / "clips", layout="fit", opts={"jumpcuts": False, "teaser": True, "caption_cfg": None, "socials_cfg": {
     "handles": {"spotify": "Test", "applepodcasts": "Test"}, "mode": "outro", "text": "Folg mir", "seconds": 0}})
 assert out.stat().st_size > 50_000, out
-assert clip["cuts"] == 1 and clip["broll_count"] == 1, clip
-assert abs(clip["rendered_duration"] - (6.5 - 0.8 + 2.5)) < 0.2, clip["rendered_duration"]
+assert clip["cuts"] == 2 and clip["broll_count"] == 1 and clip["zooms"] == 1 and len(clip["kontrollzeiten"]) == 3, clip
+assert abs(clip["rendered_duration"] - (1.0 + 6.5 - 0.8 - 0.2 + 2.5)) < 0.2, clip["rendered_duration"]
 
 # Whisper ohne NVIDIA-Karte: muss auf dem Prozessor durchlaufen
 import ctypes  # noqa: E402

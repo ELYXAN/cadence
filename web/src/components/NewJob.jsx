@@ -3,6 +3,7 @@ import { AudioLines, ChevronDown, ChevronRight, Film, FileVideo, HardDrive, Rock
 import { api, formatSize, uploadFile } from "../api.js";
 import FileBrowser from "./FileBrowser.jsx";
 import YouTubeDownload from "./YouTubeDownload.jsx";
+import MinScore, { savedMinScore } from "./MinScore.jsx";
 import TwitchImport from "./TwitchImport.jsx";
 import { clearSessionState, useSessionState } from "../persist.js";
 import { LongFormIdea } from "./Projects.jsx";
@@ -52,9 +53,7 @@ function ShortsForm({ config, onCreated }) {
   const d = config.defaults;
   const [source, setSource] = useSessionState("newjob:source", "pc");
   const [video, setVideo] = useSessionState("newjob:video", "");
-  const [backend, setBackend] = useSessionState("newjob:backend", d.backend);
-  useEffect(() => { if (!config.backends.some((b) => b.id === backend)) setBackend(d.backend); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [count, setCount] = useSessionState("newjob:count", d.count);
+  const [minScore, setMinScore] = useState(() => savedMinScore(d.min_score));
   const [whisper, setWhisper] = useState(d.whisper);
   const [advanced, setAdvanced] = useState(false);
   const [upload, setUpload] = useState(null);
@@ -98,7 +97,7 @@ function ShortsForm({ config, onCreated }) {
       const job = await api.createJob({
         // Schritt 1: nur die besten Stellen finden. Startformat „Facecam oben, Spiel unten“; Maske, Untertitel,
         // Schnitt und Extras stellst du danach im Clip-Studio mit Live-Vorschau ein.
-        video: path, layout: "gaming", backend, count: Number(count), whisper, auto_render: false,
+        video: path, layout: "gaming", min_score: minScore, whisper, auto_render: false,
         analysis_track: tracks.length > 1 ? trackValue(analysisTrack) : null,
         render_track: tracks.length > 1 ? trackValue(renderTrack) : null,
       });
@@ -197,26 +196,10 @@ function ShortsForm({ config, onCreated }) {
 
       <Section n={2} title="Clip-Suche" icon={Settings2}>
         <div className="form-grid">
-          <label className="field">
-            <span>KI für die Clip-Auswahl</span>
-            <select value={backend} onChange={(e) => setBackend(e.target.value)}>
-              {config.backends.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.label}
-                  {b.available === false ? " – kein API-Key gesetzt" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Anzahl Clips</span>
-            <div className="range">
-              <input type="range" min="1" max="20" value={count} onChange={(e) => setCount(e.target.value)} />
-              <strong className="range-value">{count}</strong>
-            </div>
-          </label>
+          <MinScore value={minScore} onChange={setMinScore} />
         </div>
-        <p className="muted small">Die KI sucht nur die besten Stellen (Startformat: Facecam oben, Spiel unten). Maske, Untertitel, Jump-Cuts,
+        <p className="muted small">Es sucht: <strong>{config.ki}</strong> mit deinem Abo (<a className="link inline" href="#/einstellungen?bereich=ki">ändern</a>). Die KI bewertet jede Stelle nach einem festen Maßstab von 0 bis 100. Du bekommst nur Clips ab deiner Mindestwertung, egal ob das zehn sind oder keiner.
+          Startformat ist „Facecam oben, Spiel unten“. Maske, Untertitel, Jump-Cuts,
           B-Roll und Extras stellst du danach im <strong>Clip-Studio</strong> ein – mit Live-Vorschau, bevor gerendert wird.</p>
         <button className="link" onClick={() => setAdvanced(!advanced)}>
           {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Erweitert

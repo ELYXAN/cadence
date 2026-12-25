@@ -1,4 +1,4 @@
-import { ArrowUpCircle, CalendarClock, ChartLine, Clapperboard, LayoutDashboard, Library, Palette, PanelsTopLeft, Plus, Settings, SquareDashed } from "lucide-react";
+import { ArrowUpCircle, CalendarClock, ChartLine, CircleHelp, Clapperboard, LayoutDashboard, Library, Palette, PanelsTopLeft, Plus, Settings, SquareDashed } from "lucide-react";
 import { go } from "../router.js";
 import Logo from "./Logo.jsx";
 import { isRunning } from "./Status.jsx";
@@ -64,6 +64,7 @@ export default function Sidebar({ jobs, route, update }) {
 
       <nav className="nav side-bottom">
         {update && <a href="#/einstellungen?bereich=updates" className="nav-item update"><ArrowUpCircle size={17} />Update {update.version}</a>}
+        <a href="#/?einfuehrung=1" className="nav-item"><CircleHelp size={17} />Einführung</a>
         <NavItem item={{ view: "settings", href: "#/einstellungen", label: "Einstellungen", icon: Settings }} route={route} />
       </nav>
     </aside>

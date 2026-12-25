@@ -1,10 +1,10 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AtSign, Clapperboard, Film, Image as ImageIcon, Subtitles, Type } from "lucide-react";
-import { dragTimes, freeLane } from "../timeline.js";
+import { AtSign, Clapperboard, Film, Image as ImageIcon, MessageSquareText, Scissors, Subtitles, Type } from "lucide-react";
+import { cutId, dragTimes, findCut, freeLane } from "../timeline.js";
 import { mediaUrl } from "../api.js";
 import { frameUrl } from "./Masks.jsx";
 
-// Zeitleiste im Clip-Studio: je eine Spur für Caption, Socials, Untertitel, Bild & Footage (beliebig viele Ebenen) und
+// Zeitleiste im Clip-Studio: je eine Spur für Caption, Texte (KI-Feinschnitt), Socials, Untertitel, Bild & Footage (beliebig viele Ebenen) und
 // das Video. Oben in der Liste = oben im Bild. Blöcke ziehen = verschieben, Ränder = Länge, Footage hoch/runter = Ebene.
 // Während des Ziehens meldet sie laufende Änderungen (cb.live), gespeichert wird beim Loslassen (cb.commit).
 
@@ -198,6 +198,7 @@ function Timeline({ data, dur, lines, sel, locked, cb, head, zoomer }) {
         </div>
         {row("one c-cap", Type, "Caption", caption ? block({ kind: "caption", t0: caption.from, t1: caption.until }, "cap", "Caption")
           : <button className="tl-empty" onPointerDown={(e) => e.stopPropagation()} onClick={() => cb.current.open({ kind: "caption" })}>Caption einblenden</button>)}
+        {data.texts?.length > 0 && row("one c-txt", MessageSquareText, "Einblendungen", data.texts.map((x) => block({ kind: "text", id: x.id, t0: x.t0, t1: x.t1 }, "txt", x.text.replaceAll("*", ""))))}
         {row("one c-soc", AtSign, "Socials", socials ? block({ kind: "socials", mode: socials.mode, t0: socials.s0, t1: Math.min(socials.s1, dur) }, "soc", socials.mode === "outro" ? "Abspann" : "Socials")
           : <button className="tl-empty" onPointerDown={(e) => e.stopPropagation()} onClick={() => cb.current.open({ kind: "socials" })}>{data.look?.opts?.socials ? <span className="warn-text">Kanalnamen fehlen, hier eintragen</span> : "Socials einblenden"}</button>)}
         {row("subs c-sub", Subtitles, "Untertitel", <Subs lines={lines} pps={pps} cb={cb} />)}
@@ -213,11 +214,17 @@ function Timeline({ data, dur, lines, sel, locked, cb, head, zoomer }) {
         ))}
         {row("video c-video", Clapperboard, "Video", <>
           {pieces.map((p, i) => (
-            <div key={i} className={`tl-piece ${p.src}`} style={{ left: p.o0 * pps, width: Math.max(1, (p.o1 - p.o0) * pps - 1.5) }}>
+            <div key={i} className={`tl-piece ${p.src}`} {...(p.src === "teaser" ? { title: "Einstieg. Klicken zum Nachstellen.", onPointerDown: (e) => e.stopPropagation(), onClick: () => cb.current.openCut(data.cuts.find((c) => c.rand === "einstieg")) } : {})} style={{ left: p.o0 * pps, width: Math.max(1, (p.o1 - p.o0) * pps - 1.5) }}>
               {p.zooms.map(([a, b], j) => <span key={j} className="tl-zoom" style={{ left: (a - p.o0) * pps, width: (b - a) * pps }} />)}
               {p.src === "teaser" && (p.o1 - p.o0) * pps > 50 && <span className="tl-name">Einstieg</span>}
             </div>
           ))}
+          {(data.cuts || []).filter((c) => c.rand !== "einstieg").map((c) => {
+            const id = cutId(c), len = c.b - c.a, on = sel?.kind === "cut" && findCut(data.cuts, sel.id) === c;
+            return <button key={id} data-cut={id} className={`tl-seam ${c.art} ${c.rand || ""} ${len < 0.02 ? "bare" : ""} ${on ? "sel" : ""}`} style={{ left: c.o * pps }}
+              onPointerDown={(e) => e.stopPropagation()} onClick={() => cb.current.openCut(c)}
+              title={`${c.rand === "start" ? "Anfang des Clips" : c.rand === "ende" ? "Ende des Clips" : { ki: "Von der KI gestrichen", wort: "Füllwort geschnitten", pause: "Pause geschnitten", hand: "Eigener Schnitt" }[c.art]}${len >= 0.02 ? ` (${sec(len)})` : ""}. Klicken zum Nachstellen.`}>{c.art === "ki" && <Scissors size={10} />}</button>;
+          })}
           {outro > 0 && <div className="tl-piece outro" style={{ left: total * pps, width: outro * pps }} />}
         </>, { title: `Video mit ${jumps} Schnitten` })}
         {drag?.guide != null && <div className="tl-guide" style={{ left: GUT + drag.guide * pps }} />}

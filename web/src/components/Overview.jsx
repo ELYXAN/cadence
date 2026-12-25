@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, CalendarClock, CheckCircle2, Clapperboard, Film, Plus, Send, Sparkles } from "lucide-react";
 import { api } from "../api.js";
 import { go } from "../router.js";
+import { ErsteSchritte } from "./Einstieg.jsx";
 import { thumbUrl } from "./Sidebar.jsx";
 import { PLATFORM_IDS, PLATFORM_NAME, JobBadge, PlatformIcon, PostBadge, Progress, isRunning } from "./Status.jsx";
 
@@ -56,10 +57,11 @@ function useGreeting({ open, running, next }) {
   return { ...hello, line: lines[i % lines.length], lineKey: i };
 }
 
-export default function Overview({ jobs }) {
+export default function Overview({ jobs, steps, onHideSteps }) {
   const [posts, setPosts] = useState([]);
   const [accounts, setAccounts] = useState(null);
   const [gpu, setGpu] = useState(null);
+  const [ki, setKi] = useState(null);
 
   useEffect(() => {
     const load = () => {
@@ -67,6 +69,7 @@ export default function Overview({ jobs }) {
       api.accounts().then(setAccounts).catch(() => {});
     };
     api.gpu().then(setGpu).catch(() => {});
+    api.kiReady().then((d) => setKi(d.bereit)).catch(() => {});
     load();
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
@@ -117,6 +120,8 @@ export default function Overview({ jobs }) {
         ))}
       </div>
 
+      {steps && accounts && ki !== null && <ErsteSchritte jobs={jobs} posts={posts} accounts={accounts} ki={ki} onHide={onHideSteps} />}
+
       {gpu?.offer && gpu.download.status !== "läuft" && (
         <a className="callout" href="#/einstellungen?bereich=grafikkarte">
           <span>
@@ -127,7 +132,7 @@ export default function Overview({ jobs }) {
         </a>
       )}
 
-      {notConnected?.length > 0 && (
+      {!steps && notConnected?.length > 0 && (
         <a className="callout" href={`#/einstellungen?bereich=${notConnected[0]}`}>
           <span>
             <strong>{new Intl.ListFormat("de").format(notConnected.map((p) => PLATFORM_NAME[p]))} noch nicht verbunden.</strong>{" "}

@@ -59,6 +59,16 @@ def save_clips(job: Path, clips: list[dict]) -> None:
     (job / "clips.json").write_text(json.dumps(clips, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def load_reserve(job: Path) -> list[dict]:
+    """Stellen, die die KI gefunden, aber unter der gewünschten Wertung eingestuft hat."""
+    p = job / "reserve.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+
+
+def save_reserve(job: Path, clips: list[dict]) -> None:
+    (job / "reserve.json").write_text(json.dumps(clips, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def export_metadata(clip: dict, mp4: Path) -> Path:
     """Texte je Plattform neben das Video legen (für Export und späteren Upload)."""
     from . import accounts, meta as meta_api
@@ -82,7 +92,7 @@ def export_metadata(clip: dict, mp4: Path) -> Path:
     return path
 
 
-def process(video: Path, layout: str = "face", backend: str = "claude", count: int = config.DEFAULT_CLIP_COUNT,
+def process(video: Path, layout: str = "face", backend: str = "abo", min_score: int = config.DEFAULT_MIN_SCORE,
             whisper_model: str = config.DEFAULT_WHISPER_MODEL, facecam=None, llm_model: str | None = None,
             suggest_only: bool = False, with_subs: bool = True, log=print,
             analysis_track="auto", render_track="auto") -> Path:
@@ -108,9 +118,10 @@ def process(video: Path, layout: str = "face", backend: str = "claude", count: i
         log(f"Clip-Vorschläge vorhanden ({len(clips)}), nutze clips.json.")
     else:
         audio = audio_features.load_or_analyze(video, transcript, job / "audio.json", log=log, track=analysis_track)
-        clips = highlights.find_highlights(transcript, backend=backend, count=count,
-                                           content_type=CONTENT_TYPES.get(layout, "Video"),
-                                           model=llm_model, log=log, audio=audio, gaming=layout == "gaming")
+        clips, rest = highlights.find_highlights(transcript, backend=backend, min_score=min_score,
+                                                 content_type=CONTENT_TYPES.get(layout, "Video"),
+                                                 model=llm_model, log=log, audio=audio, gaming=layout == "gaming")
+        save_reserve(job, rest)
         save_clips(job, clips)
 
     for c in clips:
@@ -174,10 +185,11 @@ def render_clips(job: Path, video: Path, clips: list[dict], transcript: dict, la
         for f in fresh:
             if f["id"] == c["id"]:
                 f.update(datei=c["datei"], rendered_at=int(time.time()),
-                         rendered_duration=c.get("rendered_duration"), cuts=c.get("cuts"))
+                         rendered_duration=c.get("rendered_duration"), cuts=c.get("cuts"), kontrollzeiten=c.get("kontrollzeiten") or [])
+                f.pop("kontrolle", None)  # galt dem alten Video
                 if f.get("status") != "freigegeben":
                     f["status"] = "gerendert"
-                if all(f.get(k) == c.get(k) for k in ("start", "end", "hook_text")):
+                if all(f.get(k) == c.get(k) for k in ("start", "end", "hook_text", "broll", "fueller", "feinschnitt", "handschnitt", "emphasis")):
                     f.pop("veraendert", None)
                 export_metadata(f, mp4)
         save_clips(job, fresh)
