@@ -5,9 +5,10 @@ import {
 import { api, refImageUrl } from "../api.js";
 import { go } from "../router.js";
 import { toast } from "../toast.js";
+import { LONGFORM } from "../umfang.js";
 
-export const FORMAT_LABEL = { shorts: "Shorts", long: "Long-Form", beide: "Shorts + Long", sonstiges: "Sonstiges" };
-const FILTERS = [["alle", "Alle"], ["shorts", "Shorts"], ["long", "Long-Form"], ["sonstiges", "Sonstiges"]];
+export const FORMAT_LABEL = { shorts: "Shorts", long: "Long-Form", beide: LONGFORM ? "Shorts + Long" : "Shorts", sonstiges: "Sonstiges" };
+const FILTERS = [["alle", "Alle"], ["shorts", "Shorts"], ["long", "Long-Form"], ["sonstiges", "Sonstiges"]].filter(([k]) => LONGFORM || k !== "long");
 const PLATFORM = { youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram" };
 
 // Titelbild eines Ordners: erst eigene Screenshots, dann Vorschaubilder der Videos
@@ -44,7 +45,7 @@ function Board() {
   const load = useCallback(async () => {
     try {
       const d = await api.references();
-      setRefs(d.references);
+      setRefs(d.references.filter((r) => LONGFORM || r.format !== "long"));
       setAspects(d.aspects);
     } catch (e) {
       toast(e.message, "bad");
@@ -363,11 +364,11 @@ function FolderPage({ folderId }) {
           </span>
         </div>
         <div className="job-actions">
-          <div className="segmented">
+          {LONGFORM && <div className="segmented">
             {["shorts", "long", "beide", "sonstiges"].map((f) => (
               <button key={f} className={r.format === f ? "active" : ""} onClick={() => save({ format: f })}>{{ shorts: "Shorts", long: "Long-Form", beide: "Beides", sonstiges: "Andere" }[f]}</button>
             ))}
-          </div>
+          </div>}
           <button className="btn ghost" onClick={() => setMerging(true)} title="Andere Ordner in diesen übernehmen"><Merge size={15} />Zusammenführen</button>
           <button className="icon-btn danger" title="Ordner löschen" onClick={() => setConfirmDelete(true)}><Trash2 size={15} /></button>
         </div>
@@ -522,14 +523,14 @@ function LinkDialog({ link, folderFormat, onSave, onRemove, onClose }) {
           <span>Notiz zu diesem Video <em>(optional – z. B. „Hook ab 0:05 genau so“)</em></span>
           <textarea rows={3} autoFocus value={notiz} onChange={(e) => setNotiz(e.target.value)} />
         </div>
-        <div className="field">
+        {LONGFORM && <div className="field">
           <span>Format</span>
           <div className="segmented">
             {[["", `wie Ordner (${FORMAT_LABEL[folderFormat]})`], ["shorts", "Short"], ["long", "Long-Form"]].map(([f, label]) => (
               <button key={f || "x"} className={(link.format || "") === f ? "active" : ""} onClick={() => onSave({ format: f, notiz })}>{label}</button>
             ))}
           </div>
-        </div>
+        </div>}
         <div className="actions-end">
           <button className="btn ghost danger push-left" onClick={onRemove}><Trash2 size={14} />Entfernen</button>
           <a className="btn ghost" href={link.url} target="_blank" rel="noreferrer"><ExternalLink size={14} />Öffnen</a>

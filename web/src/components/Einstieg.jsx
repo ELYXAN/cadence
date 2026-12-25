@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, CalendarClock, Check, ChartLine, Clapperboard, P
 import { api } from "../api.js";
 import { go } from "../router.js";
 import { toast } from "../toast.js";
+import { STILE } from "../umfang.js";
 import KiSettings from "./KiSettings.jsx";
 import Logo from "./Logo.jsx";
 import { SocialFields } from "./ShortsSettings.jsx";
@@ -18,7 +19,7 @@ const PLACES = [
   [PanelsTopLeft, "Clip-Studio", "Clips bearbeiten, rendern und freigeben. Hier bist du am meisten."],
   [CalendarClock, "Planung", "Kalender: freigegebene Clips auf einen Tag ziehen."],
   [ChartLine, "Analyse", "Was gut läuft, sobald ein paar Shorts online sind."],
-  [Palette, "Stile", "Look und Tonfall festlegen, damit alle Shorts zusammenpassen."],
+  ...(STILE ? [[Palette, "Stile", "Look und Tonfall festlegen, damit alle Shorts zusammenpassen."]] : []),
   [SquareDashed, "Masken", "Vorlagen dafür, wo Facecam und Spiel im Hochformat sitzen."],
 ];
 const STEPS = ["Willkommen bei Cadence", "KI verbinden", "Deine Kanäle", "Wo finde ich was?"];

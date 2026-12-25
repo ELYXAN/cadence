@@ -62,12 +62,18 @@ function useImages(urls) {
 
 // ---------------------------------------------------------------- Untertitel: Einblendungen wie subtitles.py
 const CONT = /^([.,]\d|[^\p{L}\p{N}_]+$)/u;
+const HYPHEN = /^-(?=\p{L})/u; // „-Karten“ nach „Pokémon“: Bindestrich ans vordere Wort, wie merge_fragments in subtitles.py
 function mergeFragments(words) {
   const out = [];
   for (const w of words) {
     if (out.length && CONT.test(w.word.trim())) {
       const p = out[out.length - 1];
-      out[out.length - 1] = { ...p, word: p.word + w.word, raw: `${p.raw || p.word} ${w.word}`, end: Math.max(p.end, w.end) };
+      const frag = w.word.trim().startsWith("%") && p.word.endsWith("%") ? w.word.trim().slice(1) : w.word;
+      out[out.length - 1] = { ...p, word: p.word + frag, raw: `${p.raw || p.word} ${w.word}`, end: Math.max(p.end, w.end) };
+    } else if (out.length && HYPHEN.test(w.word.trim()) && /[\p{L}\p{N}_-]$/u.test(out[out.length - 1].word.trim())) {
+      const p = out[out.length - 1], word = w.word.trim();
+      out[out.length - 1] = { ...p, word: `${p.word.trim().replace(/-+$/, "")}-`, raw: p.raw || p.word, next: { raw: word, src: w.src } };
+      out.push({ ...w, word: word.slice(1), raw: word });
     } else out.push({ ...w });
   }
   return out;
@@ -96,7 +102,7 @@ function buildSubs(words, sub, measure, colors) {
   if (anim === "bunt") {
     const font = sub.font || "Montserrat Black";
     const size = baseSize(sub) * 1.35 * (FONT_SCALE[font] || 1) * K;
-    const ws = words.map((w) => ({ ...w, t: clipText(w.word) })).filter((w) => w.t);
+    const ws = mergeFragments(words).map((w) => ({ ...w, t: clipText(w.word) })).filter((w) => w.t); // erst zusammenfügen, sonst fehlt „%“ bei „20“ + „%“
     const space = measure(" ", font, size) * 1.9;
     const maxW = W - 140 * K;
     const chunks = [];
@@ -781,8 +787,13 @@ const bare = (w) => w.trim().replace(/^[„“"'(]+|[,.;:!?“”"')]+$/g, "");
 function lineChanges(words, text) {
   const neu = text.trim().split(/\s+/).filter(Boolean);
   const eq = (w, n) => bare(w.word) === bare(n);
-  const one = (ws, ns) => ({ falsch: ws.map((w) => bare(w.raw || w.word)).join(" "), richtig: ns.join(" "), stelle: ws[0].src });
-  if (neu.length === words.length) return words.flatMap((w, i) => (eq(w, neu[i]) ? [] : [one([w], [neu[i]])]));
+  const hyphen = (w) => HYPHEN.test(w.raw || "");  // sein Bindestrich steht in der Anzeige am Wort davor
+  const one = (ws, ns) => ({ falsch: ws.map((w) => bare(w.raw || w.word)).join(" "), richtig: (hyphen(ws[0]) && ns.length && !ns[0].startsWith("-") ? "-" : "") + ns.join(" "), stelle: ws[0].src });
+  if (neu.length === words.length) return words.flatMap((w, i) => {
+    if (eq(w, neu[i])) return [];
+    const cut = w.next && !neu[i].endsWith("-") ? [{ falsch: w.next.raw, richtig: bare(w.next.raw).slice(1), stelle: w.next.src }] : []; // Bindestrich gelöscht
+    return cut.length && bare(w.word) === `${bare(neu[i])}-` ? cut : [one([w], [neu[i]]), ...cut];
+  });
   let a = 0, b = 0;
   while (a < words.length && a < neu.length && eq(words[a], neu[a])) a += 1;
   while (b < words.length - a && b < neu.length - a && eq(words[words.length - 1 - b], neu[neu.length - 1 - b])) b += 1;

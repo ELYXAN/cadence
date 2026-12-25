@@ -47,6 +47,9 @@ Doppelklick auf **`Cadence starten.cmd`**. Beim ersten Start wird die Oberfläch
 Zum Entwickeln/Testen neben dem laufenden Cadence: `python -m cadence web --port 8001 --test` – gleiche Daten,
 aber **kein Planer** (keine Uploads) und keine „Wiederherstellung“ laufender Jobs/Projekte des echten Servers.
 
+**Zurzeit nur Shorts:** `STILE = false` in `web/src/umfang.js` blendet die Seiten „Stile“ und „Referenzen“ aus, `LONGFORM = false` in `web/src/umfang.js` blendet Long-Form überall aus (Projekte, Studio, Stimmen, Format-Auswahl, Long-Form-Stile
+und -Referenzen). Code, API und Projekte unter `data/projects` bleiben erhalten; auf `true` stellen und `npm run build` holt alles zurück.
+
 **Aufbau der Oberfläche** (nach Arbeitsablauf, siehe `decisions/2026-12-19-app-struktur-studio.md`):
 **Neu erstellen** (ein Einstieg: Shorts aus langem Video oder Long-Form aus einer Idee) · **Übersicht**
 (wechselnde Begrüßung nach Tageszeit, was ansteht) · **Videos** (Shorts-Jobs und Long-Form-Projekte als Tabs,
@@ -301,6 +304,8 @@ ideale Längen, Themen und Posting-Zeiten ab. Das Profil fließt in die Clip-Aus
 Untertitel und die Long-Form-Skripte ein. Einen Stil als **Standard** markieren oder pro Job wählen.
 
 ## Long-Form: von der Idee zum fertigen Video
+
+(Zurzeit ausgeblendet, siehe `web/src/umfang.js`.)
 
 Unter **Neu erstellen → Long-Form-Video** eine Video-Idee eingeben (Projekte danach unter **Videos → Long-Form**). Ablauf:
 1. Claude schreibt ein sprechfertiges **Skript** mit Hook, Kapiteln, Beschreibung und Tags. Das Skript

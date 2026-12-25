@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AudioLines, Bot, Check, ChevronDown, ChevronRight, Clapperboard, FileText, Film, Layers, Palette, PanelsTopLeft, Play, RefreshCw, RotateCcw, Scissors, Sparkles, Trash2, Wand2 } from "lucide-react";
+import { STILE } from "../umfang.js";
 import StyleSwitch, { useStyles, styleLabel } from "./StyleSwitch.jsx";
 import { api, sourceUrl } from "../api.js";
 import { go } from "../router.js";
@@ -104,9 +105,9 @@ export default function JobView({ jobId, onChange }) {
             <span className="meta-chip"><Bot size={13} />KI-Abo</span>
             <span className="meta-chip"><Clapperboard size={13} />{running && !clips.length ? "Clips" : `${clips.length} ${clips.length === 1 ? "Clip" : "Clips"}`}{job.min_score != null && ` ab Wertung ${job.min_score}`}</span>
             {trackInfo && <span className="meta-chip"><AudioLines size={13} />{trackInfo}</span>}
-            <button className="meta-chip chip-btn" onClick={() => setStyleOpen(true)} disabled={running && job.status !== "wartet"} title="Stil dieses Jobs ansehen oder wechseln">
+            {(STILE || !["", "keiner", "standard"].includes(job.style_id || "")) && <button className="meta-chip chip-btn" onClick={() => setStyleOpen(true)} disabled={running && job.status !== "wartet"} title="Stil dieses Jobs ansehen oder wechseln">
               <Palette size={13} />Stil: {styleLabel(job.style_id, styleData, "shorts")}<ChevronDown size={12} />
-            </button>
+            </button>}
           </div>
         </div>
         <div className="job-actions">
