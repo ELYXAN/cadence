@@ -62,6 +62,7 @@ from cadence import llm  # noqa: E402
 prop = "[bool][System.Runtime.InteropServices.RuntimeInformation].GetProperty('OSArchitecture')"
 subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
                 f"Import-Module PSReadLine; Write-Host 'OSArchitecture vorhanden:' ({prop}); {llm.CODEX_WIN}"], check=True, timeout=600)
-codex = Path(os.environ["LOCALAPPDATA"]) / "Programs/OpenAI/Codex/bin/codex.exe"
+codex = config.codex_bin()
+assert config._codex_releases(), "Codex nicht im echten Ordner"
 print("Codex:", subprocess.run([str(codex), "--version"], capture_output=True, text=True, check=True).stdout.strip())
 print("Prüfung bestanden:", cadence.__version__, out.name, clip["rendered_duration"], "s", config.video_encoder()[1])

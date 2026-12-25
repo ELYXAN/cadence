@@ -48,13 +48,13 @@ def enabled() -> bool:
 
 
 def check(force: bool = False) -> None:
-    """Neuesten Patch suchen. Über den Download-Link statt der GitHub-API: Die erlaubt ohne Anmeldung nur 60 Abfragen pro Stunde."""
+    """Neuesten Patch suchen. Der Zusatz t umgeht GitHubs Zwischenspeicher (sonst bis zu einer Minute alt). Über den Download-Link statt der GitHub-API: Die erlaubt ohne Anmeldung nur 60 Abfragen pro Stunde."""
     with _lock:
         if not enabled() or not force and time.time() - _found["at"] < CHECK_EVERY:
             return
         _found.update(at=time.time(), error=None)
         try:
-            r = requests.get(URL + "neu.json", headers={"User-Agent": "Cadence", "Cache-Control": "no-cache"}, timeout=10)
+            r = requests.get(URL + "neu.json", params={"t": int(time.time())}, headers={"User-Agent": "Cadence", "Cache-Control": "no-cache"}, timeout=10)
             if r.status_code == 404:    # noch kein Patch, oder er wird gerade ersetzt
                 return
             r.raise_for_status()

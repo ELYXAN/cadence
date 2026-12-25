@@ -1,27 +1,38 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Copy, Eraser, Terminal, X } from "lucide-react";
 import { api } from "../api.js";
+import { useSessionState } from "../persist.js";
 import { toast } from "../toast.js";
 
-const KEEP = 2000;
+const KEEP = 4000;
 const clock = (t) => new Date(t * 1000).toLocaleTimeString("de-DE");
 const savedHeight = () => { try { return Number(localStorage.getItem("cadence:log-hoehe")) || 240; } catch { return 240; } };
+
+const Row = memo(({ e, name }) => (
+  <div className={`livelog-row ${e.art} ${e.detail ? "detail" : ""}`}>
+    <time>{clock(e.zeit)}</time>
+    <span>{e.quelle && <span className="livelog-src" title={e.quelle}>{name}</span>}{e.text}</span>
+  </div>
+));
 
 /** Leiste am unteren Rand: zeigt mit, was Cadence gerade macht. Abgefragt statt dauerhaft verbunden, weil der Browser nur wenige Verbindungen erlaubt. */
 export default function LiveLog({ jobs, onClose }) {
   const [entries, setEntries] = useState([]);
   const [onlyBad, setOnlyBad] = useState(false);
+  const [details, setDetails] = useSessionState("livelog-details", false);
+  const cleared = useRef({ run: null, nr: 0 }); // „Leeren“ gilt auch nach dem Umschalten der Details
   const [lost, setLost] = useState(false);
   const [follow, setFollow] = useState(true);
   const [height, setHeight] = useState(savedHeight);
   const list = useRef(null);
 
   useEffect(() => {
-    let on = true, timer, last = 0, run = null;
+    let on = true, timer, last = cleared.current.nr, run = cleared.current.run;
+    setEntries([]);
     const load = async () => {
       try {
-        let d = await api.log(last);
-        if (run && d.lauf !== run) d = await api.log(last = 0); // Cadence wurde neu gestartet, die Zählung beginnt von vorn
+        let d = await api.log(last, details);
+        if (run && d.lauf !== run) d = await api.log(last = 0, details); // Cadence wurde neu gestartet, die Zählung beginnt von vorn
         if (!on) return;
         run = d.lauf;
         setLost(false);
@@ -34,7 +45,7 @@ export default function LiveLog({ jobs, onClose }) {
     };
     load();
     return () => { on = false; clearTimeout(timer); };
-  }, []);
+  }, [details]);
 
   const names = useMemo(() => Object.fromEntries(jobs.map((j) => [j.id, j.name])), [jobs]);
   const shown = onlyBad ? entries.filter((e) => e.art !== "info") : entries;
@@ -66,20 +77,20 @@ export default function LiveLog({ jobs, onClose }) {
       <div className="livelog-head">
         <Terminal size={14} /><strong>Live-Log</strong>
         <span className={`livelog-dot ${lost ? "off" : ""}`} /><span className="muted small">{lost ? "Keine Verbindung" : "Live"}</span>
-        <div className="segmented push">
+        <label className="check-inline push small" title="Für die Fehlersuche: Anfragen, ffmpeg-Befehle, Bibliotheken und Browser-Fehler. Zugangsdaten werden herausgefiltert.">
+          <input type="checkbox" checked={details} onChange={(e) => setDetails(e.target.checked)} /> Details
+        </label>
+        <div className="segmented">
           <button className={onlyBad ? "" : "active"} onClick={() => setOnlyBad(false)}>Alles</button>
           <button className={onlyBad ? "active" : ""} onClick={() => setOnlyBad(true)}>Nur Probleme</button>
         </div>
         <button className="icon-btn sm" onClick={copy} disabled={!shown.length} title="Log kopieren"><Copy size={14} /></button>
-        <button className="icon-btn sm" onClick={() => setEntries([])} title="Anzeige leeren"><Eraser size={14} /></button>
+        <button className="icon-btn sm" onClick={() => { const e = entries.at(-1); if (e) cleared.current = { run: e.key.split("-")[0], nr: e.nr }; setEntries([]); }} title="Anzeige leeren"><Eraser size={14} /></button>
         <button className="icon-btn sm" onClick={onClose} title="Live-Log schließen"><X size={14} /></button>
       </div>
       <div className="livelog-list" ref={list} onScroll={(e) => { const el = e.currentTarget; setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 24); }}>
         {shown.map((e) => (
-          <div key={e.key} className={`livelog-row ${e.art}`}>
-            <time>{clock(e.zeit)}</time>
-            <span>{e.quelle && <span className="livelog-src" title={e.quelle}>{names[e.quelle] || e.quelle}</span>}{e.text}</span>
-          </div>
+          <Row key={e.key} e={e} name={names[e.quelle] || e.quelle} />
         ))}
         {!shown.length && <p className="muted small">{onlyBad ? "Keine Probleme." : "Noch nichts passiert. Sobald Cadence arbeitet, läuft es hier mit."}</p>}
       </div>
