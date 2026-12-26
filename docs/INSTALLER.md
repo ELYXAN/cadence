@@ -37,7 +37,7 @@ Symbol → „Testversion zurücknehmen“. Ein Patch gilt nur für den neuesten
 Geänderte Pakete, ffmpeg, `Cadence.cs` oder `start.py` brauchen einen neuen Installer, `patch.py` bricht dann ab.
 
 **Pfade der installierten Version:** Programm `%LOCALAPPDATA%\Programs\Cadence`, Daten `%LOCALAPPDATA%\Cadence\data`, Referenzen
-`%LOCALAPPDATA%\Cadence\content` (über `CF_DATA_DIR`, `CF_CONTENT_DIR`). Playbooks und Kanal-Profil kommen aus dem Programmordner
-und werden mit Updates erneuert. Neuer Code darf nie in `PROJECT_ROOT` schreiben.
+`%LOCALAPPDATA%\Cadence\content` (über `CF_DATA_DIR`, `CF_CONTENT_DIR`). Playbooks kommen aus dem Programmordner
+und werden mit Updates erneuert. Das Kanal-Profil (`content\kanal.md`, optional) legt jeder selbst in den Datenordner, es ist nicht im Repo. Neuer Code darf nie in `PROJECT_ROOT` schreiben.
 
 **Testen neben dem eigenen Cadence:** `CADENCE_PORT=8011`, `CADENCE_QUIET=1` (öffnet keinen Browser) und `CADENCE_HOME=<Testordner>` setzen.

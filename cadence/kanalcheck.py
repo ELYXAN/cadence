@@ -246,7 +246,8 @@ def _audience_text(z: dict | None) -> str:
 
 def _profile(kanal: str) -> str:
     """Kanal-Profil nur, wenn es zu diesem Kanal gehört (nicht beim Testkanal)."""
-    f = config.PROJECT_ROOT / "content" / "kanal.md"
+    own = config.REF_DIR.parent / "kanal.md"     # liegt nicht im Repo; installierte Version: im Datenordner, überlebt Updates
+    f = own if own.exists() else config.PROJECT_ROOT / "content" / "kanal.md"
     text = f.read_text(encoding="utf-8").split("## Timeline")[0] if f.exists() else ""
     return text if kanal.lower() in text.lower() else ""
 

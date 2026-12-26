@@ -7,7 +7,7 @@ Pipeline in Cadence: **Idee → Skript → Aufnahme (Versprecher egal) oder KI-S
 ## Regeln
 - Inhalt und Gestaltung trennen: erst Skript/Story abnehmen, dann Schnitt.
 - Bei eigener Aufnahme gilt der **letzte vollständige Take**; Sprechpausen werden gekürzt.
-- KI-Stimme nur mit Einwilligung der Person.; Bestätigung zusätzlich in der App.
+- KI-Stimme nur mit Einwilligung der Person; Bestätigung zusätzlich in der App.
 - KI-Stimme: Zahlen/Abkürzungen ausschreiben.
 
 ## Timeline
