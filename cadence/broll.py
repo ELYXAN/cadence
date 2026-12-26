@@ -11,6 +11,8 @@ Pro Clip eine Liste `clip["broll"]`, jede Einblendung:
   box, fit   – Platz im 9:16-Bild (relativ, wie bei Masken), "cover" füllt, "contain" passt ein
   volume     – Ton der Einblendung 0..1 (0 = stumm); wird auf Sprachlautstärke normiert und dann skaliert
   status     – "vorschlag" (KI, noch prüfen) oder "aktiv" (wird gerendert)
+  platzhalter – Bildplatz der KI (bildplatz.py); ohne file nur in der Vorschau zu sehen, nie im fertigen Short
+  anim, seite, klang, woosh – nur Bilder: Bewegung ("", "flug", "zoom"), Seite (-1 links, 1 rechts), Klang ("whoosh", "flip") und seine Lautstärke 0..1 (bildanim.py)
   spiel, szene, suche, grund – Angaben der KI (suche = Suchbegriff für YouTube)
   quelle_url, quelle_titel, quelle_kanal, quelle_start – Herkunft, wenn das Material per YouTube-Suche
                als Abschnitt geladen wurde (downloader.start_section); quelle_start = Sekunde im Original
@@ -25,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import llm
+from . import bildanim, llm
 from .config import DATA_DIR, OUT_H, OUT_W
 
 FADE = 0.2
@@ -105,11 +107,17 @@ def _box(v) -> list[float]:
 def clean_item(b: dict) -> dict:
     status = b.get("status") if b.get("status") in STATES else "aktiv"
     file = str(b.get("file") or "").strip() or None
+    platz = bool(b.get("platzhalter"))
     if not file:
-        status = "vorschlag"
-    image = is_image(file)
+        status = "aktiv" if platz else "vorschlag"
+    image = is_image(file) or (platz and not file)
     return {
         "bild": image,
+        "platzhalter": platz,
+        "anim": b.get("anim") if image and b.get("anim") in bildanim.ARTEN else "",
+        "seite": 1 if b.get("seite") == 1 else -1,
+        "klang": b.get("klang") if b.get("klang") in bildanim.KLAENGE else bildanim.KLAENGE[0],
+        "woosh": round(min(max(float(b.get("woosh") or 0), 0.0), 1.0), 2) if image else 0.0,
         "id": str(b.get("id") or uuid.uuid4().hex[:8])[:16],
         "file": file,
         "src_start": 0.0 if image else round(max(0.0, float(b.get("src_start") or 0)), 2),
@@ -159,13 +167,16 @@ def lanes(entries: list[dict]) -> list[dict]:
     return sorted(entries, key=lambda e: e["spur"])
 
 
-def timeline(items, pmap, total: float, log=print) -> list[dict]:
-    """Aktive Einblendungen mit vorhandener Datei → [{…item, t0, t1}] auf der Short-Zeitachse, unterste Ebene zuerst."""
+def timeline(items, pmap, total: float, log=print, leer: bool = False) -> list[dict]:
+    """Aktive Einblendungen mit vorhandener Datei (leer=True: auch leere Platzhalter) → [{…item, t0, t1}] auf der Short-Zeitachse, unterste Ebene zuerst."""
     out = []
     for b in clean(items):
         if b["status"] != "aktiv":
             continue
-        if not Path(b["file"]).is_file():
+        if not b["file"]:
+            if not leer:
+                continue
+        elif not Path(b["file"]).is_file():
             log(f"  B-Roll fehlt: {b['file']} – wird übersprungen")
             continue
         t0 = out_time(b["at"], pmap) if b["vorab"] is None else min(b["vorab"], pmap[0][2] if pmap else 0.0)
@@ -196,7 +207,7 @@ def _contain(file: str, bw: int, bh: int) -> str:
         return f"scale={bw}:{bh}:force_original_aspect_ratio=decrease:force_divisible_by=2"
 
 
-def video_chain(entries: list[dict], src: str, out: str, first_input: int, fps: int) -> tuple[str, list[str]]:
+def video_chain(entries: list[dict], src: str, out: str, first_input: int, fps: int, work: Path) -> tuple[str, list[str]]:
     """Filter + Eingänge für die Endmontage: "[src]…[out];" und ["-ss", …, "-i", datei, …]."""
     if not entries:
         return "", []
@@ -205,6 +216,14 @@ def video_chain(entries: list[dict], src: str, out: str, first_input: int, fps: 
     inputs, parts, cur = [], [], src
     for k, e in enumerate(entries):
         d = e["t1"] - e["t0"]
+        if e["anim"]:   # fertige Bewegung samt Blenden
+            film, top = bildanim.render(e, fps, work / f"bildanim{k}.mov")
+            inputs += ["-i", str(film.resolve())]
+            nxt = out if k == len(entries) - 1 else f"bq{k}"
+            parts.append(f"[{first_input + k}:v]setsar=1,fps={fps},format=yuva420p,setpts=PTS-STARTPTS+{e['t0']:.3f}/TB[br{k}]")
+            parts.append(f"[{cur}][br{k}]overlay=x=0:y={top}:eof_action=pass:enable='between(t,{e['t0']:.3f},{e['t1']:.3f})'[{nxt}]")
+            cur = nxt
+            continue
         inputs += (["-loop", "1", "-framerate", str(fps), "-t", f"{d + 0.1:.3f}", "-i", e["file"]] if is_image(e["file"])
                    else ["-ss", f"{e['src_start']:.3f}", "-t", f"{d + 0.1:.3f}", "-i", e["file"]])
         # Kanten statt Breite/Höhe runden: Was am Bildrand liegt, bleibt genau am Rand

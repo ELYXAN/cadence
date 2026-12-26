@@ -49,9 +49,9 @@ export function lanes(entries) {
 /** Gespeicherte Einblendungen → Einträge der Zeitleiste. */
 export function entries(items, pieces, total) {
   return lanes((items || []).flatMap((b) => {
-    const t0 = b.status === "aktiv" && b.file ? outTime(b, pieces) : null;
+    const t0 = b.status === "aktiv" && (b.file || b.platzhalter) ? outTime(b, pieces) : null;
     if (t0 === null || t0 >= total - 0.3) return [];
-    return [{ ...b, bild: isImage(b.file), t0, t1: Math.min(t0 + b.dur, total) }];
+    return [{ ...b, bild: !b.file || isImage(b.file), t0, t1: Math.min(t0 + b.dur, total) }];
   }));
 }
 

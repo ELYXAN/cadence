@@ -12,6 +12,7 @@ import JobView from "./components/JobView.jsx";
 import Accounts from "./components/Accounts.jsx";
 import Planning from "./components/Planning.jsx";
 import LiveLog from "./components/LiveLog.jsx";
+import AskDialog from "./components/AskDialog.jsx";
 import Toaster from "./components/Toaster.jsx";
 import Styles from "./components/Styles.jsx";
 import Videos from "./components/Videos.jsx";
@@ -142,6 +143,7 @@ export default function App() {
       {showLog && <LiveLog jobs={jobs} onClose={() => setShowLog(false)} />}
       {intro && <Einstieg onClose={closeIntro} />}
       <Toaster />
+      <AskDialog />
     </div>
   );
 }

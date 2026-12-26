@@ -6,6 +6,7 @@ nacheinander ab, weil sich Whisper und das Rendern dieselbe GPU teilen.
 """
 from __future__ import annotations
 
+import functools
 import itertools
 import json
 import queue
@@ -13,6 +14,7 @@ import shutil
 import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -33,6 +35,23 @@ class JobError(Exception):
     pass
 
 
+def _nebenbei(art: str):
+    """KI-Arbeit an einem Clip, die neben der Warteschlange läuft: solange für die Seitenleiste merken (list_jobs → „nebenbei“)."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def run(self, job_id, clip_id, *args, **kw):
+            if threading.current_thread().name == "cadence-worker":   # Teil eines Laufs, der zeigt sich selbst
+                return fn(self, job_id, clip_id, *args, **kw)
+            nr = next(self._nr)
+            self.nebenbei[nr] = {"nr": nr, "job": job_id, "clip": clip_id, "art": art}
+            try:
+                return fn(self, job_id, clip_id, *args, **kw)
+            finally:
+                self.nebenbei.pop(nr, None)
+        return run
+    return wrap
+
+
 class JobManager:
     def __init__(self, root: Path = config.JOBS_DIR):
         self.root = root
@@ -41,6 +60,7 @@ class JobManager:
         self.tasks: queue.PriorityQueue = queue.PriorityQueue()   # (Vorrang, laufende Nummer, Job, Art, Clips)
         self._nr = itertools.count()
         self.current: str | None = None
+        self.nebenbei: dict[int, dict] = {}
         if not config.TEST_SERVER:
             self._recover_interrupted()
         threading.Thread(target=self._worker, name="cadence-worker", daemon=True).start()
@@ -96,7 +116,10 @@ class JobManager:
     # ------------------------------------------------------------------ Lesen
 
     def list_jobs(self) -> list[dict]:
-        jobs = []
+        jobs, side = [], list(self.nebenbei.values())
+        waiting = {}   # Job → (Platz, Art), beim ersten Eintrag
+        for n, t in enumerate(sorted(list(self.tasks.queue), key=lambda t: t[:2]), 1):
+            waiting.setdefault(t[2], (n, t[3]))
         for d in self.root.iterdir():
             if (d / "job.json").exists():
                 try:
@@ -107,6 +130,8 @@ class JobManager:
                 meta["clip_count"] = len(clips)
                 meta["approved_count"] = sum(c.get("status") == "freigegeben" for c in clips)
                 meta["open_count"] = sum(c.get("status") in ("vorgeschlagen", "gerendert") for c in clips)
+                meta["queue_position"], meta["wartet_auf"] = waiting.get(d.name, (None, None))
+                meta["nebenbei"] = [{**s, "titel": next((c.get("title") for c in clips if c["id"] == s["clip"]), None)} for s in side if s["job"] == d.name]
                 jobs.append(meta)
         return sorted(jobs, key=lambda m: m.get("created", ""), reverse=True)
 
@@ -117,7 +142,7 @@ class JobManager:
     def get_job(self, job_id: str, log_lines: int = 200) -> dict:
         d = self.job_dir(job_id)
         meta = self._read_meta(d)
-        meta["clips"] = self._clips(d)
+        meta["clips"] = [{**c, "energie": audio_features.clip_mood(d / "audio.json", c["start"], c["end"])} for c in self._clips(d)]   # nur Anzeige
         meta["reserve"] = [c["score"] for c in pipeline.load_reserve(d)]   # Wertungen der Stellen unter der Grenze
         log = d / "log.txt"
         meta["log"] = log.read_text(encoding="utf-8").splitlines()[-log_lines:] if log.exists() else []
@@ -205,6 +230,7 @@ class JobManager:
         self._log(job_id, f"Stil geändert: {sid}")
         return self.get_job(job_id, log_lines=0)
 
+    @_nebenbei("KI sucht Gameplay")
     def suggest_broll(self, job_id: str, clip_id: int) -> dict:
         """KI sucht Stellen für B-Roll-Einblendungen. Bestehende aktive Einblendungen bleiben, alte Vorschläge
         werden ersetzt."""
@@ -224,6 +250,7 @@ class JobManager:
         self._log(job_id, f"B-Roll-Vorschläge für #{clip_id}: {len(new)}")
         return self.update_clip(job_id, clip_id, {"broll": keep + new})
 
+    @_nebenbei("Sucht Ähms")
     def find_fillers(self, job_id: str, clip_id: int) -> dict:
         """Clip auf Ähms, Füllwörter und Doppler abhören. Ähms werden gleich geschnitten; frühere Entscheidungen bleiben."""
         from . import fuellwoerter
@@ -246,10 +273,11 @@ class JobManager:
         self._log(job_id, f"Füllwörter in #{clip_id}: {len(res['items'])} gefunden")
         return self.update_clip(job_id, clip_id, {"fueller": res})
 
+    @_nebenbei("KI schneidet")
     def suggest_cut(self, job_id: str, clip_id: int, only_overlays: bool = False, melden=None) -> dict:
         """KI-Feinschnitt: Satzteile streichen, dann Einblendungen und Zooms im Takt (feinschnitt.py). Ersetzt frühere Vorschläge.
         only_overlays: Schnitte bleiben, wie sie sind. melden(teil): Aufruf aus _run_auto, meldet dort „kuerzen“ und „zooms“."""
-        from . import feinschnitt, look, preview, render
+        from . import bildplatz, feinschnitt, look, preview, render
         from .transcribe import all_words
         d = self.job_dir(job_id)
         meta = self._read_meta(d)
@@ -267,6 +295,11 @@ class JobManager:
                                       log=lambda m: self._log(job_id, m))
             if melden:
                 melden("zooms")
+            places = None
+            if not only_overlays:   # gleichzeitig mit den Zooms, kostet so kaum Zeit
+                pool = ThreadPoolExecutor(1)
+                places = pool.submit(self._image_places, job_id, d, meta, {**clip, "feinschnitt": res}, words, llm_cfg)
+                pool.shutdown(wait=False)
             new = feinschnitt.overlays(Path(meta["video"]), {**clip, "feinschnitt": res}, words, lambda c: preview.build(d, meta, c, words), **llm_cfg,
                                        facecam=bool(render.zoom_areas(eff["layout"], eff["mask"])), log=lambda m: self._log(job_id, m))
         except Exception as exc:
@@ -278,8 +311,32 @@ class JobManager:
             res = now["feinschnitt"]
         own = [i for i in (now.get("feinschnitt") or {}).get("items") or [] if i["art"] != "schnitt" and i["grund"] == feinschnitt.EIGEN]  # von Hand gesetzt: bleibt
         res = feinschnitt.clean({**res, "items": [i for i in res["items"] if i["art"] == "schnitt"] + new + own})
-        return self.update_clip(job_id, clip_id, {"feinschnitt": res})
+        found = places.result() if places else None
+        return self.update_clip(job_id, clip_id, {"feinschnitt": res, **({} if found is None else {"broll": bildplatz.merge(self._clip(d, clip_id).get("broll"), found)})})
 
+    def _image_places(self, job_id: str, d: Path, meta: dict, clip: dict, words: list[dict], llm_cfg: dict) -> list[dict] | None:
+        """Platzhalter für Bilder; None, wenn die KI ausfällt (dann bleibt alles, wie es ist)."""
+        from . import bildplatz, preview
+        try:
+            return bildplatz.suggest(clip, words, preview.build(d, meta, clip, words), **llm_cfg, log=lambda m: self._log(job_id, m))
+        except Exception as exc:
+            self._log(job_id, f"Bildplätze übersprungen: {exc}")
+            return None
+
+    @_nebenbei("KI setzt Bildplätze")
+    def suggest_images(self, job_id: str, clip_id: int) -> dict:
+        """KI: Platzhalter für Bilder setzen. Leere werden ersetzt, gefüllte bleiben."""
+        from . import bildplatz
+        from .transcribe import all_words
+        d = self.job_dir(job_id)
+        meta, clip = self._read_meta(d), self._clip(d, clip_id)
+        words = all_words(json.loads((d / "transcript.json").read_text(encoding="utf-8")))
+        found = self._image_places(job_id, d, meta, clip, words, {"backend": meta.get("backend") or "abo", "model": meta.get("llm_model")})
+        if found is None:
+            raise JobError("KI-Vorschlag fehlgeschlagen, Näheres steht im Live-Log.")
+        return self.update_clip(job_id, clip_id, {"broll": bildplatz.merge(self._clip(d, clip_id).get("broll"), found)})
+
+    @_nebenbei("KI prüft den Short")
     def check_short(self, job_id: str, clip_id: int) -> dict:
         """KI sieht sich den fertig gerenderten Short an; Ergebnis steht in clip["kontrolle"]."""
         from . import feinschnitt, look
@@ -324,6 +381,23 @@ class JobManager:
         self._log(job_id, f"Caption-/Titel-Ideen für #{clip_id}: {len(ideas['captions'])}/{len(ideas['titel'])}")
         return ideas
 
+    def suggest_tags(self, job_id: str, clip_id: int, new: bool = False) -> dict:
+        """KI: Tag-Feld für YouTube bis zur Grenze füllen. Vorhandene Tags bleiben, new=True ersetzt sie."""
+        from . import accounts, tags
+        from .transcribe import all_words
+        d = self.job_dir(job_id)
+        meta = self._read_meta(d)
+        clip = self._clip(d, clip_id)
+        tr = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
+        text = " ".join(w["word"].strip() for w in all_words(tr) if clip["start"] - 0.05 <= w["start"] <= clip["end"] + 0.05)
+        try:
+            found = tags.fill(clip, meta.get("name") or "", text, accounts.load_settings(), meta.get("backend") or "claude", meta.get("llm_model"), keep=not new)
+        except Exception as exc:
+            raise JobError(f"KI-Vorschlag fehlgeschlagen: {exc}")
+        self.update_clip(job_id, clip_id, {"tags": found})
+        self._log(job_id, f"YouTube-Tags für #{clip_id}: {len(found)}")
+        return {"tags": found}
+
     # ------------------------------------------------------------------ Untertitel-Korrekturen
 
     def _clip(self, d: Path, clip_id: int) -> dict:
@@ -350,6 +424,7 @@ class JobManager:
         d = self.job_dir(job_id)
         return korrektur.for_clip(d, self._clip(d, clip_id))
 
+    @_nebenbei("KI prüft Untertitel")
     def check_corrections(self, job_id: str, clip_id: int) -> dict:
         from . import korrektur
         d = self.job_dir(job_id)
@@ -647,7 +722,7 @@ class JobManager:
 
     def render(self, job_id: str, clip_ids: list[int] | None = None) -> None:
         self.job_dir(job_id)
-        self._set(job_id, status="wartet", stage="Rendern in der Warteschlange", error=None)
+        self._set(job_id, status="wartet", stage="Rendern in der Warteschlange", error=None, progress=0.0)
         self._enqueue(job_id, "render", clip_ids)
 
     def automate(self, job_id: str, clip_ids: list[int] | None = None) -> None:
@@ -726,7 +801,7 @@ class JobManager:
             if "broll" in patch:
                 from . import broll
                 patch["broll"] = broll.clean(patch["broll"])
-                shown = lambda items: [b for b in items or [] if b.get("status") == "aktiv"]  # noqa: E731 – Vorschläge sieht man im Short nicht
+                shown = lambda items: [b for b in items or [] if b.get("status") == "aktiv" and b.get("file")]  # noqa: E731 – Vorschläge und leere Platzhalter sieht man im Short nicht
                 if shown(patch["broll"]) != shown(broll.clean(clip.get("broll") or [])):
                     clip["veraendert"] = True
             if "fueller" in patch:
@@ -978,7 +1053,7 @@ class JobManager:
             self._set(job_id, look={**meta["look"], "caption": {**(meta["look"].get("caption") or {}), "seconds": 5}})
         for n, c in enumerate(todo):
             def melden(teil: str) -> None:
-                label, at = {"aehms": ("Ähms werden herausgeschnitten", 0), "kuerzen": ("KI kürzt zähe Stellen", 0.15), "zooms": ("KI setzt Zooms", 0.55)}[teil]
+                label, at = {"aehms": ("Ähms werden herausgeschnitten", 0), "kuerzen": ("KI kürzt zähe Stellen", 0.15), "zooms": ("KI setzt Zooms und Bildplätze", 0.55)}[teil]
                 self._set(job_id, status="rendert", stage=(f"Clip {n + 1} von {len(todo)}: " if len(todo) > 1 else "") + label, progress=round(0.6 * (n + at) / len(todo), 3))
                 self._teil(job_id, teil, len(todo))
             try:

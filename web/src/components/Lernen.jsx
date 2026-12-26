@@ -3,6 +3,7 @@ import {
   Check, ChevronDown, CircleAlert, ExternalLink, FlaskConical, Lightbulb, Loader2, Minus, RefreshCw, Sparkles, Trash2,
   TrendingDown, TrendingUp, X,
 } from "lucide-react";
+import { ask } from "../ask.js";
 import { api } from "../api.js";
 import { studioUrl } from "./ClipStudio.jsx";
 import { toast } from "../toast.js";
@@ -326,7 +327,7 @@ function Learned({ d, act, reload }) {
             <div key={r.id} className={`card ln-card ${r.aktiv ? "" : "off"}`}>
               <div className="row-between">
                 <label className="ln-toggle"><input type="checkbox" className="switch" checked={r.aktiv} onChange={(e) => act(() => api.lernenRegel(r.id, { aktiv: e.target.checked }))} /><strong>{r.titel}</strong></label>
-                <button className="icon-btn sm danger" title="Regel löschen" onClick={() => window.confirm(`Regel „${r.titel}“ löschen?`) && act(() => api.lernenRegelWeg(r.id), "Regel gelöscht")}><Trash2 size={14} /></button>
+                <button className="icon-btn sm danger" title="Regel löschen" onClick={async () => { if (await ask({ title: `Regel „${r.titel}“ löschen?`, ok: "Löschen", danger: true })) act(() => api.lernenRegelWeg(r.id), "Regel gelöscht"); }}><Trash2 size={14} /></button>
               </div>
               <p>{r.text}</p>
               <div className="ln-badges">

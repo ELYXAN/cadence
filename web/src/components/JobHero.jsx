@@ -7,7 +7,7 @@ import { isRunning } from "./Status.jsx";
 const TEILE = {
   hoeren: [["tonspuren", "Tonspuren prüfen"], ["transkript", "Sprache in Text umwandeln"]],
   finden: [["ton", "Lacher und laute Stellen"], ["lesen", "KI liest das Gespräch"], ["vergleichen", "Kandidaten vergleichen"], ["layout", "Layout einrichten"]],
-  schneiden: [["kamera", "Kamera-Ausschnitt prüfen"], ["aehms", "Ähms entfernen"], ["kuerzen", "Zähe Stellen kürzen"], ["zooms", "Zooms setzen"]],
+  schneiden: [["kamera", "Kamera-Ausschnitt prüfen"], ["aehms", "Ähms entfernen"], ["kuerzen", "Zähe Stellen kürzen"], ["zooms", "Zooms und Bildplätze setzen"]],
   rendern: [["untertitel", "Untertitel prüfen"], ["video", "Video rendern"], ["kontrolle", "Letzter Blick der KI"]],
 };
 
@@ -28,6 +28,12 @@ function position(job) {
     : !steps.includes("schneiden") ? ["rendern", p]
     : p < 0.6 ? ["schneiden", p / 0.6] : ["rendern", (p - 0.6) / 0.4];
   return { steps, now: steps.indexOf(id), part: Math.max(0, Math.min(1, part)) };
+}
+
+/** Für die Seitenleiste, dieselben Zahlen wie auf der Video-Seite: aktueller Schritt, sein Stand und je Schritt ein Balken (0–1). */
+export function brief(job) {
+  const { steps, now, part } = position(job);
+  return { label: STEPS[steps[now]]?.label || job.stage, part, bars: steps.map((_, i) => (i < now ? 1 : i === now ? part : 0)) };
 }
 
 const dauer = (s) => (s >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, "0")} min` : `${Math.max(1, Math.round(s))} s`);

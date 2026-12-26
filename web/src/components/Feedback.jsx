@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { CircleAlert, Loader2, MapPin, MessageSquarePlus, Music, Send, Undo2, X } from "lucide-react";
 import { RefreshCw } from "lucide-react";
+import { ask } from "../ask.js";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
 
@@ -95,7 +96,7 @@ function Rounds({ p, area, running, onUndone }) {
   const list = all.filter((r) => r.bereich === area).slice(-5).reverse();
   if (!list.length) return null;
   const undo = async () => {
-    if (!window.confirm("Letzte Feedback-Runde zurücknehmen? Was du danach von Hand geändert hast, geht dabei auch verloren.")) return;
+    if (!(await ask({ title: "Letzte Feedback-Runde zurücknehmen?", text: "Was du danach von Hand geändert hast, geht dabei auch verloren.", ok: "Zurücknehmen", danger: true }))) return;
     try { await api.undoFeedback(p.id); toast("Zurückgenommen"); onUndone(); } catch (e) { toast(e.message, "bad"); }
   };
   return (

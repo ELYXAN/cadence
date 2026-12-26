@@ -16,7 +16,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from . import accounts
+from . import accounts, tags as tags_mod
 
 # Erweiterte Berechtigung: Termine bereits hochgeladener (privater) Videos ändern oder zurücknehmen.
 MANAGE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
@@ -34,7 +34,6 @@ INFO_FILE = "youtube_account.json"
 
 TITLE_MAX = 100
 DESCRIPTION_MAX = 5000
-TAGS_MAX_TOTAL = 500
 
 
 class YouTubeError(RuntimeError):
@@ -180,11 +179,9 @@ def _client(creds=None):
 # ---------------------------------------------------------------- Upload
 
 def build_metadata(clip: dict, settings: dict) -> dict:
-    tags = list(clip.get("tags") or [])   # Suchbegriffe, nicht dasselbe wie die Hashtags in der Beschreibung
+    tags = tags_mod.pack(clip.get("tags") or [])   # Suchbegriffe, nicht dasselbe wie die Hashtags in der Beschreibung
     title = (clip.get("title") or "Short").replace("<", "").replace(">", "").strip()
     description = f"{clip.get('description', '')}\n\n{' '.join(clip.get('hashtags', []))}".strip()
-    while tags and len(",".join(f'"{t}"' if " " in t else t for t in tags)) > TAGS_MAX_TOTAL:
-        tags.pop()
     return {
         "snippet": {
             "title": title[:TITLE_MAX],

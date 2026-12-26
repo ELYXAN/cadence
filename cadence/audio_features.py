@@ -6,7 +6,7 @@ Pro Transkript-Segment wird gemessen:
   Aufnahmelautstärke.
 - Spitzen: das 95. Perzentil innerhalb des Segments (Schreien, Jubeln).
 - Sprechtempo: Wörter pro Sekunde relativ zum Median (aufgeregtes Schnellsprechen).
-- Lachen und Ausrufe: aus dem Transkript ("haha", "(lacht)", "!", Wörter in GROSSBUCHSTABEN).
+- Lachen und Ausrufe: mit einem Audio-Modell (audio_events.py) und aus dem Transkript ("haha", "(lacht)", "!", GROSSBUCHSTABEN).
 
 Daraus entsteht ein Energiewert 0–1 pro Segment. Claude bekommt Markierungen wie [laut], [sehr laut],
 [schnell], [Lachen] direkt im Transkript, dazu eine Liste der energiereichsten Abschnitte.
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -47,11 +48,11 @@ def _band_db(audio: np.ndarray) -> np.ndarray:
 
 
 # Schwellen für das Audio-Modell. Bei gleichzeitiger Sprache und Musik liefert es nur niedrige
-# Wahrscheinlichkeiten, aber deutliche Spitzen. Deshalb relativ zum Video: die stärksten ~1,5 %
-# der Fenster, mindestens aber MIN_P (an einem Let's Play und einem Podcast kalibriert).
-EVENT_MIN_P = {"Lachen": 0.08, "Ausruf": 0.12}
-EVENT_TOP_PERCENT = 1.5
-EVENTS_VERSION = 2  # erhöhen, wenn sich Gruppen oder Schwellen ändern → Cache wird neu berechnet
+# Wahrscheinlichkeiten, aber deutliche Spitzen. Deshalb relativ zum Video: die stärksten ~3 %
+# der Fenster, mindestens aber MIN_P (an fünf Podcast-Folgen und einem Let's Play kalibriert).
+EVENT_MIN_P = {"Lachen": 0.15, "Ausruf": 0.2}
+EVENT_TOP_PERCENT = 3.0
+EVENTS_VERSION = 3  # erhöhen, wenn sich Gruppen oder Schwellen ändern → Cache wird neu berechnet
 
 
 def event_thresholds(events: dict | None) -> dict:
@@ -158,10 +159,9 @@ def _merge_tags(tag_lists) -> list[str]:
 
 def load_or_analyze(video: Path, transcript: dict, cache: Path, log=print, track=None, progress=None) -> dict:
     """Tonauswertung inkl. Audio-Modell; Ergebnisse werden im Job zwischengespeichert."""
-    use_model = audio_events.available()
     if cache.exists():
         cached = json.loads(cache.read_text(encoding="utf-8"))
-        if cached.get("events_version") == EVENTS_VERSION or not use_model:
+        if cached.get("events_version") == EVENTS_VERSION:
             return cached
     from .transcribe import load_audio
 
@@ -169,19 +169,16 @@ def load_or_analyze(video: Path, transcript: dict, cache: Path, log=print, track
     audio = load_audio(video, SR, track=track)
     events = None
     events_file = cache.with_name("audio_events.json")
-    if use_model:
-        if events_file.exists():
-            events = json.loads(events_file.read_text(encoding="utf-8"))
-            if set(audio_events.GROUPS) - set(events):  # alte Gruppen → neu erkennen
-                events = None
-        if events is None:
-            try:
-                events = audio_events.detect(audio, log=log, progress=progress)
-                events_file.write_text(json.dumps(events), encoding="utf-8")
-            except Exception as exc:  # Modell fehlt/Download scheitert → ohne weitermachen
-                log(f"  Audio-Modell nicht nutzbar ({type(exc).__name__}: {exc}) – weiter ohne Geräuscherkennung.")
-    else:
-        log("  Hinweis: torch/transformers nicht installiert – Lachen wird nur aus dem Text erkannt.")
+    if events_file.exists():
+        events = json.loads(events_file.read_text(encoding="utf-8"))
+        if events.get("modell") != audio_events.MODEL[0]:  # mit einem früheren Modell erkannt
+            events = None
+    if events is None:
+        try:
+            events = audio_events.detect(audio, log=log, progress=progress)
+            events_file.write_text(json.dumps(events), encoding="utf-8")
+        except Exception as exc:  # z. B. beim ersten Mal ohne Internet → ohne weitermachen, beim nächsten Mal neu versuchen
+            log(f"  Audio-Modell nicht nutzbar ({type(exc).__name__}: {exc}). Lachen wird diesmal nur aus dem Text erkannt.")
     feats = analyze(audio, transcript, events)
     cache.write_text(json.dumps(feats, ensure_ascii=False), encoding="utf-8")
     count = lambda tag: sum(tag in s["tags"] for s in feats["segments"])  # noqa: E731
@@ -202,3 +199,59 @@ def clip_energy(feats: dict | None, start: float, end: float) -> dict | None:
     top = max(inside, key=lambda f: f["energy"])
     return {"energie": int(round(mean * 100)), "spitze": int(round(top["energy"] * 100)),
             "spitze_bei": round(max(top["start"] - start, 0.0), 1)}
+
+
+def _lively(segments: list[dict], start: float, end: float) -> float:
+    """Wie lebhaft ein Abschnitt ist: halb der Durchschnitt, halb sein stärkstes Viertel. Lachen und Ausrufe zählen auch, wenn sie leise sind."""
+    parts = sorted(((max(f["energy"], 0.6) if {"Lachen", "Ausruf"} & set(f["tags"]) else f["energy"], min(f["end"], end) - max(f["start"], start))
+                    for f in segments if f["end"] > start and f["start"] < end), reverse=True)
+    total = sum(d for _, d in parts)
+    if total <= 0:
+        return 0.0
+    left, top = total / 4, 0.0
+    for e, d in parts:
+        top += e * min(d, left)
+        left -= min(d, left)
+    return 0.5 * sum(e * d for e, d in parts) / total + 0.5 * top / (total / 4)
+
+
+@lru_cache(maxsize=8)
+def _video(path: str, stamp: int) -> tuple[list[dict], np.ndarray]:
+    """Tonanalyse eines Videos und die Lebhaftigkeit aller seiner 30-Sekunden-Fenster als Maßstab."""
+    segs = json.loads(Path(path).read_text(encoding="utf-8"))["segments"]
+    last = segs[-1]["end"] if segs else 0
+    return segs, np.array([_lively(segs, t, t + 30) for t in np.arange(0, max(last - 30, 1), 10)])
+
+
+def clip_mood(cache: Path, start: float, end: float) -> dict | None:
+    """Energie-Anzeige eines Clips: {"wert": 0–100 (lebhafter als so viel Prozent des Videos), "lachen", "ausruf", "laut": Anzahl der Stellen}."""
+    try:
+        segs, usual = _video(str(cache), cache.stat().st_mtime_ns)
+    except (OSError, ValueError, KeyError):
+        return None
+    inside = [f for f in segs if f["end"] > start and f["start"] < end]
+    if not inside:
+        return None
+
+    def places(*tags: str) -> int:   # dicht aufeinander folgende Sätze sind eine Stelle
+        n, last = 0, -9.0
+        for f in inside:
+            if set(tags) & set(f["tags"]):
+                n += f["start"] - last > 1.5
+                last = f["end"]
+        return n
+
+    return {"wert": round(100 * float((usual < _lively(segs, start, end)).mean())), "lachen": places("Lachen"), "ausruf": places("Ausruf"), "laut": places("laut", "sehr laut")}
+
+
+def ton_line(feats: dict | None, start: float, end: float) -> str:
+    """Ton eines Kandidaten in einer Zeile für die KI-Schlussrunde, z. B. „3x Lachen, 2x sehr laut, Energie 41 (Video im Schnitt 12)“."""
+    ton = clip_energy(feats, start, end)
+    if not ton:
+        return ""
+    tags = [t for f in feats["segments"] if f["end"] > start and f["start"] < end for t in f["tags"]]
+    counts = [f"{tags.count(t)}x {t}" for t in ("Lachen", "Ausruf", "sehr laut", "laut", "schnell") if t in tags]
+    usual = clip_energy(feats, feats["segments"][0]["start"], feats["segments"][-1]["end"])["energie"]
+    if not counts:   # nichts melden: „keine Auffälligkeiten“ las die KI als Schwäche und zog ruhigen, starken Stellen Punkte ab
+        return ""
+    return ", ".join([*counts, f"Energie {ton['energie']} (Video im Schnitt {usual})"])

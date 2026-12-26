@@ -233,7 +233,7 @@ def build_info(job: Path, clip: dict) -> dict:
         "einstieg": any(x["src"] == "teaser" for x in p["pieces"]),
         "untertitel": lk["subtitles"].get("animation"), "layout": (lk["mask"] or {}).get("name"),
         "jumpcuts": bool(lk["opts"].get("jumpcuts")) and lk["cut"].get("jumpcuts") != "aus",
-        "zooms": any(x["zooms"] for x in p["pieces"]), "broll": len(p["broll"]), "socials": bool(p["socials"]),
+        "zooms": any(x["zooms"] for x in p["pieces"]), "broll": sum(bool(b["file"]) for b in p["broll"]), "socials": bool(p["socials"]),
         "energie": (clip.get("ton") or {}).get("energie"), "score": clip.get("score"),
         "regeln": clip.get("regeln") or [], "sek": round(p["total"] + p["outro"], 1),
         "worte": [[w["start"], w["word"].strip()] for w in p["words"]],

@@ -276,9 +276,9 @@ def choose_clips(job_id: str, body: AuswahlIn):
 
 
 @app.post("/api/jobs/{job_id}/clips/{clip_id}/broll/suggest")
-def suggest_broll(job_id: str, clip_id: int):
+def suggest_broll(job_id: str, clip_id: int, bilder: bool = False):
     try:
-        return jobs().suggest_broll(job_id, clip_id)
+        return jobs().suggest_images(job_id, clip_id) if bilder else jobs().suggest_broll(job_id, clip_id)
     except JobError as exc:
         raise _err(exc)
 
@@ -288,6 +288,15 @@ def suggest_texts(job_id: str, clip_id: int):
     """KI: Ideen für Caption (Aufhänger im Bild) und Titel."""
     try:
         return jobs().suggest_texts(job_id, clip_id)
+    except JobError as exc:
+        raise _err(exc)
+
+
+@app.post("/api/jobs/{job_id}/clips/{clip_id}/tags/suggest")
+def suggest_tags(job_id: str, clip_id: int, neu: bool = False):
+    """KI: Tag-Feld für YouTube bis zur Grenze füllen."""
+    try:
+        return jobs().suggest_tags(job_id, clip_id, neu)
     except JobError as exc:
         raise _err(exc)
 
@@ -331,6 +340,14 @@ def check_rendered_clip(job_id: str, clip_id: int):
         return jobs().check_short(job_id, clip_id)
     except JobError as exc:
         raise _err(exc)
+
+
+@app.get("/api/woosh.wav")
+def woosh_wav(seite: int = -1, raus: bool = False, klang: str = "whoosh"):
+    from . import bildanim
+    if klang not in bildanim.KLAENGE:
+        raise HTTPException(404, "Klang nicht gefunden")
+    return Response(bildanim.woosh_wav(1 if seite == 1 else -1, raus, klang), media_type="audio/wav", headers={"Cache-Control": "max-age=3600"})
 
 
 @app.post("/api/broll/bild")
@@ -1977,6 +1994,12 @@ def broll_download(body: BrollSectionIn):
         return downloads.start_section(body.url, body.start, body.end)
     except downloader.DownloadError as e:
         raise HTTPException(400, str(e))
+
+
+@app.get("/api/downloads")
+def download_list():
+    """Laufende Downloads ganzer Videos, neueste zuerst (B-Roll-Abschnitte gehören zu ihrem Clip)."""
+    return downloads.running()
 
 
 @app.get("/api/download/{did}")

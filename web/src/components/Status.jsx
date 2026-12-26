@@ -1,3 +1,5 @@
+import { Zap } from "lucide-react";
+
 // Alle Plattformen, auf die Cadence hochladen kann (Reihenfolge = Anzeige). `konto` = Anzeigename des verbundenen Kontos
 export const PLATFORMS = [
   { id: "youtube", name: "YouTube", long: "YouTube Shorts", konto: (a) => a.channel },
@@ -113,13 +115,15 @@ export function Progress({ value, slim }) {
   );
 }
 
-export function EnergyMeter({ ton, compact }) {
-  if (!ton) return null;
-  const v = Math.min(100, ton.spitze);
+/** Energie eines Clips aus der Tonspur (audio_features.clip_mood). `text`: ausgeschrieben statt nur Symbol und Zahl. */
+export function EnergyMeter({ value, text }) {
+  if (!value) return null;
+  const n = (k, one, many) => value[k] > 0 && `${value[k]} ${value[k] === 1 ? one : many}`;
+  const found = [n("lachen", "Lacher", "Lacher"), n("ausruf", "Ausruf", "Ausrufe"), n("laut", "laute Stelle", "laute Stellen")].filter(Boolean).join(", ");
   return (
-    <span className={`energy ${compact ? "compact" : ""}`} title={`Ton-Energie: Durchschnitt ${ton.energie}/100, Spitze ${ton.spitze}/100 bei Sekunde ${ton.spitze_bei}`}>
-      <svg viewBox="0 0 24 24" width="12" height="12"><path fill="currentColor" d="M13 2 4 14h6l-1 8 9-12h-6z" /></svg>
-      {v}
+    <span className="energy" title={`Energie ${value.wert} von 100: lebhafter als ${value.wert} % des Videos, gemessen am Ton.${found ? `\n${found}` : ""}`}>
+      <Zap size={12} fill="currentColor" />{text && "Energie "}{value.wert}
+      {text && <><i><i style={{ width: `${value.wert}%` }} /></i>{found && <em>{found}</em>}</>}
     </span>
   );
 }

@@ -424,10 +424,11 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     (work / "liste.txt").write_text("".join(f"file '{f.name}'\n" for f in seg_files), encoding="utf-8")
     _ffmpeg(["-f", "concat", "-safe", "0", "-i", "liste.txt", "-c", "copy", "bild.mp4"], cwd=work, timeout=300)
     # B-Roll-Einblendungen auf der fertigen Zeitachse (Ton nach der Pegelung der Stimme dazumischen)
-    from . import broll
+    from . import bildanim, broll
     broll_entries = broll.timeline(clip.get("broll"), pmap, total, log=log)
     final_audio = broll.mix_audio(level_audio(audio), broll_entries, AUDIO_SR, log=log) if audio.size else audio
     if audio.size:
+        final_audio = bildanim.mix(final_audio, broll_entries, AUDIO_SR)
         write_wav(work / "ton.wav", final_audio)
 
     # 3) Endmontage: Untertitel, Fortschrittsbalken, Caption
@@ -473,7 +474,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     cap = caption.build(clip, opts.get("caption_cfg"), total)
     sub_y = float(((mask or {}).get("subtitles") or {}).get("y", 0.7)) if used_layout == "mask" \
         else subtitles._y_for(used_layout, (sub_style or {}).get("position", "mitte"), config.OUT_H) / config.OUT_H
-    texts = feinschnitt.texts(clip, pmap, total, cap, sub_y, soc_box, zoom_areas(used_layout, mask))
+    texts = feinschnitt.texts(clip, pmap, total, cap, sub_y, soc_box, zoom_areas(used_layout, mask), broll_entries)
     for k, x in enumerate(texts):
         imgs, pts = einblendung.frames(list(x["imgs"]), FPS, x["t1"] - x["t0"])
         for n, im in enumerate(imgs):
@@ -490,7 +491,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     if pre:
         src = "mimg"
     # B-Roll darüber (unter Untertiteln/Balken), eigene Eingänge nach Bild und Ton
-    broll_pre, broll_inputs = broll.video_chain(broll_entries, src, "brl", 2 if audio.size else 1, FPS)
+    broll_pre, broll_inputs = broll.video_chain(broll_entries, src, "brl", 2 if audio.size else 1, FPS, work)
     if broll_pre:
         pre += broll_pre
         src = "brl"

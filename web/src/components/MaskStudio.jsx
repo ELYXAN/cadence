@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Crop, ImagePlus, Loader2, Play, RotateCcw, Save, ScanFace, SquareDashed } from "lucide-react";
+import { ask } from "../ask.js";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
 import Scope, { Block } from "./Panel.jsx";
@@ -187,9 +188,9 @@ export function LayoutStep({ job, clip, clips, pv, md, source, reload, flash, sc
     return () => window.removeEventListener("focus", load);
   }, []);
 
-  const choose = async (body, key, { to = scope, ok, ask = true } = {}) => {
-    if (ask && !body.reset && current.angepasst !== false
-      && !window.confirm(`Dein Layout ist nicht als Vorlage gespeichert. Trotzdem ersetzen?`)) return;
+  const choose = async (body, key, { to = scope, ok, frage = true } = {}) => {
+    if (frage && !body.reset && current.angepasst !== false
+      && !(await ask({ title: "Layout ersetzen?", text: "Dein jetziges Layout ist nicht als Vorlage gespeichert und geht verloren.", ok: "Ersetzen", danger: true }))) return;
     setBusy(key);
     try {
       await md.discard();
@@ -218,7 +219,7 @@ export function LayoutStep({ job, clip, clips, pv, md, source, reload, flash, sc
   const auto = newer && !locked && current.angepasst === false && !affected.some((c) => c.datei);
   const take = () => {
     seen.current = stamp;
-    choose({ mask_id: tpl.id }, tpl.id, { to: own ? "clip" : "video", ok: `Neuer Stand von „${tpl.name}“ übernommen`, ask: false });
+    choose({ mask_id: tpl.id }, tpl.id, { to: own ? "clip" : "video", ok: `Neuer Stand von „${tpl.name}“ übernommen`, frage: false });
   };
   useEffect(() => { if (auto) take(); }, [auto]); // eslint-disable-line react-hooks/exhaustive-deps
 

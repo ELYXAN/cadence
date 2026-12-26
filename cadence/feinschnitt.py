@@ -161,9 +161,9 @@ def zoom_chunks(piece: dict, frames: int, fps: int, spans: list[tuple]) -> list[
     return [(n, z) for n, z in out]
 
 
-def texts(clip: dict, pmap: list, total: float, cap: dict | None, sub_y: float, soc: tuple | None, cams: list | None = None) -> list[dict]:
+def texts(clip: dict, pmap: list, total: float, cap: dict | None, sub_y: float, soc: tuple | None, cams: list | None = None, bilder: list[dict] | None = None) -> list[dict]:
     """Einblendungen auf der Zeitachse des Shorts als fertige Bilder (einblendung.py). sub_y: Höhe der Untertitel (0–1),
-    soc: (von, bis, y0, y1) der Socials, cams: Facecam-Felder, die frei bleiben sollen."""
+    soc: (von, bis, y0, y1) der Socials, cams: Facecam-Felder, die frei bleiben sollen, bilder: Einträge aus broll.timeline."""
     from .broll import out_time
 
     out = []
@@ -179,6 +179,7 @@ def texts(clip: dict, pmap: list, total: float, cap: dict | None, sub_y: float, 
         busy = [(sub_y * OUT_H - 105, sub_y * OUT_H + 105)] + [(o["y"] - 10, o["y"] + o["h"] + 10) for o in out if o["t0"] < t1 and t0 < o["t1"]]
         if cap and cap["from"] < t1 and t0 < cap["until"]:
             busy.append((cap["y"], cap["y"] + cap["img"].height))
+        busy += [(b["box"][1] * OUT_H - 10, (b["box"][1] + b["box"][3]) * OUT_H + 10) for b in bilder or [] if b["file"] and b["anim"] and b["t0"] < t1 and t0 < b["t1"]]
         if soc and soc[0] < t1 and t0 < soc[1]:
             busy.append((soc[2] * OUT_H, soc[3] * OUT_H))
         faces = [(c[1], c[1] + c[3]) for c in cams or []]
@@ -202,7 +203,7 @@ def gaps(pv: dict) -> list[tuple[float, float]]:
     """Strecken im Short ohne neues Bildereignis (Einblendung, Zoom, B-Roll, inhaltlicher Schnitt), längste zuerst. pv: Ergebnis von preview.build."""
     marks = {0.0, pv["total"]}
     marks |= {x["t0"] for x in pv["texts"]} | {t for p in pv["pieces"] for z in p["zooms"] for t in z[:2]}
-    marks |= {t for b in pv["broll"] for t in (b["t0"], b["t1"])}
+    marks |= {t for b in pv["broll"] if b["file"] for t in (b["t0"], b["t1"])}
     marks |= {b["o0"] for a, b in zip(pv["pieces"], pv["pieces"][1:]) if a["src"] != b["src"] or b["start"] - a["end"] > 1}
     ms = sorted(marks)
     return sorted(((a, b) for a, b in zip(ms, ms[1:])), key=lambda g: g[0] - g[1])
@@ -408,6 +409,17 @@ def suggest(video, clip: dict, words: list[dict], backend: str = "abo", model: s
     return f
 
 
+def heard(words: list[dict], pieces: list[dict]) -> list[dict]:
+    """Wörter, die im Short zu hören sind, mit ihrer Zeit dort."""
+    main, ws = [p for p in pieces if p["src"] == "main"], []
+    for w in words:
+        m = (w["start"] + w["end"]) / 2
+        p = next((p for p in main if p["start"] <= m < p["end"]), None)
+        if p:
+            ws.append({"word": w["word"], "src": w["start"], "src_end": w["end"], "start": p["o0"] + max(0.0, w["start"] - p["start"]), "end": p["o0"] + min(w["end"], p["end"]) - p["start"]})
+    return ws
+
+
 def overlays(video, clip: dict, words: list[dict], build, backend: str = "abo", model: str | None = None, facecam: bool = False, log=print) -> list[dict]:
     """Einblendungen und Zooms für den Clip, wie er jetzt geschnitten ist: nur wenige geprüfte Einblendungen; am fertigen Short nachgemessen, lange Strecken
     bekommen einen Zoom. build(clip) → preview.build. Liefert Einträge für feinschnitt["items"] (nur zoom und text)."""
@@ -419,13 +431,7 @@ def overlays(video, clip: dict, words: list[dict], build, backend: str = "abo", 
         return build({**clip, "feinschnitt": clean({**base, "items": cuts_only + new})})
 
     pv = short()
-    main = [p for p in pv["pieces"] if p["src"] == "main"]
-    ws = []  # Wörter, die im Short zu hören sind, mit ihrer Zeit dort
-    for w in words:
-        m = (w["start"] + w["end"]) / 2
-        p = next((p for p in main if p["start"] <= m < p["end"]), None)
-        if p:
-            ws.append({"word": w["word"], "src": w["start"], "src_end": w["end"], "start": p["o0"] + max(0.0, w["start"] - p["start"]), "end": p["o0"] + min(w["end"], p["end"]) - p["start"]})
+    ws = heard(words, pv["pieces"])
     if not ws:
         raise ValueError("In diesem Clip wird nicht gesprochen.")
     total, seen = pv["total"], set()

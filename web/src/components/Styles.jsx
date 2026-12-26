@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Blocks, Check, FileText, FolderOpen, KeyRound, Loader2, Palette, Plus, Search, Sparkles, Star, Trash2, Tv, Users, Wand2, X } from "lucide-react";
 import { createPortal } from "react-dom";
+import { ask } from "../ask.js";
 import { api } from "../api.js";
 import { FORMAT_LABEL, refThumb } from "./References.jsx";
 import { toast } from "../toast.js";
@@ -167,7 +168,7 @@ function StyleDetail({ styleId, defaults, hasKey, onChange, onDeleted }) {
             <button key={k} className="btn ghost" onClick={() => act(() => api.defaultStyle(styleId, k), `Standard für ${KIND[k]}`)}><Star size={15} />Standard für {KIND[k]}</button>
           ))}
           <button className="icon-btn danger" title="Stil löschen" onClick={async () => {
-            if (!window.confirm(`Stil „${s.name}“ löschen?`)) return;
+            if (!(await ask({ title: `Stil „${s.name}“ löschen?`, ok: "Löschen", danger: true }))) return;
             await api.deleteStyle(styleId); toast("Stil gelöscht"); onDeleted();
           }}><Trash2 size={15} /></button>
         </div>

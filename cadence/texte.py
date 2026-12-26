@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from . import accounts, folge as folge_mod, meta, tiktok, youtube
+from . import accounts, folge as folge_mod, meta, tags as tags_mod, tiktok, youtube
 
 SOCIALS = {
     "twitch": ("Twitch", "twitch.tv/{}"), "discord": ("Discord", "discord.gg/{}"), "youtube": ("YouTube", "youtube.com/@{}"), "tiktok": ("TikTok", "tiktok.com/@{}"),
@@ -56,19 +56,14 @@ def for_platform(clip: dict, platform: str, settings: dict | None = None, folge:
 
 def youtube_tags(clip: dict, settings: dict) -> list[str]:
     """Suchbegriffe für das Tag-Feld von YouTube: feste aus den Einstellungen, dann die des Clips (ältere Clips haben nur Hashtags)."""
-    own = clip.get("tags") if clip.get("tags") is not None else [h.lstrip("#") for h in clip.get("hashtags") or []]
-    out = {}
-    for t in [*settings["texte"]["tags"].split(","), *own]:
-        t = re.sub(r"[<>\",]", "", t).strip()
-        if t:
-            out.setdefault(t.lower(), t)
-    return list(out.values())
+    base = tags_mod.fixed(settings)
+    return base + tags_mod.pack(clip.get("tags") or clip.get("hashtags") or [], base)
 
 
 def preview(clip: dict, settings: dict | None = None, folge: dict | None = None) -> dict:
     """Was auf jeder Plattform stehen wird, mit denselben Funktionen gebaut wie beim Hochladen."""
     settings = settings or accounts.load_settings()
     yt = youtube.build_metadata(for_platform(clip, "youtube", settings, folge), settings["youtube"])["snippet"]
-    return {"youtube": {"titel": yt["title"], "text": yt["description"], "tags": yt["tags"]},
+    return {"youtube": {"titel": yt["title"], "text": yt["description"], "tags": yt["tags"], "tags_zeichen": tags_mod.length(yt["tags"]), "tags_max": tags_mod.LIMIT},
             "tiktok": {"text": tiktok.build_caption(for_platform(clip, "tiktok", settings, folge))},
             **{p: {"text": meta.build_text(for_platform(clip, p, settings, folge))} for p in ("instagram", "facebook")}}

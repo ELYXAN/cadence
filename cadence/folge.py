@@ -92,7 +92,7 @@ def for_job(job: Path, search: bool = True) -> dict | None:
     found = (accounts.read_json(SOURCES, {}) or {}).get(video.name)
     if not found and youtube.status()["connected"]:
         items = episodes()
-        old = re.search(r"\(([\w-]{11})\)$", video.stem)   # früher stand die ID im Dateinamen
+        old = re.search(r"[(\[]([\w-]{11})[)\]]$", video.stem)   # früher stand die ID im Dateinamen
         found = next((i for i in items if old and i["id"] == old[1]), None) or match(video.stem, items)
     if not found:
         return None

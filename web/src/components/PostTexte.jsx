@@ -38,7 +38,7 @@ export function PostTexte({ job, clip, only }) {
       </div>
       <div className="pt-card">
         {t && <div className="pt-text"><strong>{title}</strong>{parts.map((x, i) => <p key={i}>{x}</p>)}{tags && <p className="pt-tags">{tags}</p>}</div>}
-        {t?.tags?.length > 0 && <div className="pt-yt"><span>Tags<button title="Tags kopieren" onClick={() => copy(t.tags.join(", "), "Tags kopiert")}><Copy size={13} /></button></span><p>{t.tags.join(", ")}</p></div>}
+        {t?.tags?.length > 0 && <div className="pt-yt"><span>Tags <em>{t.tags_zeichen} von {t.tags_max} Zeichen</em><button title="Tags kopieren" onClick={() => copy(t.tags.join(", "), "Tags kopiert")}><Copy size={13} /></button></span><p>{t.tags.join(", ")}</p></div>}
         <div className="pt-foot">
           <a href="#/einstellungen?bereich=shorts"><Link2 size={14} />Kanäle ändern</a>
           <button disabled={!t} onClick={() => copy(t.text, "Text kopiert")}><Copy size={14} />Kopieren</button>

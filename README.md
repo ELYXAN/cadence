@@ -87,7 +87,7 @@ zuletzt geöffneter Clip, sonst der nächste offene).
 - **Texte je Plattform** (`cadence/texte.py`): die Beschreibung der KI (je Short eine eigene), angehakte Kanäle (Einstellungen → Shorts-Standards, `texte.links`, Adressen aus `shorts.socials` oder `texte.links_url`) und
   Hashtags, je nach Plattform. Vorschau (`GET …/clips/{id}/texte`) und Upload nutzen dieselben Funktionen. Die zuletzt gewählten Plattformen stehen in `schedule.platforms`.
 - **Herunterladen:** Knopf an jeder Clip-Karte und im Clip-Studio, alle fertigen Shorts eines Videos als ZIP im Kopf der Video-Seite.
-- **Unter jeder Beschreibung:** fester Satz (`texte.schluss`), dann Kanal-Links, dann die ersten drei Hashtags (`texte.HASHTAGS`). **YouTube-Tags** sind etwas anderes: feste aus `texte.tags` plus `clip.tags` der KI, höchstens 500 Zeichen.
+- **Unter jeder Beschreibung:** fester Satz (`texte.schluss`), dann Kanal-Links, dann die ersten drei Hashtags (`texte.HASHTAGS`). **YouTube-Tags** sind etwas anderes: feste aus `texte.tags` plus `clip.tags`. Die KI füllt das Feld bis zur Grenze von 500 Zeichen (`cadence/tags.py`, zählt wie YouTube; Knopf unter „Posten“).
 - **Ganze Folge** (`cadence/folge.py`, je Video `folge.json`): über die Video-ID eines YouTube-Downloads oder den Titel auf dem verbundenen Kanal gefunden, änderbar unter „Posten“. Der Link steht unter jeder Beschreibung. Den Knopf im Short („Ähnliches Video“) bietet die YouTube-Schnittstelle nicht an: Die Planung listet offene Shorts (`details.folge.offen`) und öffnet sie in YouTube Studio.
 - **Vorschaubild:** ein Bild mit sichtbarer Caption (`clip.cover_at`, setzt der Renderer). TikTok und Instagram bekommen den Zeitpunkt, Facebook das Bild direkt nach dem Post, YouTube erst nach der Verarbeitung (`posts._covers`, Stand in `details.cover`).
 - **Untertitel von Hand** (`cadence/untertitel.py`, `clip.untertitel`, Zeiten im Original): in der Zeitleiste Kanten ziehen (Nachbarzeile gibt nach), Lücke anklicken = Text eintragen, Entf = Zeile weg. Vorschau und Renderer nutzen dieselbe Funktion.
@@ -146,6 +146,11 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   **Eigene Bilder** (PNG, JPG, WebP, max. 40 MB) per „Bild“ über der Zeitleiste: liegen in `data/uploads/bilder/`, Handyfotos werden
   richtig gedreht, Transparenz bleibt; Stelle, Länge und Platz wie bei Videos. Der Rahmen in der Vorschau liegt genau um das Sichtbare: Ecken
   ändern die Größe im Seitenverhältnis, Seitengriffe füllen den Rahmen und schneiden ab; „Rand abschneiden“ entfernt einfarbige Ränder (`broll.trim_image`) (`POST /api/broll/bild`).
+  **Bildplätze** (`cadence/bildplatz.py`): Beim KI-Feinschnitt und im Auto-Modus sucht die KI Stellen, an denen etwas Zeigbares beim Namen genannt wird
+  (Spiel, Konsole …), und legt dort einen Platzhalter an: ein `broll`-Eintrag mit `platzhalter: true` ohne `file`. Zeit, freier Platz im Bild, Bewegung (`anim`)
+  und Whoosh stehen schon fest. Leere sieht man nur in der Vorschau, nie im Video, sie machen einen fertigen Clip nicht „geändert“. Füllen: „Bild einfügen“
+  in der Vorschau, Datei daraufziehen oder Strg+V. „Bildplätze setzen“ in den Extras sucht neu (`POST …/broll/suggest?bilder=true`), gefüllte bleiben.
+  Bewegung und Whoosh gehen mit jedem eigenen Bild: `cadence/bildanim.py`, dieselben Formeln in `web/src/bildAnim.js`. Zwei Klänge zur Wahl, Whoosh und Flip: kurze CC0-Aufnahmen in `cadence/klaenge/`.
 - **KI-Feinschnitt** (Bereich „Schnitt“, `cadence/feinschnitt.py`, `clip["feinschnitt"]`, mit beiden Abos): Die KI bekommt den
   Clip mit nummerierten Wörtern und sechs Einzelbilder, streicht zähe Satzteile. Danach setzt ein eigener Aufruf Zooms und,
   nur wenn es passt, **Einblendungen** (`cadence/einblendung.py`): eine wichtige genannte Zahl oder eine sachliche Erklärung, keine Sprüche, höchstens eine je 12 s.
@@ -190,7 +195,7 @@ zuletzt geöffneter Clip, sonst der nächste offene).
 - **Live-Log** (Seitenleiste unten, `cadence/livelog.py`, `LiveLog.jsx`): Leiste am unteren Rand mit allem, was der Server ausgibt, dazu KI-Abfragen mit
   Dauer, Downloads, Posts und Fehler der Oberfläche. „Nur Probleme“ filtert, „Kopieren“ zum Weiterschicken. Nur im Speicher (letzte 2000 Einträge).
   Schalter „Show Debug Logs“: Anfragen, gestartete Programme (ffmpeg) samt Fehlerausgabe, Bibliotheken, Browser-Fehler (`web/src/browserlog.js`), ohne Zugangsdaten (`livelog.redact`).
-- **Video hochladen:** ziehen oder auswählen; Cadence speichert eine Kopie in `data/uploads`. Dieselbe Datei wird wiedererkannt und nicht doppelt kopiert. Das Kopieren läuft weiter, wenn man die Seite wechselt (`web/src/uploads.js`), der Stand steht in der Seitenleiste.
+- **Video hochladen:** ziehen oder auswählen; Cadence speichert eine Kopie in `data/uploads`. Dieselbe Datei wird wiedererkannt und nicht doppelt kopiert. Das Kopieren läuft weiter, wenn man die Seite wechselt (`web/src/uploads.js`), der Stand steht in der Seitenleiste. Genauso bei Downloads von YouTube und Twitch (`web/src/downloads.js`, `GET /api/downloads`): YouTube-Videos liegen danach auf „Neu erstellen“ bereit, nach einem Twitch-Import startet die Clip-Suche von selbst mit den dort gewählten Einstellungen.
 - **Job-Ansicht:** Fortschritt live, Protokoll, alle Clips mit Vorschau. Titel, Beschreibung und
   Hashtags lassen sich direkt bearbeiten (Speichern beim Verlassen des Felds). Start und Ende
   verschieben, danach „Neu rendern“. Mit „Original“ siehst du die Stelle im Originalvideo.
@@ -414,13 +419,15 @@ Alles landet in `data\jobs\<videoname>\`:
 | `feedback.py` | Long-Form: Selbstkontrolle der Bilder, Feedback zu Skript und Vorschau umsetzen |
 | `grafik/` | Grafik-Einblendungen: Vorlagen (HTML + GSAP), Rendern mit HyperFrames, Zeitplan, Overlay |
 | `voices.py` / `elevenlabs.py` | KI-Stimme und Stimmklon über ElevenLabs |
-| `audio_events.py` | Audio-Modell (MIT AST, AudioSet) für Lachen und Ausrufe, optional, braucht PyTorch |
+| `audio_events.py` | Audio-Modell (CED-small, AudioSet, 22 MB, ONNX) für Lachen und Ausrufe; lädt sich beim ersten Mal selbst, läuft auf dem Prozessor. PyTorch ist nicht mehr nötig (`transformers` in `requirements.txt` kann beim nächsten Release raus, vorher sperrt eine Änderung dort die Schnell-Patches) |
 | `llm.py` | umschaltbare KI: Claude-Abo (Claude Code) oder ChatGPT-Abo (Codex); Einrichtung |
 | `highlights.py` | Prompt (inkl. Bait-Hook-/Retention-Regeln), JSON-Schema, Ausrichtung an Wortgrenzen |
 | `reframe.py` | 9:16-Layouts, Gesichtsverfolgung, Facecam-Erkennung, Masken → ffmpeg-Filter |
 | `lernen.py` | Analyse: YouTube-Zahlen, Vergleich, KI-Vorschläge, gelernte Regeln |
 | `masks.py` | Eigene Masken: Schema, Speichern, Bilder, Standbild/Vorschau, Kopie in den Job |
 | `broll.py` | B-Roll-Einblendungen: Schema, Quellzeit → Short-Zeit, ffmpeg-Overlay, Ton-Mischung, KI-Vorschläge |
+| `bildplatz.py` | KI-Platzhalter für Bilder: Stellen finden, freien Platz wählen |
+| `bildanim.py` | Bewegung der Bilder (Einfliegen, Aufzoomen) und Whoosh, gleiche Formeln wie `web/src/bildAnim.js` |
 | `fuellwoerter.py` | Ähms, Füllwörter und doppelte Wörter finden, aus Schnittliste und Untertiteln nehmen |
 | `einblendung.py` | Einblendungen zeichnen und animieren (gleiche Kurve für Render und Vorschau) |
 | `feinschnitt.py` | KI-Feinschnitt (Schnitte nach Inhalt, Einblendungen und Zooms im Takt) und Endkontrolle des fertigen Shorts |

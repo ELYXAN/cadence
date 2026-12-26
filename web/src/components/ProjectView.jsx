@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Palette } from "lucide-react";
 import StyleSwitch, { useStyles, styleLabel } from "./StyleSwitch.jsx";
 import { AudioLines, Check, ChevronDown, ChevronRight, Clapperboard, Copy, Download, FileText, Film, Lightbulb, Loader2, Mic, MonitorPlay, Music, Plus, RefreshCw, Rocket, Scissors, ScanEye, Smartphone, Trash2, Video, Wand2, X } from "lucide-react";
+import { ask } from "../ask.js";
 import { api } from "../api.js";
 import { go } from "../router.js";
 import { toast } from "../toast.js";
@@ -84,8 +85,8 @@ export default function ProjectView({ projectId, query = {} }) {
     }
   };
 
-  const act = async (fn, ok, confirmText) => {
-    if (confirmText && !window.confirm(confirmText)) return;
+  const act = async (fn, ok, frage) => {
+    if (frage && !(await ask(frage))) return;
     try {
       await fn();
       if (ok) toast(ok);
@@ -123,7 +124,7 @@ export default function ProjectView({ projectId, query = {} }) {
         </div>
         <div className="job-actions">
           <button className="icon-btn danger" title="Projekt löschen" disabled={running}
-            onClick={() => act(async () => { await api.deleteProject(projectId); go("/longform"); }, "Projekt gelöscht", "Projekt mit Skript und Video löschen? Deine Aufnahmen bleiben erhalten.")}>
+            onClick={() => act(async () => { await api.deleteProject(projectId); go("/longform"); }, "Projekt gelöscht", { title: "Projekt löschen?", text: "Skript und Video werden gelöscht, deine Aufnahmen bleiben erhalten.", ok: "Löschen", danger: true })}>
             <Trash2 size={16} />
           </button>
         </div>

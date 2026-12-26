@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Download, KeyRound, Loader2, RefreshCw, Scissors } from "lucide-react";
 import { api } from "../api.js";
+import { isLoading, startDownload, useDownloads } from "../downloads.js";
 import { useSessionState } from "../persist.js";
+import DownloadState from "./DownloadState.jsx";
 import { toast } from "../toast.js";
 
 const fmtDur = (s) => {
@@ -10,10 +12,9 @@ const fmtDur = (s) => {
 };
 const fmtDay = (t) => new Date(t * 1000).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
 const isVod = (s) => /twitch\.tv\/(videos|[^/]+\/v(ideo)?)\/\d+/i.test(s);
-const over = (d) => !d || ["fertig", "fehler"].includes(d.status);
 
-/** Letzte Streams eines Twitch-Kanals → VOD laden → Clip-Suche startet von selbst. */
-export default function TwitchImport({ onDone }) {
+/** Letzte Streams eines Twitch-Kanals → VOD laden → Clip-Suche startet von selbst (downloads.js, auch ohne diese Seite). */
+export default function TwitchImport() {
   const [input, setInput] = useSessionState("newjob:tw-input", "");
   const [account, setAccount] = useState(undefined); // undefined = lädt noch, null = nicht angemeldet
   const [vods, setVods] = useState(null);
@@ -21,11 +22,8 @@ export default function TwitchImport({ onDone }) {
   const [error, setError] = useState(null);
   const [quality, setQuality] = useSessionState("newjob:tw-quality", "best");
   const [rights, setRights] = useSessionState("newjob:tw-rights", false);
-  const [dl, setDl] = useSessionState("newjob:tw-dl", null);
+  const dl = useDownloads().items.find((d) => d.art === "twitch");
   const [login, setLogin] = useState(false);
-  const timer = useRef(null);
-  const done = useRef(onDone);
-  done.current = onDone;
 
   const list = async (kanal) => {
     if (!kanal.trim() || isVod(kanal)) return;
@@ -43,47 +41,24 @@ export default function TwitchImport({ onDone }) {
     }
   };
 
-  const poll = (id) => {
-    clearInterval(timer.current);
-    timer.current = setInterval(async () => {
-      try {
-        const s = await api.ytStatus(id);
-        setDl(s);
-        if (!over(s)) return;
-        clearInterval(timer.current);
-        if (s.status === "fertig") done.current(s.path);
-        else setError(s.error);
-      } catch (e) {
-        clearInterval(timer.current);
-        setDl(null); // Server neu gestartet, Download-Stand ist weg
-        setError(e.message);
-      }
-    }, 1000);
-  };
-
   useEffect(() => {
-    if (!over(dl)) poll(dl.id); // nach Rückkehr auf die Seite weiter verfolgen
     api.twitch().then((d) => {
       setAccount(d.konto);
       const kanal = input || d.kanal;
       if (!input) setInput(kanal);
       list(kanal);
     }).catch((e) => setError(e.message));
-    return () => clearInterval(timer.current);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const start = async (url) => {
     setError(null);
     try {
-      const d = await api.ytDownload(url, quality, rights);
-      setDl(d);
-      poll(d.id);
+      await startDownload("twitch", url, quality, rights);
     } catch (e) {
       setError(e.message);
     }
   };
-  const running = !over(dl);
-  const pct = Math.round((dl?.progress || 0) * 100);
+  const running = isLoading(dl), failed = dl?.status === "fehler" ? dl.error : null;
 
   return (
     <div className="yt-download">
@@ -104,18 +79,10 @@ export default function TwitchImport({ onDone }) {
       )}
       {login && !account && <Login onDone={(name) => { setAccount(name); setLogin(false); setError(null); toast(`Angemeldet als ${name}`); }} />}
 
-      {error && <div className="banner error">{error}</div>}
+      {(error || failed) && !running && <div className="banner error">{error || failed}</div>}
 
       {running ? (
-        <div className="upload-state">
-          <strong className="ellipsis">{dl.title || "Stream wird vorbereitet …"}</strong>
-          <div className="progress"><div className="bar" style={{ width: `${pct}%` }} /></div>
-          <div className="muted small">
-            {dl.status === "zusammenführen" ? "Datei wird fertiggestellt …"
-              : `${pct} %${dl.speed ? ` · ${(dl.speed / 1e6).toFixed(1).replace(".", ",")} MB/s` : ""}${dl.eta ? ` · noch ${dl.eta < 60 ? "unter 1 min" : fmtDur(dl.eta)}` : ""}`}
-            {" · Danach startet die Clip-Suche von selbst, solange diese Seite offen ist."}
-          </div>
-        </div>
+        <DownloadState dl={dl} hint="Danach startet die Clip-Suche von selbst, auch wenn du woanders bist." />
       ) : (vods?.length > 0 || isVod(input)) && (
         <>
           <label className="switch-row compact">

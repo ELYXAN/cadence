@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AudioLines, Clapperboard, Headphones, Lightbulb, Loader2, Mic, Play, Plus, ShieldCheck, Sparkles, Square, Trash2 } from "lucide-react";
+import { ask } from "../ask.js";
 import { api } from "../api.js";
 import { go } from "../router.js";
 import { toast } from "../toast.js";
@@ -250,8 +251,7 @@ export function Voices() {
               <audio controls preload="none" src={`/api/voices/${v.id}/sample`} />
             </div>
             <button className="icon-btn sm danger" title="Stimme löschen" onClick={async () => {
-              const extra = v.remote_id ? " Der Klon wird auch in deinem ElevenLabs-Konto gelöscht." : "";
-              if (!window.confirm(`Stimme „${v.name}“ löschen?${extra}`)) return;
+              if (!(await ask({ title: `Stimme „${v.name}“ löschen?`, text: v.remote_id && "Der Klon wird auch in deinem ElevenLabs-Konto gelöscht.", ok: "Löschen", danger: true }))) return;
               await api.deleteVoice(v.id); load();
             }}><Trash2 size={14} /></button>
           </div>

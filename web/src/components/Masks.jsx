@@ -3,6 +3,7 @@ import {
   ArrowDown, ArrowUp, Copy, Crop, Eye, FolderOpen, ImagePlus, Loader2, Plus, RotateCcw, Save, ScanFace, Scaling,
   SquareDashed, Trash2, Type,
 } from "lucide-react";
+import { ask } from "../ask.js";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
 import FileBrowser from "./FileBrowser.jsx";
@@ -394,7 +395,7 @@ function MaskEditor({ maskId, onSaved, onCopy, onDeleted }) {
   };
 
   const del = async () => {
-    if (!window.confirm(`Maske „${mask.name}“ löschen? Jobs, die sie schon nutzen, behalten ihre Kopie.`)) return;
+    if (!(await ask({ title: `Maske „${mask.name}“ löschen?`, text: "Videos, die sie schon nutzen, behalten ihre Kopie.", ok: "Löschen", danger: true }))) return;
     try {
       await api.deleteMask(maskId);
       toast("Maske gelöscht");

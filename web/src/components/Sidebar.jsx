@@ -1,7 +1,9 @@
-import { ArrowUpCircle, CalendarClock, ChartLine, CircleHelp, Clapperboard, FlaskConical, LayoutDashboard, Library, Palette, PanelsTopLeft, Plus, Settings, SquareDashed, Terminal } from "lucide-react";
+import { ArrowUpCircle, CalendarClock, ChartLine, CircleHelp, Clapperboard, Clock, FlaskConical, LayoutDashboard, Library, Loader2, Palette, PanelsTopLeft, Plus, Settings, SquareDashed, Terminal } from "lucide-react";
+import { isLoading, openSource, useDownloads } from "../downloads.js";
 import { go } from "../router.js";
 import { STILE } from "../umfang.js";
 import { summary, useUploads } from "../uploads.js";
+import { brief } from "./JobHero.jsx";
 import Logo from "./Logo.jsx";
 import { isRunning } from "./Status.jsx";
 
@@ -47,8 +49,59 @@ function UploadState() {
   );
 }
 
+/** Downloads von YouTube und Twitch, außer der Stand ist schon auf der Seite zu sehen. */
+function DownloadsState() {
+  const { items, offen } = useDownloads();
+  return items.filter((d) => d.status !== "fertig" && d.art !== offen).map((d) => {
+    const from = d.art === "twitch" ? "Twitch" : "YouTube", part = d.progress || 0;
+    return (
+      <a key={d.id} className="side-upload side-job" href="#/neu" title={isLoading(d) ? "Zum Download" : d.error} onClick={(e) => { e.preventDefault(); openSource(d.art); }}>
+        <strong>{d.title || `Video von ${from}`}</strong>
+        {isLoading(d) ? <><span>{d.status === "zusammenführen" ? "Wird fertiggestellt" : `Lädt von ${from}`}<b>{Math.round(part * 100)} %</b></span>
+          <div><i><i style={{ width: `${part * 100}%` }} /></i></div></> : <span className="warn-text">Download fehlgeschlagen</span>}
+      </a>
+    );
+  });
+}
+
+const WAITING_SHOWN = 4;
+
+/** Alles, was gerade läuft: Videos mit Schritt und Stand, KI-Arbeit an einzelnen Clips, darunter die wartenden Videos in ihrer Reihenfolge. */
+function Working({ jobs, route }) {
+  const running = jobs.filter((j) => isRunning(j.status));
+  const active = running.filter((j) => j.status !== "wartet"), side = jobs.flatMap((j) => j.nebenbei || []);
+  const waiting = running.filter((j) => j.status === "wartet").sort((a, b) => (a.queue_position ?? 999) - (b.queue_position ?? 999)), more = waiting.length - WAITING_SHOWN;
+  return (
+    <>
+      {active.map((j) => {
+        const { label, part, bars } = brief(j);
+        return (
+          <a key={j.id} className={`side-upload side-job ${route.view === "job" && route.id === j.id ? "active" : ""}`} href={`#/job/${encodeURIComponent(j.id)}`} title={`${j.name}: ${j.stage || label}`}>
+            <strong>{j.name}</strong>
+            <span>{label}<b>{Math.round(part * 100)} %</b></span>
+            <div>{bars.map((x, i) => <i key={i}><i style={{ width: `${x * 100}%` }} /></i>)}</div>
+          </a>
+        );
+      })}
+      {side.map((s) => (
+        <a key={s.nr} className="side-upload side-job" href={`#/job/${encodeURIComponent(s.job)}/clip/${s.clip}`} title={`${s.titel || "Clip"}: ${s.art}`}>
+          <strong>{s.titel || `Clip ${s.clip}`}</strong>
+          <span>{s.art}<Loader2 size={12} className="spin" /></span>
+        </a>
+      ))}
+      {waiting.length > 0 && <small className="side-wait">Wartet, eins nach dem anderen</small>}
+      {waiting.slice(0, WAITING_SHOWN).map((j) => (
+        <a key={j.id} className={`side-waiting ${route.view === "job" && route.id === j.id ? "active" : ""}`} href={`#/job/${encodeURIComponent(j.id)}`} title={`${j.name}: wartet${j.queue_position ? `, Platz ${j.queue_position}` : ""}`}>
+          <Clock size={13} /><strong>{j.name}</strong>
+          <span>{j.wartet_auf === "process" ? "Suche" : j.wartet_auf === "auto" ? "Schnitt" : "Rendern"}</span>
+        </a>
+      ))}
+      {more > 0 && <a className="side-wait" href="#/videos">{more === 1 ? "1 weiteres Video wartet" : `${more} weitere Videos warten`}</a>}
+    </>
+  );
+}
+
 export default function Sidebar({ jobs, route, update, patch, logOpen, onLog }) {
-  const running = jobs.filter((j) => isRunning(j.status)).length;
   const open = jobs.reduce((n, j) => n + (isRunning(j.status) ? 0 : j.open_count || 0), 0);
   return (
     <aside className="sidebar">
@@ -63,13 +116,16 @@ export default function Sidebar({ jobs, route, update, patch, logOpen, onLog }) 
       <button className={`btn block side-cta ${route.view === "new" ? "active" : ""}`} onClick={() => go("/neu")}>
         <Plus size={15} /> Neu erstellen
       </button>
-      {route.view !== "new" && <UploadState />}
+      <div className="side-work">
+        {route.view !== "new" && <UploadState />}
+        <DownloadsState />
+        <Working jobs={jobs} route={route} />
+      </div>
 
       <nav className="nav">
         {MAIN.map((item) => (
           <NavItem key={item.view} item={item} route={route}
-            badge={item.view === "videos" ? (running > 0 && <span className="nav-badge busy" title={`${running} in Arbeit`}>{running}</span>)
-              : item.view === "studio" ? (open > 0 && <span className="nav-badge" title={`${open} Clips warten auf Freigabe`}>{open}</span>) : null} />
+            badge={item.view === "studio" ? (open > 0 && <span className="nav-badge" title={`${open} Clips warten auf Freigabe`}>{open}</span>) : null} />
         ))}
       </nav>
 

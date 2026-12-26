@@ -70,24 +70,22 @@ def _envelope(x: np.ndarray, frame: int = SR // 20) -> np.ndarray:
     return np.sqrt(np.mean(x[: n * frame].reshape(n, frame) ** 2, axis=1) + 1e-12) if n else np.zeros(0)
 
 
-def _speech_music(samples: list[np.ndarray]) -> tuple[float, float] | None:
-    """Mittlere Sprach- und Musikwahrscheinlichkeit laut Audio-Modell (falls installiert)."""
-    from . import audio_events
+def _speech_music(samples: dict[int, list[np.ndarray]]) -> dict[int, float]:
+    """Sprache minus Musik je Spur laut Audio-Modell. Leer, wenn es nicht nutzbar ist (z. B. beim ersten Mal ohne Internet)."""
+    from . import audio_events as ev
 
-    if not audio_events.available():
-        return None
-    import torch
-    from transformers import ASTForAudioClassification
-
-    ext = audio_events.load_extractor()
-    model = ASTForAudioClassification.from_pretrained(audio_events.MODEL_ID)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = model.to(device).eval()
-    lab = {v: k for k, v in model.config.id2label.items()}
-    with torch.inference_mode():
-        p = torch.sigmoid(model(ext(samples, sampling_rate=SR, return_tensors="pt")["input_values"].to(device)).logits).cpu().numpy()
-    del model
-    return float(p[:, lab["Speech"]].mean()), float(p[:, lab["Music"]].mean())
+    try:
+        session = ev._session()
+        full = {k: [c for c in v if c.size >= SR] for k, v in samples.items()}
+        out = {}
+        for k, v in full.items():
+            if v:
+                p = np.concatenate([ev.classify(session, [c]) for c in v])
+                out[k] = float(p[:, ev.SPEECH].mean() - p[:, ev.MUSIC].mean())
+        return out
+    except Exception as exc:
+        print(f"Tonspuren ohne Audio-Modell verglichen ({type(exc).__name__}: {exc})")
+        return {}
 
 
 def suggest(video: str | Path, tracks: list[dict] | None = None, duration: float | None = None) -> dict:
@@ -121,12 +119,10 @@ def suggest(video: str | Path, tracks: list[dict] | None = None, duration: float
 
     # Mikrofon: viel Sprache, wenig Musik (Audio-Modell); sonst: viel Stille zwischen Sätzen
     candidates = [k for k in keys if k != mix_track] or keys
-    scores = {}
-    for k in candidates:
-        sm = _speech_music([c for c in clips[k] if c.size])
-        if sm:
-            scores[k] = sm[0] - sm[1]
-        else:
+    scores = _speech_music({k: clips[k] for k in candidates})
+    if len(scores) < len(candidates):
+        scores = {}
+        for k in candidates:
             e = env[k]
             scores[k] = float(np.mean(e < 0.1 * np.median(e[e > 0]) if np.any(e > 0) else 0))
     mic = max(scores, key=scores.get) if scores else None

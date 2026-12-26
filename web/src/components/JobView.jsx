@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Download, FileText, Palette, PanelsTopLeft, Play, RefreshCw, RotateCcw, Sparkles, Trash2, Wand2 } from "lucide-react";
+import { ask } from "../ask.js";
 import { STILE } from "../umfang.js";
 import StyleSwitch, { useStyles, styleLabel } from "./StyleSwitch.jsx";
 import { api, jobDownload, sourceUrl } from "../api.js";
@@ -47,8 +48,8 @@ export default function JobView({ jobId, onChange }) {
     return () => clearInterval(t);
   }, [load, running]);
 
-  const act = async (fn, { confirm: confirmText, ok } = {}) => {
-    if (confirmText && !window.confirm(confirmText)) return;
+  const act = async (fn, { confirm: frage, ok } = {}) => {
+    if (frage && !(await ask(frage))) return;
     try {
       await fn();
       if (ok) toast(ok);
@@ -89,11 +90,11 @@ export default function JobView({ jobId, onChange }) {
           { label: "Originalvideo ansehen", icon: Play, href: sourceUrl(job.id), external: true },
           canAct && !picking && unfinished.length > 0 && { label: unfinished.length === 1 ? "Clip automatisch fertigstellen" : `${unfinished.length} Clips automatisch fertigstellen`, icon: Sparkles, onClick: () => act(() => api.automate(job.id, unfinished), { ok: "Auto-Modus läuft" }) },
           canAct && changed.length > 0 && { label: changed.length === 1 ? "Geänderten Clip neu rendern" : `${changed.length} geänderte Clips neu rendern`, icon: RefreshCw, onClick: () => act(() => api.render(job.id, changed), { ok: "Rendern gestartet" }) },
-          canAct && job.status !== "unbekannt" && { label: "Neue Vorschläge holen", icon: Wand2, onClick: () => act(() => api.resuggest(job.id), { confirm: "Alle bisherigen Clips verwerfen und die KI neue Vorschläge machen lassen?", ok: "Neue Vorschläge werden erstellt" }) },
+          canAct && job.status !== "unbekannt" && { label: "Neue Vorschläge holen", icon: Wand2, onClick: () => act(() => api.resuggest(job.id), { confirm: { title: "Neue Vorschläge holen?", text: "Alle bisherigen Clips dieses Videos werden gelöscht, auch fertig gerenderte. Danach sucht die KI von vorn.", ok: "Neue Vorschläge holen", danger: true }, ok: "Neue Vorschläge werden erstellt" }) },
           (STILE || !["", "keiner", "standard"].includes(job.style_id || "")) && { label: `Stil: ${styleLabel(job.style_id, styleData, "shorts")}`, icon: Palette, disabled: running && job.status !== "wartet", onClick: () => setStyleOpen(true) },
           { label: showLog ? "Protokoll ausblenden" : "Protokoll", icon: FileText, onClick: () => setShowLog(!showLog) },
           { label: "Video und Clips löschen", icon: Trash2, danger: true, disabled: running && job.queue_position === 0,
-            onClick: () => act(async () => { await api.deleteJob(job.id); go("/videos"); }, { confirm: `„${job.name}“ mit allen gerenderten Clips löschen? Das Originalvideo bleibt erhalten.`, ok: "Gelöscht" }) },
+            onClick: () => act(async () => { await api.deleteJob(job.id); go("/videos"); }, { confirm: { title: "Video und Clips löschen?", text: `„${job.name}“ wird mit allen gerenderten Clips gelöscht. Das Originalvideo bleibt erhalten.`, ok: "Löschen", danger: true }, ok: "Gelöscht" }) },
         ]} />
         {finished > 0 && <a className="btn" href={jobDownload(job.id)} title="Alle fertigen Shorts als ZIP-Datei"><Download size={16} />{finished === 1 ? "Short herunterladen" : `Alle ${finished} herunterladen`}</a>}
         {failed ? <button className="btn primary" onClick={() => act(() => api.restart(job.id), { ok: "Geht weiter" })}><RotateCcw size={16} />Fortsetzen</button>

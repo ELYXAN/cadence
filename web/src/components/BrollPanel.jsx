@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Crop, ExternalLink, Film, FolderOpen, ImagePlus, Loader2, Search, Sparkles, Trash2, Volume2, VolumeX, X } from "lucide-react";
 import { api, mediaUrl } from "../api.js";
+import { klangUrl } from "../bildAnim.js";
 import { outTime } from "../timeline.js";
 import { toast } from "../toast.js";
 import BrollYouTube from "./BrollYouTube.jsx";
@@ -14,6 +15,8 @@ import { Block } from "./Panel.jsx";
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const fname = (p) => (p || "").split(/[\\/]/).pop();
 const isImage = (p) => /\.(png|jpe?g|webp)$/i.test(p || "");
+/** Klang kurz vorspielen, so laut wie in der Vorschau. */
+const listen = (klang, volume) => { const a = new Audio(klangUrl(klang)); a.volume = volume; a.play().catch(() => {}); };
 const PRESETS = [
   ["Vollbild", [0, 0, 1, 1], "cover"],
   ["Obere Hälfte", [0, 0, 1, 0.5], "cover"],
@@ -29,7 +32,7 @@ const fitBox = ([, y, , h], ratio) => {
   return [(1 - nw) / 2, ny, nw, nh].map((v) => Math.round(v * 10000) / 10000);
 };
 
-export default function BrollPanel({ job, clip, pieces, locked, onSaved, saveItems, sel, setSel }) {
+export default function BrollPanel({ job, clip, pieces, locked, onSaved, saveItems, fillImage, sel, setSel }) {
   const [items, setItems] = useState(clip.broll || []);
   const [open, setOpenId] = useState(sel?.kind === "broll" ? sel.id : null);
   const setOpen = (id) => { setOpenId(id); setSel(id ? { kind: "broll", id } : null); };
@@ -43,11 +46,24 @@ export default function BrollPanel({ job, clip, pieces, locked, onSaved, saveIte
     if (persist) save(next, ok);
     else setItems(next);
   };
+  const suggestImages = async () => {
+    setBusy("bilder");
+    try {
+      const c = await api.suggestImages(job.id, clip.id);
+      const n = (c.broll || []).filter((b) => b.platzhalter && !b.file).length;
+      toast(n ? `${n} Platzhalter gesetzt. Klick darauf, um ein Bild einzufügen.` : "In diesem Clip wird nichts genannt, wozu ein Bild passt.");
+      onSaved();
+    } catch (e) {
+      toast(e.message, "bad");
+    } finally {
+      setBusy(false);
+    }
+  };
   const suggest = async () => {
-    setBusy(true);
+    setBusy("gameplay");
     try {
       const c = await api.suggestBroll(job.id, clip.id);
-      const n = (c.broll || []).filter((b) => b.status !== "aktiv" && !b.file).length;
+      const n = (c.broll || []).filter((b) => b.status !== "aktiv" && !b.file && !b.platzhalter).length;
       toast(n ? `${n} ${n === 1 ? "Stelle" : "Stellen"} für Gameplay gefunden. Such dir dazu ein Video aus.` : "Keine Stelle gefunden, an der Gameplay helfen würde.");
       onSaved();
     } catch (e) {
@@ -58,13 +74,18 @@ export default function BrollPanel({ job, clip, pieces, locked, onSaved, saveIte
   };
 
   return (
-    <Block title="Bild und Footage" action={<button className="btn sm ghost" disabled={busy || locked} onClick={suggest} title="Die KI liest den ganzen Short und sucht Stellen, an denen eine Gameplay-Szene das Gesagte zeigt">
-      {busy ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}{busy ? "KI sucht …" : "Gameplay vorschlagen"}</button>}>
+    <Block title="Bild und Footage">
+      <div className="broll-ki">
+        <button className="btn sm" disabled={!!busy || locked} onClick={suggestImages} title="Die KI setzt Platzhalter, wo ein Spiel oder etwas anderes Zeigbares genannt wird. Leere erscheinen nicht im fertigen Video.">
+          {busy === "bilder" ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}{busy === "bilder" ? "KI sucht …" : "Bildplätze setzen"}</button>
+        <button className="btn sm" disabled={!!busy || locked} onClick={suggest} title="Die KI liest den ganzen Short und sucht Stellen, an denen eine Gameplay-Szene das Gesagte zeigt">
+          {busy === "gameplay" ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}{busy === "gameplay" ? "KI sucht …" : "Gameplay vorschlagen"}</button>
+      </div>
       {items.length === 0 && <p className="muted small">Füg sie unten über der Zeitleiste ein oder zieh ein Bild direkt ins Video.</p>}
       <div className="broll-list">
         {items.map((b) => (
           <BrollItem key={b.id} b={b} open={open === b.id} onToggle={() => setOpen(open === b.id ? null : b.id)}
-            t0={outTime(b, pieces)}
+            t0={outTime(b, pieces)} fill={(file) => fillImage(b.id, file)}
             onPatch={(p, persist, ok) => patch(b.id, p, persist, ok)} onSave={() => save(items)}
             onDelete={() => save(items.filter((x) => x.id !== b.id), "Einblendung entfernt")} />
         ))}
@@ -73,7 +94,7 @@ export default function BrollPanel({ job, clip, pieces, locked, onSaved, saveIte
   );
 }
 
-function BrollItem({ b, open, onToggle, t0, onPatch, onSave, onDelete }) {
+function BrollItem({ b, open, onToggle, t0, fill, onPatch, onSave, onDelete }) {
   const [pick, setPick] = useState(false);
   const [yt, setYt] = useState(false);
   const [info, setInfo] = useState(null);
@@ -87,7 +108,8 @@ function BrollItem({ b, open, onToggle, t0, onPatch, onSave, onDelete }) {
   const [frameT, setFrameT] = useState(b.src_start);
   useEffect(() => { const id = setTimeout(() => setFrameT(srcT), 250); return () => clearTimeout(id); }, [srcT]);
   const isSuggestion = b.status !== "aktiv";
-  const image = isImage(b.file);
+  const empty = b.platzhalter && !b.file; // Bildplatz der KI, das Bild fehlt noch
+  const image = empty || isImage(b.file);
   const thumb = !b.file ? null : image ? mediaUrl(b.file) : frameUrl(b.file, frameT);
   const swap = useRef(null);
   const [ratio, setRatio] = useState(null); // Seitenverhältnis des Materials, aus Bild oder Standbild
@@ -102,6 +124,7 @@ function BrollItem({ b, open, onToggle, t0, onPatch, onSave, onDelete }) {
   const whole = ratio && b.fit === "contain" && Math.max(b.box[2], b.box[3]) > 0.998 && JSON.stringify(fitBox(b.box, ratio)) === JSON.stringify(b.box);
   const replace = async (file) => {
     if (!file) return;
+    if (empty) { fill(file); return; }
     try {
       const { path } = await api.uploadBrollImage(file);
       onPatch({ file: path, szene: file.name.replace(/\.[^.]+$/, "") }, true, "Bild getauscht");
@@ -119,15 +142,16 @@ function BrollItem({ b, open, onToggle, t0, onPatch, onSave, onDelete }) {
   };
 
   return (
-    <div className={`broll-item ${open ? "open" : ""} ${isSuggestion ? "suggest" : ""}`}>
+    <div className={`broll-item ${open ? "open" : ""} ${isSuggestion || empty ? "suggest" : ""}`}>
       <div className="broll-row" onClick={onToggle}>
         {!image && <div className="broll-thumb">{thumb ? <img src={frameUrl(b.file, b.src_start)} alt="" /> : <Film size={16} />}</div>}
         <div className="broll-text">
           <strong className="ellipsis">{b.spiel ? `${b.spiel}${b.szene ? ` – ${b.szene}` : ""}` : b.quelle_titel || (image ? "Bild" : fname(b.file)) || "Ohne Material"}</strong>
           <span className="muted small ellipsis">
-            {t0 != null ? `bei ${fmt(t0)}` : "außerhalb des Clips"}{isSuggestion && b.anchor ? ` · „${b.anchor}“` : ""}
+            {t0 != null ? `bei ${fmt(t0)}` : "außerhalb des Clips"}{(isSuggestion || empty) && b.anchor ? ` · „${b.anchor}“` : ""}
           </span>
         </div>
+        {empty && <span className="chip-soft warn-text">Bild fehlt</span>}
         {isSuggestion && <span className="chip-soft warn-text">{b.file ? "Vorschlag" : "Wählen"}</span>}
         <button className="icon-btn sm danger" onClick={(e) => { e.stopPropagation(); onDelete(); }} title="Entfernen"><Trash2 size={13} /></button>
       </div>
@@ -139,8 +163,9 @@ function BrollItem({ b, open, onToggle, t0, onPatch, onSave, onDelete }) {
             <div className="broll-col">
               <div className="field">{!image && <span>Material</span>}
                 <div className="broll-material">
-                  {image ? <><button className="btn sm" onClick={() => swap.current.click()}><ImagePlus size={13} />Anderes Bild</button>
-                    <button className="btn sm" onClick={trim} title="Einfarbigen Rand entfernen, zum Beispiel einen Fensterrest am Screenshot"><Crop size={13} />Rand abschneiden</button>
+                  {image ? <><button className={`btn sm ${empty ? "primary" : ""}`} onClick={() => swap.current.click()}><ImagePlus size={13} />{empty ? "Bild einfügen" : "Anderes Bild"}</button>
+                    {(empty || b.suche) && <a className="btn sm" target="_blank" rel="noreferrer" href={`https://www.google.com/search?udm=2&q=${encodeURIComponent(b.suche || b.spiel)}`} title={`Bildersuche nach „${b.suche || b.spiel}“. Bild dort kopieren und hier mit Strg+V einfügen.`}><Search size={13} />Bild suchen</a>}
+                    {!empty && <button className="btn sm" onClick={trim} title="Einfarbigen Rand entfernen, zum Beispiel einen Fensterrest am Screenshot"><Crop size={13} />Rand abschneiden</button>}
                     <input ref={swap} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { replace(e.target.files[0]); e.target.value = ""; }} /></> : <>
                   <button className="btn sm" onClick={() => setPick(true)}><FolderOpen size={13} />{b.file ? "Andere Datei" : "Video von der Platte"}</button>
                   <button className="btn sm" onClick={() => setYt(true)} title="Auf YouTube suchen, Stelle wählen, nur diesen Abschnitt laden"><Search size={13} />Auf YouTube suchen</button></>}
@@ -150,7 +175,7 @@ function BrollItem({ b, open, onToggle, t0, onPatch, onSave, onDelete }) {
                     Quelle: <a href={`${b.quelle_url}&t=${Math.floor(b.quelle_start || 0)}s`} target="_blank" rel="noreferrer">{b.quelle_kanal || "YouTube"} – {b.quelle_titel} <ExternalLink size={11} className="inline-ico" /></a> ab {fmt(b.quelle_start || 0)}
                   </span>
                 ) : (
-                  b.suche && <span className="muted small">Suchbegriff: {b.suche}</span>
+                  empty ? <span className="muted small">Oder kopiertes Bild mit Strg+V einfügen. Ohne Bild erscheint der Platzhalter nicht im fertigen Video.</span> : !image && b.suche && <span className="muted small">Suchbegriff: {b.suche}</span>
                 )}
               </div>
               {b.file && !image && (
@@ -168,7 +193,26 @@ function BrollItem({ b, open, onToggle, t0, onPatch, onSave, onDelete }) {
                   <input type="range" min="0" max="1" step="0.05" value={b.volume} className="grow" onChange={(e) => onPatch({ volume: +e.target.value }, false)} onPointerUp={onSave} onKeyUp={onSave} />
                 </div>
               </label>}
-              <div className="field">
+              {image && <div className="field"><span>Bewegung</span>
+                <div className="segmented wide">
+                  {[["flug", "Einfliegen"], ["zoom", "Aufzoomen"], ["", "Ohne"]].map(([id, label]) => (
+                    <button key={id} className={(b.anim || "") === id ? "active" : ""} onClick={() => onPatch({ anim: id })}>{label}</button>
+                  ))}
+                </div>
+              </div>}
+              {image && <div className="field"><span>Klang <em>{b.woosh > 0 ? `${Math.round(b.woosh * 100)} %` : "aus"}</em></span>
+                <div className="segmented wide">
+                  {[["whoosh", "Whoosh"], ["flip", "Flip"], ["", "Ohne"]].map(([id, label]) => (
+                    <button key={label} className={(b.woosh > 0 ? b.klang || "whoosh" : "") === id ? "active" : ""} onClick={() => {
+                      onPatch(id ? { klang: id, woosh: b.woosh || 0.5 } : { woosh: 0 });
+                      if (id) listen(id, b.woosh || 0.5);
+                    }}>{label}</button>
+                  ))}
+                </div>
+                {b.woosh > 0 && <input type="range" min="0.05" max="1" step="0.05" value={b.woosh} aria-label="Lautstärke des Klangs" onChange={(e) => onPatch({ woosh: +e.target.value }, false)}
+                  onPointerUp={() => { onSave(); listen(b.klang, b.woosh); }} onKeyUp={onSave} />}
+              </div>}
+              {!empty && <div className="field">
                 <div className="broll-presets">
                   <button className={`btn sm wide ${whole ? "on" : ""}`} disabled={!ratio} title="Das ganze Bild in voller Breite zeigen, ohne etwas abzuschneiden"
                     onClick={() => onPatch({ box: fitBox(b.box, ratio), fit: "contain" })}>Einpassen</button>
@@ -176,7 +220,7 @@ function BrollItem({ b, open, onToggle, t0, onPatch, onSave, onDelete }) {
                     <button key={label} className={`btn sm ${JSON.stringify(b.box) === JSON.stringify(box) ? "on" : ""}`} onClick={() => onPatch({ box, fit })}>{label}</button>
                   ))}
                 </div>
-              </div>
+              </div>}
             </div>
           </div>
           {isSuggestion && (

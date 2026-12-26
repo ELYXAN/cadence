@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AtSign, Clapperboard, Film, Image as ImageIcon, MessageSquareText, Plus, Scissors, Subtitles, Type, ZoomIn } from "lucide-react";
+import { AtSign, Clapperboard, Film, Image as ImageIcon, ImagePlus, MessageSquareText, Plus, Scissors, Subtitles, Type, ZoomIn } from "lucide-react";
 import { cutId, dragTimes, findCut, freeLane, trimEdge } from "../timeline.js";
 import { mediaUrl } from "../api.js";
 import { frameUrl } from "./Masks.jsx";
@@ -248,8 +248,8 @@ function Timeline({ data, dur, subs, sel, locked, cb, head, zoomer }) {
           <div key={`f${n}`} className={`tl-row foot c-foot ${n === lanesN ? "free" : ""}`} style={{ height: LANE }}>
             <div className="tl-label">{n === lanesN ? <span className="muted">+ Ebene</span> : n === 0 ? <><Film size={13} /><span>Bild & Footage</span></> : <span className="muted">Ebene {n + 1}</span>}</div>
             <div className="tl-lane" style={{ width: dur * pps }}>
-              {broll.filter((b) => b.spur === n).map((b) => block({ ...b, kind: "broll" }, b.bild ? "img" : "vid", nameOf(b),
-                <span className="tl-thumb" style={{ backgroundImage: `url("${b.bild ? mediaUrl(b.file) : frameUrl(b.file, b.thumb ?? b.src_start)}")` }}>{b.bild ? <ImageIcon size={11} /> : <Film size={11} />}</span>))}
+              {broll.filter((b) => b.spur === n).map((b) => block({ ...b, kind: "broll" }, b.bild ? (b.file ? "img" : "img leer") : "vid", b.file ? nameOf(b) : `Bild fehlt: ${b.spiel || nameOf(b)}`,
+                !b.file ? <span className="tl-thumb"><ImagePlus size={11} /></span> : <span className="tl-thumb" style={{ backgroundImage: `url("${b.bild ? mediaUrl(b.file) : frameUrl(b.file, b.thumb ?? b.src_start)}")` }}>{b.bild ? <ImageIcon size={11} /> : <Film size={11} />}</span>))}
             </div>
           </div>
         ))}

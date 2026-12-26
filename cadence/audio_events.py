@@ -1,102 +1,89 @@
 """Geräuscherkennung mit einem Audio-Modell: Lachen, Jubel, Schreien.
 
-Modell: MIT Audio Spectrogram Transformer (AST), trainiert auf Googles AudioSet (527 Klassen).
-Läuft lokal auf der GPU. Das Modell (~350 MB) wird beim ersten Aufruf von Hugging Face geladen
-und danach zwischengespeichert.
+Modell: CED-small (Xiaomi), trainiert auf Googles AudioSet (527 Klassen), als ONNX-Datei mit 22 MB. Es wird beim ersten Mal von Hugging Face
+geladen und rechnet auf dem Prozessor: 15 Minuten Ton in wenigen Sekunden, ohne Grafikkarte und ohne PyTorch. onnxruntime kommt mit faster-whisper.
 
-Das Audio wird in überlappende Fenster zerlegt (4 s, alle 2 s). Pro Fenster liefert das Modell
-Wahrscheinlichkeiten für jede Klasse. Wir fassen verwandte Klassen zu Gruppen zusammen.
-
-Optional: Sind torch/transformers nicht installiert, läuft die Tonauswertung ohne diesen Teil.
+Das Audio wird in überlappende Fenster zerlegt (4 s, alle 2 s). Pro Fenster liefert das Modell Wahrscheinlichkeiten für jede Klasse.
+Verwandte Klassen sind zu Gruppen zusammengefasst.
 """
 from __future__ import annotations
 
-import warnings
+import os
+from functools import lru_cache
 
 import numpy as np
 
-MODEL_ID = "MIT/ast-finetuned-audioset-10-10-0.4593"
+MODEL = ("k2-fsa/sherpa-onnx-ced-small-audio-tagging-2024-04-19", "model.int8.onnx", "afbf166bdf847d68f2adfe0c358be20d704c2289")  # feste Fassung
 SR = 16000
 WIN = 4.0
 HOP = 2.0
-BATCH = 32
+BATCH = 16
 
-# AudioSet-Klassennamen → unsere Gruppen
+# AudioSet-Klassen (Nummern in der Ausgabe des Modells) → unsere Gruppen
 GROUPS = {
-    "Lachen": ["Laughter", "Baby laughter", "Giggle", "Snicker", "Belly laugh", "Chuckle, chortle"],
-    # Aufgeregte Laute: Bei Jubel ("Geil! Geil!") oder Frust ordnet das Modell Sprache oft als Wimmern,
-    # Klagen oder Babyschreien ein – deshalb gehören diese Klassen hier dazu.
-    "Ausruf": ["Screaming", "Shout", "Yell", "Bellow", "Battle cry", "Children shouting", "Cheering", "Whoop",
-               "Whimper", "Wail, moan", "Groan", "Crying, sobbing", "Baby cry, infant cry"],
+    # Laughter, Baby laughter, Giggle, Snicker, Belly laugh, Chuckle
+    "Lachen": [16, 17, 18, 19, 20, 21],
+    # Screaming, Shout, Yell, Bellow, Battle cry, Children shouting, Cheering, Whoop. Aufgeregte Laute („Geil! Geil!“, Frust) hält das Modell
+    # oft für Wimmern, Klagen oder Babyschreien, deshalb gehören dazu auch Whimper, Wail, Groan, Crying, Baby cry
+    "Ausruf": [14, 8, 11, 9, 12, 13, 66, 10, 24, 25, 38, 22, 23],
 }
+SPEECH, MUSIC = 0, 137
 
 
-def available() -> bool:
-    try:
-        import torch  # noqa: F401
-        import transformers  # noqa: F401
-        return True
-    except ImportError:
-        return False
+def _session(log=print):
+    """Modell öffnen, beim ersten Mal herunterladen."""
+    import onnxruntime as ort
+    from huggingface_hub import hf_hub_download, try_to_load_from_cache
+
+    repo, name, revision = MODEL
+    path = try_to_load_from_cache(repo, name, revision=revision)
+    if not isinstance(path, str):
+        log("Das Modell für Lachen und Ausrufe (22 MB) wird einmalig aus dem Internet geladen …")
+        path = hf_hub_download(repo, name, revision=revision)
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = max(1, min(8, (os.cpu_count() or 2) // 2))   # der PC soll nebenbei benutzbar bleiben
+    return ort.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
 
 
-def load_extractor():
-    """Aufbereitung des Modells. Die Warnung zu leeren Mel-Filtern gehört zu seinen festen Einstellungen (so wurde es trainiert) und ist harmlos."""
-    from transformers import ASTFeatureExtractor
+@lru_cache
+def _filters() -> tuple[np.ndarray, np.ndarray]:
+    """64 Mel-Bänder von 0 bis 8 kHz und das Hann-Fenster, so wurde das Modell trainiert."""
+    freqs = np.linspace(0, SR / 2, 257)
+    points = 700 * (10 ** (np.linspace(0, 2595 * np.log10(1 + SR / 2 / 700), 66) / 2595) - 1)
+    width, gap = np.diff(points), points[None] - freqs[:, None]
+    bank = np.maximum(0, np.minimum(-gap[:, :-2] / width[:-1], gap[:, 2:] / width[1:]))
+    return bank.astype(np.float32), np.hanning(513)[:-1].astype(np.float32)
 
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", message="At least one mel filter")
-        return ASTFeatureExtractor.from_pretrained(MODEL_ID)
+
+def features(chunk: np.ndarray) -> np.ndarray:
+    """Mel-Spektrogramm in dB, 64 × Zeit."""
+    bank, window = _filters()
+    frames = np.lib.stride_tricks.sliding_window_view(np.pad(chunk, 256, mode="reflect"), 512)[::160]
+    db = 10 * np.log10(np.maximum(np.abs(np.fft.rfft(frames * window, axis=1)) ** 2 @ bank, 1e-10))
+    return np.maximum(db, db.max() - 120).T.astype(np.float32)
 
 
-def features(chunks: list[np.ndarray], ext, device: str):
-    """Wie ext(chunks), aber alle Fenster auf einmal auf der GPU. transformers rechnet sie ohne torchaudio Bild für Bild in Python,
-    das dauerte bei 70 Minuten Video zweieinhalb Minuten."""
-    import torch
-
-    if getattr(ext, "mel_filters", None) is None or not ext.do_normalize or len({len(c) for c in chunks}) > 1 or len(chunks[0]) < 400:
-        return ext(chunks, sampling_rate=SR, return_tensors="pt")["input_values"].to(device)
-    num = dict(dtype=torch.float64, device=device)
-    x = torch.as_tensor(np.stack(chunks), **num).unfold(1, 400, 160)
-    x = x - x.mean(-1, keepdim=True)
-    x = torch.cat([x[..., :1] * (1 - 0.97), x[..., 1:] - 0.97 * x[..., :-1]], -1) * torch.as_tensor(ext.window, **num)
-    mel = (torch.fft.rfft(x, 512).abs() ** 2 @ torch.as_tensor(ext.mel_filters, **num)).clamp_min(1.192092955078125e-07).log()
-    mel = torch.nn.functional.pad(mel[:, :ext.max_length], (0, 0, 0, max(0, ext.max_length - mel.shape[1])))
-    return ((mel - ext.mean) / (ext.std * 2)).float()
+def classify(session, chunks: list[np.ndarray]) -> np.ndarray:
+    """Wahrscheinlichkeiten (Fenster × 527 Klassen) für gleich lange Ausschnitte."""
+    return session.run(None, {"feats": np.stack([features(c) for c in chunks])})[0]
 
 
 def detect(audio: np.ndarray, log=print, progress=None) -> dict:
-    """Liefert {"hop", "win", "starts": [...], "Lachen": [...], "Jubel": [...], "Schreien": [...]}."""
-    import torch
-    from transformers import ASTForAudioClassification
-
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    dtype = torch.float16 if device == "cuda" else torch.float32
-    log(f"Geräuscherkennung (Lachen, Ausrufe) mit Audio-Modell auf {device} …")
-    extractor = load_extractor()
-    model = ASTForAudioClassification.from_pretrained(MODEL_ID, torch_dtype=dtype).to(device).eval()
-
-    labels = model.config.id2label
-    idx = {g: [i for i, name in labels.items() if name in names] for g, names in GROUPS.items()}
-
+    """Liefert {"modell", "hop", "win", "starts": [...], "Lachen": [...], "Ausruf": [...]}."""
+    log("Geräuscherkennung: suche Lachen und Ausrufe …")
+    session = _session(log)
     win, hop = int(WIN * SR), int(HOP * SR)
-    starts = list(range(0, max(len(audio) - win, 0) + 1, hop)) or [0]
+    if len(audio) < win:
+        audio = np.pad(audio, (0, win - len(audio)))
+    starts = list(range(0, len(audio) - win + 1, hop))
     result = {g: [] for g in GROUPS}
-    try:
-        for b in range(0, len(starts), BATCH):
-            chunk = [audio[s:s + win] for s in starts[b:b + BATCH]]
-            feats = features(chunk, extractor, device).to(dtype)
-            with torch.inference_mode():
-                probs = torch.sigmoid(model(feats).logits.float()).cpu().numpy()
-            for g, ids in idx.items():
-                result[g].extend(probs[:, ids].max(axis=1).round(3).tolist() if ids else [0.0] * len(chunk))
-            if progress:
-                progress(min((b + BATCH) / len(starts), 1.0))
-    finally:
-        del model
-        if device == "cuda":
-            torch.cuda.empty_cache()
-    return {"hop": HOP, "win": WIN, "starts": [round(s / SR, 2) for s in starts], **result}
+    for b in range(0, len(starts), BATCH):
+        probs = classify(session, [audio[s:s + win] for s in starts[b:b + BATCH]])
+        for g, ids in GROUPS.items():
+            result[g].extend(probs[:, ids].max(axis=1).round(3).tolist())
+        if progress:
+            progress(min((b + BATCH) / len(starts), 1.0))
+    return {"modell": MODEL[0], "hop": HOP, "win": WIN, "starts": [round(s / SR, 2) for s in starts], **result}
 
 
 def segment_scores(events: dict, start: float, end: float, tail: float = 2.0) -> dict:

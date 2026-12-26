@@ -90,7 +90,7 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
                "mode": cfg.get("mode"), "s0": round(s0, 2), "s1": round(s1, 2), "y": round(y_rel, 4),
                "meta": look.socials_meta()}
 
-    entries = broll.timeline(clip.get("broll"), pmap, total, log=lambda m: None)
+    entries = broll.timeline(clip.get("broll"), pmap, total, log=lambda m: None, leer=True)
     sub = eff["subtitles"]
     sub_y = None
     if eff["mask"]:
@@ -98,7 +98,7 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
     mask = eff["mask"]
     fill, fein = fuellwoerter.cuts(clip), feinschnitt.cuts(clip)
     band = sub_y if sub_y is not None else subtitles._y_for(eff["layout"], sub.get("position", "mitte"), config.OUT_H) / config.OUT_H
-    texts = feinschnitt.texts(clip, pmap, total, caption.build(clip, eff["caption"], total), band, soc_box, render.zoom_areas(eff["layout"], mask))
+    texts = feinschnitt.texts(clip, pmap, total, caption.build(clip, eff["caption"], total), band, soc_box, render.zoom_areas(eff["layout"], mask), entries)
     main = [p for p in pieces if p["src"] == "main"]
     res = {
         "source": {"start": start, "end": end},
@@ -118,7 +118,7 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
         "caption": caption.for_preview(clip, eff["caption"], total, sub_y),
         "socials": soc,
         "progress_bar": bool(opts.get("progress_bar")),
-        "broll": [{**{k: e[k] for k in ("id", "file", "src_start", "t0", "t1", "box", "fit", "volume", "spur", "szene", "spiel", "quelle_titel")}, "bild": broll.is_image(e["file"])} for e in entries],
+        "broll": [{**{k: e[k] for k in ("id", "file", "src_start", "t0", "t1", "box", "fit", "volume", "spur", "szene", "spiel", "quelle_titel", "bild", "platzhalter", "anim", "seite", "klang", "woosh")}} for e in entries],
         "look": {
             "mask": {k: v for k, v in (mask or {}).items() if k != "dir"} if mask else None,
             "mask_dir": Path(mask["dir"]).name if mask else None,

@@ -159,6 +159,10 @@ class DownloadManager:
             item = self.items.get(did)
             return dict(item) if item else None
 
+    def running(self) -> list[dict]:
+        with self.lock:
+            return [dict(x) for x in reversed(self.items.values()) if "start" not in x and x["status"] not in ("fertig", "fehler")]
+
     def start_section(self, url: str, start: float, end: float) -> dict:
         url = _check_url(url)
         start, end = max(0.0, float(start)), float(end)

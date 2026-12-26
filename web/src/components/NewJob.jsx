@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Film, Plus, Rocket, Radio, Smartphone, UploadCloud, Link2 } from "lucide-react";
 import { api } from "../api.js";
-import { addFiles as queueFiles, addPath, isPending, remove as dropItems, useUploads } from "../uploads.js";
+import { forget, keepOptions, showing } from "../downloads.js";
+import { addFiles as queueFiles, isPending, remove as dropItems, useUploads } from "../uploads.js";
 import VideoPreview from "./VideoPreview.jsx";
 import YouTubeDownload from "./YouTubeDownload.jsx";
 import { Toggle } from "./Panel.jsx";
@@ -59,8 +60,9 @@ function ShortsForm({ config, onCreated }) {
   // Auto-Modus und Layout merkt sich der Browser für das nächste Video; ohne eigene Wahl gilt die erste Vorlage
   const [auto, setAuto] = useState(() => localStorage.getItem("cadence.auto") === "1");
   const [masks, setMasks] = useState([]);
+  const [masksReady, setMasksReady] = useState(false);
   const [maskId, setMaskId] = useState(() => localStorage.getItem("cadence.autoMaske"));
-  useEffect(() => { api.masks().then(setMasks).catch(() => {}); }, []);
+  useEffect(() => { api.masks().then(setMasks).catch(() => {}).finally(() => setMasksReady(true)); }, []);
   const mask = maskId === "" ? "" : (masks.find((m) => m.id === maskId) || masks[0])?.id || "";
   const pickAuto = (on) => { setAuto(on); localStorage.setItem("cadence.auto", on ? "1" : "0"); };
   const pickMask = (id) => { setMaskId(id); localStorage.setItem("cadence.autoMaske", id); };
@@ -99,6 +101,19 @@ function ShortsForm({ config, onCreated }) {
     return () => { window.removeEventListener("dragover", over); window.removeEventListener("dragleave", leave); window.removeEventListener("drop", done); };
   }, []);
 
+  const options = {
+    // Schritt 1: nur die besten Stellen finden. Startformat „Facecam oben, Spiel unten“; Maske, Untertitel,
+    // Schnitt und Extras stellst du danach im Clip-Studio mit Live-Vorschau ein.
+    layout: mask ? "mask" : "gaming", mask_id: mask || null, automatik: auto, freigabe: ask, min_score: minScore, whisper, auto_render: false,
+  };
+  useEffect(() => { if (masksReady) keepOptions(options); }, [masksReady, JSON.stringify(options)]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { showing(source); return () => showing(null); }, [source]);
+  useEffect(() => {
+    const on = (e) => setSource(e.detail);
+    window.addEventListener("cadence:quelle", on);
+    return () => window.removeEventListener("cadence:quelle", on);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const submit = async (paths = ready.map((i) => i.path)) => {
     setError(null);
     setBusy(true);
@@ -106,15 +121,14 @@ function ShortsForm({ config, onCreated }) {
     try {
       for (const path of paths) {
         made.push([path, await api.createJob({
-          // Schritt 1: nur die besten Stellen finden. Startformat „Facecam oben, Spiel unten“; Maske, Untertitel,
-          // Schnitt und Extras stellst du danach im Clip-Studio mit Live-Vorschau ein.
-          video: path, layout: mask ? "mask" : "gaming", mask_id: mask || null, automatik: auto, freigabe: ask, min_score: minScore, whisper, auto_render: false,
+          ...options, video: path,
           analysis_track: path !== video ? "auto" : tracks.length > 1 ? trackValue(analysisTrack) : null,
           render_track: path !== video ? "auto" : tracks.length > 1 ? trackValue(renderTrack) : null,
         })]);
       }
       dropItems(items.map((i) => i.id));
       clearSessionState("newjob:");
+      forget("youtube");
       onCreated(made.map(([, job]) => job));
     } catch (e) {
       const done = made.map(([path]) => path); // schon gestartete nicht noch einmal anlegen
@@ -138,9 +152,9 @@ function ShortsForm({ config, onCreated }) {
           <button className={source === "youtube" ? "active" : ""} onClick={() => setSource("youtube")}><Link2 size={15} />YouTube-Link</button>
         </div>
         {source === "twitch" ? (
-          <TwitchImport onDone={(path) => submit([path])} />
+          <TwitchImport />
         ) : source === "youtube" ? (
-          <><YouTubeDownload onDone={addPath} />{items.length > 0 && list}</>
+          <><YouTubeDownload />{items.length > 0 && list}</>
         ) : (
           <>
             <input ref={fileInput} type="file" accept="video/*,.mkv,.flv,.ts,.m4v,.avi" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />

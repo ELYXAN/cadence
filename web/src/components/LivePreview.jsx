@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Check, Film, ImagePlus, Loader2, Minus, Pause, Play, Plus, Redo2, Scissors, SkipBack, StepBack, StepForward, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn } from "lucide-react";
 import { api } from "../api.js";
 import { mix, place, state } from "../subMotion.js";
+import { drawBild, whooshes } from "../bildAnim.js";
 import { applyChange, cutId, findCut, subBlocks } from "../timeline.js";
 import SchnittLupe from "./SchnittLupe.jsx";
 import { Box, cropColor, snapper } from "./Masks.jsx";
@@ -204,7 +205,7 @@ function drawOverlay(ctx, x, time, { rein, raus, zaehlen }, imgs) {
 
 /** `dock`: Element unter der Vorschau, in dem Bedienleiste und Zeitleiste liegen. `sel`: gewähltes Element {kind, id}.
  *  `onChange(change)`: Ergebnis eines Ziehens (siehe timeline.js applyChange, dazu kind "box"). `timeRef.current` = aktuelle Zeit. */
-export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialTime = 0, timeRef, dock, sel, setSel, locked, busy, clip, onCut, onSplit, onTrim, limit, onAddText, onAddZoom, onChange, onOpen, onRemove, onAddImage, onAddFootage, onUndo, onRedo, canUndo, canRedo, onEditLine, onLine, edit, md, source, onTextFrame, children }) {
+export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialTime = 0, timeRef, dock, sel, setSel, locked, busy, clip, onCut, onSplit, onTrim, limit, onAddText, onAddZoom, onChange, onOpen, onRemove, onAddImage, onFillImage, onAddFootage, onUndo, onRedo, canUndo, canRedo, onEditLine, onLine, edit, md, source, onTextFrame, children }) {
   const canvas = useRef(null);
   const videos = useRef([]);
   const frame = useRef(null); // letztes fertig geladenes Quellbild
@@ -336,6 +337,22 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
     if (phase === "end") { s.scrub = null; seek(s.t); if (s.resume) play(); s.resume = false; }
   };
 
+  // Whooshs der Bilder während der Wiedergabe (im fertigen Short mischt sie cadence/bildanim.py dazu)
+  const woosh = useMemo(() => whooshes(view?.broll), [view?.broll]);
+  const sounds = useRef({});
+  useEffect(() => { woosh.forEach(({ url }) => { sounds.current[url] ||= Object.assign(new Audio(url), { preload: "auto" }); }); }, [woosh]);
+  const lastT = useRef(0);
+  const ring = (now) => {
+    const from = lastT.current;
+    lastT.current = now;
+    if (!st.current.playing || muted || now <= from || now - from > 0.3) return;
+    for (const x of woosh) if (x.at > from - 0.001 && x.at <= now) {
+      const a = sounds.current[x.url].cloneNode();
+      a.volume = Math.min(1, x.volume);
+      a.play().catch(() => {});
+    }
+  };
+
   // Wiedergabe + Zeichnen
   useEffect(() => {
     let raf, lastUi = 0;
@@ -396,6 +413,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
             }
           }
           s.t = Math.min(time, total);
+          ring(s.t);
           if (s.t >= total && !(data?.outro > 0)) { pause(); s.t = dur; }
         } else {
           s.t = total + (now - s.outroAt) / 1000;
@@ -498,6 +516,10 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
           if (!el.paused) el.pause();
           if (time < b.t0 && !el.seeking && el.readyState >= 1 && Math.abs(el.currentTime - b.src_start) > 0.04) el.currentTime = b.src_start; // bereitstellen
         }
+      }
+      if (b.bild && (b.anim || !b.file)) {
+        if (inside && (!b.file || el?.naturalWidth)) drawBild(ctx, b, b.file ? el : null, time, W, H, K, !s.playing && ((sel?.kind === "broll" && sel.id === b.id) || !b.file));
+        continue;
       }
       const [ew, eh] = b.bild ? [el?.naturalWidth, el?.naturalHeight] : [el?.videoWidth, el?.videoHeight];
       if (!inside || !ew || (!b.bild && el.readyState < 2)) continue;
@@ -612,11 +634,32 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
       setOver(false);
       if (!e.dataTransfer.files.length) return;
       e.preventDefault();
+      const r = canvas.current.getBoundingClientRect(), px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
+      const hit = emptyAt(st.current.t).find(({ box: [x, y, w, h] }) => px >= x && px <= x + w && py >= y && py <= y + h);
+      if (hit) return onFillImage(hit.id, e.dataTransfer.files[0]);
       const lane = e.target.closest?.(".tl")?.querySelector(".tl-lane")?.getBoundingClientRect();
+      const at = lane && Math.max(0, Math.min(1, (e.clientX - lane.left) / lane.width)) * dur;
+      const free = lane && e.target.closest(".tl-row.foot") && emptyAt(at)[0];
+      if (free) return onFillImage(free.id, e.dataTransfer.files[0]);
       onAddImage(e.dataTransfer.files[0], lane ? Math.max(0, Math.min(1, (e.clientX - lane.left) / lane.width)) * dur : st.current.t);
     },
   };
-  const imageInput = useRef(null);
+  const imageInput = useRef(null), fillInput = useRef(null);
+  const emptyAt = (now) => (view?.broll || []).filter((b) => !b.file && now >= b.t0 && now < b.t1).reverse();
+  const places = !playing && !line && !locked && edit !== "mask" ? emptyAt(t) : [];
+  // Kopiertes Bild mit Strg+V: in den gewählten oder gerade sichtbaren Platzhalter, sonst als neue Einblendung
+  useEffect(() => {
+    const onPaste = (e) => {
+      const file = [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith("image/")), el = document.activeElement;
+      if (!file || locked || !onAddImage || el?.tagName === "TEXTAREA" || document.querySelector(".modal-backdrop")) return;
+      e.preventDefault();
+      pause();
+      const free = view?.broll.find((b) => !b.file && sel?.kind === "broll" && sel.id === b.id) || emptyAt(st.current.t)[0];
+      if (free) onFillImage(free.id, file); else onAddImage(file, st.current.t);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  });
   useEffect(() => {
     const onKey = (e) => {
       const el = document.activeElement;
@@ -701,7 +744,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
             e.currentTarget.title = on ? "Klicken, um den Untertitel zu ändern" : item ? "Klicken, um es zu verschieben" : "";
           }} />
         {!playing && !line && !locked && edit !== "mask" && chosen && t >= chosen.t0 && t < chosen.t1 && (
-          <Box box={tight(chosen)} container={stage} color={chosen.bild ? "#34d399" : "#60a5fa"} selected label={chosen.bild ? "Bild" : "Footage"} aspect={W / H} keep onSelect={() => { lastBox.current = null; }}
+          <Box box={tight(chosen)} container={stage} color={chosen.bild ? "#34d399" : "#60a5fa"} selected label={chosen.bild ? (chosen.file ? "Bild" : "Platzhalter") : "Footage"} aspect={W / H} keep onSelect={() => { lastBox.current = null; }}
             snap={snapper({ x: [0, 0.5, 1], y: [0, 1 / 3, 0.5, 2 / 3, 1] })}
             onChange={(box, mode) => {
               // Seitengriffe füllen den Rahmen (Überstehendes wird abgeschnitten), Ecken und Verschieben lassen das Bild, wie es ist
@@ -710,6 +753,11 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
             }}
             onEnd={() => { setLive(null); if (lastBox.current) onChange?.({ kind: "box", id: chosen.id, ...lastBox.current }); }} />
         )}
+        {places.map((b) => (
+          <button key={b.id} className="lp-fill" style={{ left: `${(b.box[0] + b.box[2] / 2) * 100}%`, top: `${(b.box[1] + b.box[3] * 0.64) * 100}%` }}
+            title="Bild auswählen, hierher ziehen oder kopieren und mit Strg+V einfügen" onClick={() => { fillInput.current.dataset.id = b.id; fillInput.current.click(); }}><ImagePlus size={14} />Bild einfügen</button>
+        ))}
+        <input ref={fillInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { if (e.target.files[0]) onFillImage?.(e.target.dataset.id, e.target.files[0]); e.target.value = ""; }} />
         {!playing && !line && edit === "mask" && mask && [...mask.layers].sort((a, b) => b.dst[2] * b.dst[3] - a.dst[2] * a.dst[3]).map((l) => (
           <Box key={l.id} box={l.dst} container={stage} color={l.type === "image" ? "#fafafa" : cropColor(mask, l)} dashed={l.type === "image"}
             label={l.name || (l.type === "image" ? "Bild" : "Ausschnitt")} selected={md.sel === l.id} onSelect={() => { md.setSel(l.id); md.grab(); }}
@@ -741,12 +789,12 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
         })()}
         {line && <LineEditor line={line} all={data.words} onLine={onLine} y={look.subtitles?.y ?? 0.7} onClose={() => setLine(null)} onSave={onEditLine} />}
         {!ready && <div className="lp-wait">Video lädt …</div>}
-        {!playing && ready && !line && !sel && edit !== "mask" && <span className="lp-bigplay"><Play size={26} fill="currentColor" /></span>}
+        {!playing && ready && !line && !sel && !places.length && edit !== "mask" && <span className="lp-bigplay"><Play size={26} fill="currentColor" /></span>}
         {Array.from({ length: SLOTS }, (_, i) => (
           <video key={i} ref={(el) => { if (el) videos.current[i] = el; }} src={sourceUrl} preload="auto" playsInline className="lp-src" tabIndex={-1} aria-hidden="true" muted={i > 0}
             onLoadedData={() => { if (i === 0) setReady(true); if (i === 0 || i === st.current.idx % SLOTS) seek(st.current.t); else preloadNext(); }} />
         ))}
-        {[...(data?.broll || [])].sort((a, b) => (a.id < b.id ? -1 : 1)).map((b) => (b.bild ? <img key={b.id} ref={(el) => { brollRefs.current[b.id] = el; }} src={mediaUrl(b.file)} alt="" hidden /> :
+        {[...(data?.broll || [])].filter((b) => b.file).sort((a, b) => (a.id < b.id ? -1 : 1)).map((b) => (b.bild ? <img key={b.id} ref={(el) => { brollRefs.current[b.id] = el; }} src={mediaUrl(b.file)} alt="" hidden /> :
           <video key={b.id} ref={(el) => { brollRefs.current[b.id] = el; if (el) { el.volume = Math.min(1, b.volume * 2); el.muted = muted || b.volume <= 0; } }}
             src={mediaUrl(b.file)} preload="auto" playsInline className="lp-src" tabIndex={-1} aria-hidden="true" />
         ))}

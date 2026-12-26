@@ -87,6 +87,29 @@ function useClipFields(job, clip, onSaved) {
   return { draft, edit, save, saveField, saveState, setSaveState, flash };
 }
 
+const TAGS_MAX = 500, TAGS_FULL = 480; // wie cadence/tags.py
+
+/** YouTube-Tags: Zeichen, wie YouTube sie zählt (Kommas und Anführungszeichen um Wortgruppen), und Auffüllen durch die KI. */
+function useTags(job, clip, f, reload) {
+  const [busy, setBusy] = useState(false);
+  const [fixed, setFixed] = useState([]);
+  const running = useRef(false);
+  useEffect(() => { api.accounts().then((a) => setFixed(a.settings.texte.tags.split(","))).catch(() => {}); }, []);
+  const all = [...new Map([...fixed, ...f.draft.tags.split(",")].map((t) => t.replace(/#/g, "").trim()).filter(Boolean).map((t) => [t.toLowerCase(), t])).values()];
+  const used = all.reduce((n, t) => n + t.length + (t.includes(" ") ? 2 : 0), Math.max(0, all.length - 1));
+  const fill = async (fresh = false) => {
+    if (running.current || (!fresh && used >= TAGS_FULL)) return;
+    running.current = true;
+    setBusy(true);
+    try {
+      await f.saveField("tags");
+      await api.suggestTags(job.id, clip.id, fresh);
+      await reload();
+    } catch (e) { toast(e.message, "bad"); } finally { running.current = false; setBusy(false); }
+  };
+  return { busy, used, full: used >= TAGS_FULL, fill };
+}
+
 export default function ClipStudio({ jobId, clipId, query, onChange }) {
   const [job, setJob] = useState(null);
   const [posts, setPosts] = useState([]);
@@ -128,6 +151,7 @@ export default function ClipStudio({ jobId, clipId, query, onChange }) {
 
 function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }) {
   const f = useClipFields(job, clip, reload);
+  const tags = useTags(job, clip, f, reload);
   const [pv, setPv] = useState(null);
   const [pvError, setPvError] = useState(null);
   const [pvBusy, setPvBusy] = useState(false);
@@ -364,6 +388,22 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
       return toast(e.message, "bad");
     }
   };
+  /** Bild in einen Platzhalter der KI: Zeit, Bewegung und Whoosh bleiben, das Feld passt sich dem Seitenverhältnis an. */
+  const fillImage = async (id, file) => {
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return toast("Hier gehen PNG, JPG und WebP.", "bad");
+    try {
+      const [{ path }, im] = await Promise.all([api.uploadBrollImage(file), createImageBitmap(file)]);
+      const fit = ([x, y, w, h]) => {
+        let nh = h, nw = (h * 1920 * im.width) / im.height / 1080;
+        if (nw > 0.88) { nh *= 0.88 / nw; nw = 0.88; }
+        return [Math.min(1 - nw, Math.max(0, x + w / 2 - nw / 2)), y + (h - nh) / 2, nw, nh].map((v) => Math.round(v * 10000) / 10000);
+      };
+      setSel({ kind: "broll", id });
+      return saveBroll(brollRef.current.map((b) => (b.id === id ? { ...b, file: path, status: "aktiv", box: fit(b.box) } : b)), "Bild eingesetzt");
+    } catch (e) {
+      return toast(e.message, "bad");
+    }
+  };
   const addFootage = (t = timeRef.current) => {
     const item = newItem(t);
     setSel({ kind: "broll", id: item.id });
@@ -517,7 +557,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
                 edit={running ? null : step === "layout" ? "mask" : step === "untertitel" || step === "caption" ? "text" : null}
                 md={md} source={source} onTextFrame={(part, patch) => saveLook(part === "caption" ? capScope : subScope, part, patch)}
                 dock={dock} sel={sel} setSel={setSel} locked={running} busy={pvBusy} initialTime={timeRef.current} timeRef={timeRef}
-                onChange={applyTimeline} onOpen={openElement} onRemove={removeElement} onAddText={(t) => addFein("text", t)} onAddZoom={(t) => addFein("zoom", t)} onAddImage={addImage} onAddFootage={addFootage}
+                onChange={applyTimeline} onOpen={openElement} onRemove={removeElement} onAddText={(t) => addFein("text", t)} onAddZoom={(t) => addFein("zoom", t)} onAddImage={addImage} onFillImage={fillImage} onAddFootage={addFootage}
                 onUndo={() => timeTravel("undo", "redo")} onRedo={() => timeTravel("redo", "undo")}
                 canUndo={hist.current.undo.length > 0} canRedo={hist.current.redo.length > 0} />
             ) : !pvError && (
@@ -564,7 +604,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
 
             {step === "extras" && pv && (
               <>
-                <BrollPanel job={job} clip={clip} pieces={pv.pieces} locked={running} onSaved={reload} saveItems={saveBroll} sel={sel} setSel={setSel} />
+                <BrollPanel job={job} clip={clip} pieces={pv.pieces} locked={running} onSaved={reload} saveItems={saveBroll} fillImage={fillImage} sel={sel} setSel={setSel} />
                 <Extras pv={pv} saveLook={saveLook} scope={optScope} setScope={setOptScope} refresh={() => setRev((n) => n + 1)} />
               </>
             )}
@@ -574,13 +614,16 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
                 <Block>
                   <label className="field"><span>Titel</span>
                     <input className="title-field" maxLength={100} value={f.draft.title} onChange={(e) => f.edit("title", e.target.value)} onBlur={() => f.saveField("title")} /></label>
-                  <Ideas job={job} clip={clip} kind="titel" current={f.draft.title} before={() => f.saveField("title")} reload={reload} onPick={(v) => f.save({ title: v.replaceAll("*", "") })} />
+                  <Ideas job={job} clip={clip} kind="titel" current={f.draft.title} before={() => f.saveField("title")} also={() => tags.fill()} reload={reload} onPick={(v) => f.save({ title: v.replaceAll("*", "") })} />
                   <label className="field"><span>Beschreibung</span>
                     <textarea rows={5} value={f.draft.description} onChange={(e) => f.edit("description", e.target.value)} onBlur={() => f.saveField("description")} /></label>
                   <label className="field"><span>Hashtags <em>– die ersten drei werden gepostet</em></span>
                     <input value={f.draft.hashtags} onChange={(e) => f.edit("hashtags", e.target.value)} onBlur={() => f.saveField("hashtags")} placeholder="#tag #tag" /></label>
-                  <label className="field"><span>YouTube-Tags <em>– Suchbegriffe, mit Komma getrennt</em></span>
-                    <textarea rows={3} value={f.draft.tags} onChange={(e) => f.edit("tags", e.target.value)} onBlur={() => f.saveField("tags")} placeholder="Platintrophäe, PlayStation, …" /></label>
+                  <label className="field"><span>YouTube-Tags <em>– {tags.used} von {TAGS_MAX} Zeichen</em></span>
+                    <textarea rows={9} value={f.draft.tags} onChange={(e) => f.edit("tags", e.target.value)} onBlur={() => f.saveField("tags")} placeholder="Platintrophäe, PlayStation, …" /></label>
+                  <button className="btn sm self-start" disabled={tags.busy} onClick={() => tags.fill(tags.full)}>
+                    {tags.busy ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}{tags.busy ? "KI sucht Tags …" : tags.full ? "Neue Tags" : "Mit KI auffüllen"}
+                  </button>
                 </Block>
                 <Block title="So wird es gepostet"><PostTexte job={job} clip={clip} /></Block>
                 <Endkontrolle job={job} clip={clip} locked={running} goto={openStep} reload={reload} />

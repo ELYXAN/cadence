@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { Check, Scissors } from "lucide-react";
+import { ask } from "../ask.js";
 import { sourceUrl } from "../api.js";
 import { frameUrl } from "./Masks.jsx";
+import { EnergyMeter } from "./Status.jsx";
 
 const at = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
@@ -34,7 +36,7 @@ export default function ClipPick({ job, clips, onDone }) {
             </div>
             <div className="pick-text">
               <strong>{c.title}</strong>
-              <div className="pick-facts"><b>Wertung {c.score}</b><span>{Math.round(c.end - c.start)} s</span><span>ab {at(c.start)}</span></div>
+              <div className="pick-facts"><b>Wertung {c.score}</b><span>{Math.round(c.end - c.start)} s</span><span>ab {at(c.start)}</span><EnergyMeter value={c.energie} text /></div>
               {c.reason && <p>{c.reason}</p>}
               <button className={`btn sm ${on ? "approve" : ""}`} aria-pressed={on} onClick={() => toggle(c.id)}>{on ? <><Check size={14} />Wird geschnitten</> : <><Scissors size={14} />Auswählen</>}</button>
             </div>
@@ -43,7 +45,7 @@ export default function ClipPick({ job, clips, onDone }) {
       })}
       <div className="pick-foot">
         <span className="muted small">Nicht Ausgewähltes landet unter „Verworfen“ und lässt sich zurückholen.</span>
-        <button className="btn" disabled={busy} onClick={() => window.confirm("Alle Stellen verwerfen?") && send([])}>Keine davon</button>
+        <button className="btn" disabled={busy} onClick={async () => { if (await ask({ title: "Alle Stellen verwerfen?", text: "Du findest sie danach unter „Verworfen“ und kannst sie zurückholen.", ok: "Alle verwerfen", danger: true })) send([]); }}>Keine davon</button>
         <button className="btn primary" disabled={!ids.length || busy} onClick={() => send(ids)}><Scissors size={15} />{ids.length > 1 ? `${ids.length} Shorts schneiden` : "Short schneiden"}</button>
       </div>
     </section>

@@ -1,7 +1,7 @@
 """Findet die besten Stellen für Shorts im Transkript und schreibt Titel/Texte dazu."""
 from __future__ import annotations
 
-from . import audio_features, caption, config, llm, styles
+from . import audio_features, caption, config, llm, styles, tags
 from .transcribe import all_words
 
 CLIP_SCHEMA = {
@@ -25,7 +25,7 @@ CLIP_SCHEMA = {
                     "reason": {"type": "string", "description": "Warum diese Stelle funktioniert"},
                     "description": {"type": "string", "description": "Beschreibung unter dem Short, 1-3 Sätze: worum es genau in dieser Stelle geht, gern mit einer Frage an die Zuschauer. Keine Links, Kanalnamen oder Hashtags, die kommen automatisch dazu"},
                     "hashtags": {"type": "array", "items": {"type": "string"}, "description": "Genau 3, das wichtigste zuerst: das Spiel oder Thema dieser Stelle, nichts Allgemeines wie #gaming oder #fyp"},
-                    "tags": {"type": "array", "items": {"type": "string"}, "description": "10-15 Suchbegriffe für das Tag-Feld von YouTube, ohne #: Spielname, Reihe, Konsole, Thema, übliche Schreibweisen, auch kurze Wortgruppen. Zusammen höchstens 350 Zeichen"},
+                    "tags": {"type": "array", "items": {"type": "string"}, "description": "30-40 Suchbegriffe für das Tag-Feld von YouTube, ohne #, die wichtigsten zuerst: Spielname, Reihe, Konsole, Thema, übliche Schreibweisen und Abkürzungen, passende kurze Wortgruppen. Zusammen etwa 500 Zeichen, nichts, was nicht zur Stelle passt"},
                     "hook_text": {"type": "string", "description": "Caption: großer Aufhänger-Text im Bild ab dem ersten Frame, 4-10 Wörter, Ragebait-Potenzial, durch den Clip gedeckt, 1-2 Schlüsselwörter mit *Sternchen*"},
                     "teaser_start": {"type": "number", "description": "Bait-Hook: Start einer provokanten/kontroversen gesprochenen Aussage (ganzer Satz, 1,5-6 s, im Clip oder thematisch passend aus dem restlichen Video), die VOR dem Clip gezeigt wird; -1 wenn keine passt"},
                     "teaser_end": {"type": "number", "description": "Ende des Teasers; -1 wenn keiner"},
@@ -112,12 +112,12 @@ FOCUS = {
 
 
 def format_transcript(transcript: dict, audio: dict | None = None) -> str:
-    tags = {}
+    laut = {}
     if audio:
-        tags = {round(f["start"], 2): f["tags"] for f in audio.get("segments", []) if f["tags"]}
+        laut = {round(f["start"], 2): f["tags"] for f in audio.get("segments", []) if f["tags"]}
     lines = []
     for s in transcript["segments"]:
-        t = tags.get(round(s["start"], 2))
+        t = laut.get(round(s["start"], 2))
         mark = f" {{{', '.join(t)}}}" if t else ""
         lines.append(f"[{s['start']:.1f}-{s['end']:.1f}]{mark} {s['text']}")
     return "\n".join(lines)
@@ -162,11 +162,33 @@ Aus einem {minutes:.0f}-minütigen Video wurden abschnittsweise Kandidaten für 
 - Maßstab ist alles, was Zuschauer in ihrem Feed sehen, nicht die anderen Kandidaten hier.
 - Lies den Text so, als kennst du weder Kanal noch Video. Titel und Hook können mehr versprechen, als der Text hält.
 - Haben mehrere Kandidaten fast denselben Inhalt: beim besten doppelt=false, bei den anderen doppelt=true.
-{style_rules}
+{ton_rules}{style_rules}
 Kandidaten:
 {candidates}
 
 Gib für jeden Kandidaten id, score und doppelt zurück."""
+
+
+RATE_TON = """- Der Ton zählt mit. Im Text stehen Markierungen aus der Tonspur vor der Stelle, an der es passiert: {{Lachen}}, {{Ausruf}} (Jubel, Schreien, Frust),
+  {{laut}}, {{sehr laut}}, {{schnell}}. „Ton“ fasst sie zusammen, Energie geht von 0 bis 100.
+  Echte Reaktionen sieht man dem Text oft nicht an: Lachen direkt nach einer Pointe oder ein Ausbruch an der entscheidenden Stelle belegt, dass der Moment
+  wirkt, und hebt die Wertung um etwa 5 bis 15 Punkte. Voraussetzung ist, dass Zuschauer verstehen, worüber gelacht oder gerufen wird.
+  Höflichkeitslachen, bloße Lautstärke oder schnelles Reden allein bringen nichts. 
+  Kein Lachen und keine Markierung ist kein Mangel: Eine ruhige Stelle mit starker Aussage bekommt genau die Wertung, die sie nach dem Text verdient.
+"""
+
+
+def _marked_text(transcript: dict, audio: dict | None, start: float, end: float, limit: int = 200) -> str:
+    """Gesprochener Text eines Kandidaten, mit Markierungen der Tonanalyse vor dem jeweiligen Satz."""
+    tags = {round(f["start"], 2): f["tags"] for f in (audio or {}).get("segments", []) if f["tags"]}
+    out, count = [], 0
+    for s in transcript["segments"]:
+        ws = [w["word"].strip() for w in s["words"] if start <= w["start"] <= end][:limit - count]
+        if ws:
+            t = tags.get(round(s["start"], 2))
+            out.append((f"{{{', '.join(t)}}} " if t else "") + " ".join(ws))
+            count += len(ws)
+    return " ".join(out)
 
 
 def _slice(transcript: dict, audio: dict | None, a: float, b: float) -> tuple[dict, dict | None]:
@@ -218,14 +240,15 @@ def _search_long(transcript, audio, duration, ask, backend, model, style_rules, 
             unique.append(c)
     if len(unique) < 2:
         return unique
-    words = all_words(transcript)
     lines = []
     for i, c in enumerate(unique):
-        text = " ".join(w["word"].strip() for w in words if c["start"] <= w["start"] <= c["end"])
-        lines.append(f"[{i}] Minute {float(c['start']) / 60:.1f}, {float(c['end']) - float(c['start']):.0f} s\n"
-                     f"    Titel: {c.get('title')}\n    Hook: {c.get('hook')}\n    Text: {' '.join(text.split()[:200])}")
+        a, b = float(c["start"]), float(c["end"])
+        ton = audio_features.ton_line(audio, a, b)
+        lines.append(f"[{i}] Minute {a / 60:.1f}, {b - a:.0f} s\n"
+                     f"    Titel: {c.get('title')}\n    Hook: {c.get('hook')}\n" + (f"    Ton: {ton}\n" if ton else "")
+                     + f"    Text: {_marked_text(transcript, audio, a, b)}")
     log(f"Schlussrunde: {len(unique)} Kandidaten aus dem ganzen Video werden mit demselben Maßstab bewertet …")
-    rated = llm.ask(backend, RATE_PROMPT.format(minutes=duration / 60, scale=SCALE, style_rules=style_rules,
+    rated = llm.ask(backend, RATE_PROMPT.format(minutes=duration / 60, scale=SCALE, style_rules=style_rules, ton_rules=RATE_TON.format() if audio else "",
                                                 candidates="\n".join(lines)), RATE_SCHEMA, model=model)
     by_id = {r["id"]: r for r in rated.get("bewertungen", []) if isinstance(r.get("id"), int)}
     out = []
@@ -287,6 +310,7 @@ def find_highlights(transcript: dict, backend: str = "claude", min_score: int = 
             log(f"  verworfen (überschneidet sich): {c.get('title')}")
             continue
         c["hashtags"] = [h if h.startswith("#") else f"#{h}" for h in c.get("hashtags", [])][:3]
+        c["tags"] = tags.pack(c.get("tags") or [])
         c["status"] = "vorgeschlagen"
         if rules:
             c["regeln"] = rules  # für die Erfolgskontrolle (lernen.rule_result)

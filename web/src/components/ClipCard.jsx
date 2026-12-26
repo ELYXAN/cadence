@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { CalendarPlus, Check, Clapperboard, Download, Pencil, RotateCcw, TriangleAlert, Undo2, X } from "lucide-react";
+import { CalendarPlus, Check, Clapperboard, Download, ImagePlus, Pencil, RotateCcw, TriangleAlert, Undo2, X } from "lucide-react";
 import { clipDownload, fileUrl } from "../api.js";
 import { Menu } from "./Panel.jsx";
 import { thumbUrl } from "./Sidebar.jsx";
-import { PlatformIcon } from "./Status.jsx";
+import { EnergyMeter, PlatformIcon } from "./Status.jsx";
 
 // Karte im Raster: Bild, Titel, ein nächster Schritt. Klick aufs Bild spielt den fertigen Short ab oder öffnet das Clip-Studio.
 export default function ClipCard({ job, clip, posts = [], locked, onOpen, onPublish, onStatus }) {
@@ -11,6 +11,7 @@ export default function ClipCard({ job, clip, posts = [], locked, onOpen, onPubl
   const [noImage, setNoImage] = useState(false);
   const approved = clip.status === "freigegeben", rejected = clip.status === "verworfen", ready = clip.datei && !clip.veraendert;
   const notes = clip.kontrolle?.rendered_at === clip.rendered_at ? clip.kontrolle?.punkte || [] : [];
+  const open = (clip.broll || []).filter((b) => b.platzhalter && !b.file).length; // Bildplätze der KI ohne Bild
   const active = posts.filter((p) => p.status !== "abgebrochen");
   const resetTo = clip.datei ? "gerendert" : "vorgeschlagen";
   const src = `${thumbUrl(job.id, clip.id)}&v=${clip.rendered_at || `h${Math.round(clip.start)}`}`;
@@ -27,12 +28,13 @@ export default function ClipCard({ job, clip, posts = [], locked, onOpen, onPubl
           </button>
         )}
         {!playing && <>
-          <span className="clip-score" title={["Wertung der KI von 0 bis 100", clip.reason].filter(Boolean).join("\n\n")}>{clip.score ?? "–"}</span>
+          <span className="clip-marks"><span className="clip-score" title={["Wertung der KI von 0 bis 100", clip.reason].filter(Boolean).join("\n\n")}>{clip.score ?? "–"}</span><EnergyMeter value={clip.energie} /></span>
           <span className="clip-duration">{Math.round(clip.end - clip.start)} s</span>
           {approved && <span className="clip-ok"><Check size={13} />Freigegeben</span>}
         </>}
       </div>
       <button className="clip-title" onClick={() => onOpen()}>{clip.title}</button>
+      {!approved && !rejected && open > 0 && <button className="clip-note small" title="Im Clip-Studio ein Bild einfügen. Ohne Bild bleibt die Stelle im Video, wie sie ist." onClick={() => onOpen()}><ImagePlus size={12} />{open === 1 ? "1 Bildplatz frei" : `${open} Bildplätze frei`}</button>}
       {ready && !approved && notes.length > 0 && <span className="clip-note warn-text small" title={notes.map((p) => p.problem).join("\n")}><TriangleAlert size={12} />{notes.length === 1 ? "1 Hinweis der KI" : `${notes.length} Hinweise der KI`}</span>}
       <div className="clip-actions">
         {rejected ? <button className="btn sm grow" onClick={() => onStatus(resetTo, "Clip wiederhergestellt")}><Undo2 size={14} />Wiederherstellen</button>

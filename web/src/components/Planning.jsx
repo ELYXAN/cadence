@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, CalendarPlus, Clock, ExternalLink, List, Send, Sparkles, X } from "lucide-react";
+import { ask } from "../ask.js";
 import { api, toLocalInput } from "../api.js";
 import { toast } from "../toast.js";
 import { PLATFORM_IDS, PLATFORM_NAME, PostBadge, PlatformIcon } from "./Status.jsx";
@@ -200,7 +201,7 @@ export default function Planning({ jobs }) {
               <div className="post-actions">
                 {p.url && <a className="btn ghost sm" href={p.url} target="_blank" rel="noreferrer"><ExternalLink size={14} />Öffnen</a>}
                 {p.status === "bei youtube geplant" && accounts?.youtube?.can_manage && new Date(p.scheduled_at) > new Date() && (
-                  <button className="btn ghost sm danger" onClick={() => window.confirm("Termin bei YouTube zurücknehmen? Das Video bleibt privat in YouTube Studio.") && act(() => api.cancelPost(p.id), "Termin entfernt.")}><X size={14} />Entfernen</button>
+                  <button className="btn ghost sm danger" onClick={async () => { if (await ask({ title: "Termin bei YouTube zurücknehmen?", text: "Das Video bleibt privat in YouTube Studio.", ok: "Termin entfernen", danger: true })) act(() => api.cancelPost(p.id), "Termin entfernt."); }}><X size={14} />Entfernen</button>
                 )}
                 {["geplant", "fehler", "verpasst"].includes(p.status) && (
                   <>

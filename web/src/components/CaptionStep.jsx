@@ -91,14 +91,14 @@ export default function CaptionStep({ job, clip, pv, save, saveLook, reload, sco
 }
 
 /** Vorschläge der KI für Caption oder Titel (eine Anfrage liefert beides). */
-export function Ideas({ job, clip, kind, current, before, reload, onPick }) {
+export function Ideas({ job, clip, kind, current, before, reload, onPick, also }) {
   const [busy, setBusy] = useState(false);
   const list = clip.text_ideen?.[kind] || [];
   const suggest = async () => {
     setBusy(true);
     try {
       await before?.();
-      await api.suggestTexts(job.id, clip.id);
+      await Promise.all([api.suggestTexts(job.id, clip.id), also?.()]);
       await reload();
     } catch (e) {
       toast(e.message, "bad");
