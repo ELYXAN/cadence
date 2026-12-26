@@ -190,6 +190,15 @@ def create_job(body: JobIn):
         raise _err(exc)
 
 
+class AbbruchIn(BaseModel):
+    ids: list[str] | None = None   # None = alles, was läuft oder wartet
+
+
+@app.post("/api/abbrechen")
+def cancel_jobs(body: AbbruchIn):
+    return jobs().cancel(body.ids)
+
+
 @app.get("/api/jobs/{job_id}")
 def get_job(job_id: str):
     try:
@@ -760,9 +769,27 @@ def lernen_get():
     return lernen.overview()
 
 
+@app.get("/api/lernen/status")
+def lernen_status():
+    return lernen.status()
+
+
+@app.get("/api/lernen/dashboard")
+def lernen_dashboard():
+    return lernen.dashboard()
+
+
+@app.get("/api/lernen/video/{vid}")
+def lernen_video(vid: str):
+    try:
+        return lernen.video(vid)
+    except lernen.LernError as exc:
+        raise HTTPException(400, str(exc))
+
+
 @app.post("/api/lernen/{what}")
 def lernen_run(what: str):
-    if what not in ("sync", "analyse"):
+    if what not in ("sync", "kanal"):
         raise HTTPException(404, "Unbekannte Aktion")
     return _lernen(lernen.run, what)
 

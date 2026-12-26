@@ -96,9 +96,9 @@ def _frame(file: str, t: float):
 
 def check(scenes: list[dict], ids: list[int], seconds, work: Path, log=print) -> list[dict]:
     """Geladene Abschnitte ansehen. Liefert nur die Problemfälle: [{szene (Index), problem, suche}]"""
-    from concurrent.futures import ThreadPoolExecutor
-
     from PIL import Image, ImageDraw, ImageFont
+
+    from .abbruch import Pool
 
     ids = [i for i in ids if scenes[i]["file"]]
     if not ids:
@@ -137,10 +137,10 @@ def check(scenes: list[dict], ids: list[int], seconds, work: Path, log=print) ->
                 for r in res.get("szenen") or [] if not r["passt"] and r["szene"] - 1 in part]
 
     try:
-        with ThreadPoolExecutor(4) as ex:
+        with Pool(4) as ex:
             frames = dict(zip(ids, ex.map(row, ids)))
         parts = [ids[k:k + 3 * ROWS] for k in range(0, len(ids), 3 * ROWS)]
-        with ThreadPoolExecutor(3) as ex:
+        with Pool(3) as ex:
             return [x for part in ex.map(ask, parts) for x in part]
     finally:
         shutil.rmtree(folder, ignore_errors=True)

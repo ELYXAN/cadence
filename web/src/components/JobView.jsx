@@ -9,6 +9,7 @@ import { toast } from "../toast.js";
 import ClipCard from "./ClipCard.jsx";
 import { studioUrl } from "./ClipStudio.jsx";
 import ClipPick from "./ClipPick.jsx";
+import { cancelJobs } from "../cancel.js";
 import JobHero from "./JobHero.jsx";
 import LogText from "./LogText.jsx";
 import PublishDialog from "./PublishDialog.jsx";
@@ -85,7 +86,7 @@ export default function JobView({ jobId, onChange }) {
 
   return (
     <div className="page">
-      <JobHero job={job}>
+      <JobHero job={job} onCancel={async () => { if (await cancelJobs([job])) { load(); onChange?.(); } }}>
         <Menu items={[
           { label: "Originalvideo ansehen", icon: Play, href: sourceUrl(job.id), external: true },
           canAct && !picking && unfinished.length > 0 && { label: unfinished.length === 1 ? "Clip automatisch fertigstellen" : `${unfinished.length} Clips automatisch fertigstellen`, icon: Sparkles, onClick: () => act(() => api.automate(job.id, unfinished), { ok: "Auto-Modus läuft" }) },

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import config
+from . import abbruch, config
 from .config import OUT_H, OUT_W
 
 ARTEN = ("", "flug", "zoom")
@@ -76,6 +76,8 @@ def render(e: dict, fps: int, target: Path) -> tuple[Path, int]:
                           "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", str(target)], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         for n in range(max(1, round(d * fps))):
+            if n % 10 == 0:
+                abbruch.pruefen()
             dx, s, alpha = pose(e["anim"], n / fps, d, e["seite"])
             m = np.float32([[s, 0, cx + dx * OUT_W - s * pic.shape[1] / 2], [0, s, cy - y0 - s * pic.shape[0] / 2]])
             f = cv2.warpAffine(pic, m, (OUT_W, y1 - y0), flags=cv2.INTER_LINEAR)
@@ -85,6 +87,10 @@ def render(e: dict, fps: int, target: Path) -> tuple[Path, int]:
         p.stdin.close()
     except BrokenPipeError:
         pass
+    except abbruch.Abgebrochen:
+        p.kill()
+        p.communicate()
+        raise
     err = p.stderr.read().decode(errors="replace")
     p.stderr.close()
     if p.wait():

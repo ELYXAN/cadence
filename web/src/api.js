@@ -39,6 +39,7 @@ export const api = {
   job: (id) => request("GET", `/api/jobs/${encodeURIComponent(id)}`),
   createJob: (data) => request("POST", "/api/jobs", data),
   deleteJob: (id) => request("DELETE", `/api/jobs/${encodeURIComponent(id)}`),
+  cancelJobs: (ids = null) => request("POST", "/api/abbrechen", { ids }),
   restart: (id) => request("POST", `/api/jobs/${encodeURIComponent(id)}/restart`),
   setJobStyle: (id, style_id) => request("PATCH", `/api/jobs/${encodeURIComponent(id)}`, { style_id }),
   takeReserve: (id, min) => request("POST", `/api/jobs/${encodeURIComponent(id)}/reserve?min_score=${min}`),
@@ -96,6 +97,9 @@ export const api = {
   browse: (path, audio = false, images = false) => request("GET", `/api/browse?${path ? `path=${encodeURIComponent(path)}&` : ""}${audio ? "audio=true&" : ""}${images ? "images=true" : ""}`),
 
   lernen: () => request("GET", "/api/lernen"),
+  lernenStatus: () => request("GET", "/api/lernen/status"),
+  lernenVideo: (id) => request("GET", `/api/lernen/video/${encodeURIComponent(id)}`),
+  lernenDashboard: () => request("GET", "/api/lernen/dashboard"),
   lernenStart: (what) => request("POST", `/api/lernen/${what}`),
   lernenVorschlag: (id, uebernehmen, text) => request("POST", `/api/lernen/vorschlaege/${id}`, { uebernehmen, text }),
   lernenRegel: (id, body) => request("PATCH", `/api/lernen/regeln/${id}`, body),

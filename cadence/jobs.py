@@ -7,6 +7,7 @@ nacheinander ab, weil sich Whisper und das Rendern dieselbe GPU teilen.
 from __future__ import annotations
 
 import functools
+import heapq
 import itertools
 import json
 import queue
@@ -14,18 +15,17 @@ import shutil
 import threading
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from . import audio_features, config, highlights, pipeline, styles
+from . import abbruch, audio_features, config, highlights, pipeline, styles
 from .downloader import video_name
 from .render import slug
 from .transcribe import transcribe
 
 RUNNING = {"wartet", "transkribiert", "sucht clips", "rendert"}
 EDITABLE_CLIP_FIELDS = {"untertitel", "tags", "title", "description", "hashtags", "start", "end", "status", "hook", "hook_text",
-                        "emphasis", "teaser", "teaser_aus", "teaser_manuell", "broll", "fueller", "feinschnitt", "handschnitt"}
+                        "emphasis", "teaser", "teaser_aus", "teaser_manuell", "einstieg_ki", "broll", "fueller", "feinschnitt", "handschnitt"}
 CLIP_STATES = {"vorgeschlagen", "gerendert", "freigegeben", "verworfen"}
 
 AUSWAHL = "Wähle aus, was geschnitten wird"
@@ -60,6 +60,7 @@ class JobManager:
         self.tasks: queue.PriorityQueue = queue.PriorityQueue()   # (Vorrang, laufende Nummer, Job, Art, Clips)
         self._nr = itertools.count()
         self.current: str | None = None
+        self.signal = abbruch.Signal()   # gehört zum laufenden Auftrag
         self.nebenbei: dict[int, dict] = {}
         if not config.TEST_SERVER:
             self._recover_interrupted()
@@ -297,7 +298,7 @@ class JobManager:
                 melden("zooms")
             places = None
             if not only_overlays:   # gleichzeitig mit den Zooms, kostet so kaum Zeit
-                pool = ThreadPoolExecutor(1)
+                pool = abbruch.Pool(1)
                 places = pool.submit(self._image_places, job_id, d, meta, {**clip, "feinschnitt": res}, words, llm_cfg)
                 pool.shutdown(wait=False)
             new = feinschnitt.overlays(Path(meta["video"]), {**clip, "feinschnitt": res}, words, lambda c: preview.build(d, meta, c, words), **llm_cfg,
@@ -685,17 +686,25 @@ class JobManager:
         return tpl
 
     def restart(self, job_id: str) -> None:
-        self._set(job_id, status="wartet", stage="In der Warteschlange", error=None)
-        self._enqueue(job_id, "process", None)
+        with self.lock:
+            meta = self._read_meta(self.job_dir(job_id))
+            if meta["status"] in RUNNING:
+                raise JobError("Der Job arbeitet schon.")
+            kind, arg = meta.get("offen") or ("process", None)
+            self._set(job_id, status="wartet", stage="In der Warteschlange", error=None, progress=0.0, offen=None)
+        self._enqueue(job_id, kind, arg)
 
     def resuggest(self, job_id: str) -> None:
         d = self.job_dir(job_id)
         clips = self._clips(d)
+        if self._read_meta(d)["status"] in RUNNING:
+            raise JobError("Der Job arbeitet gerade. Bitte warten, bis er fertig ist.")
         if any(c.get("status") == "freigegeben" for c in clips):
             raise JobError("Es gibt freigegebene Clips. Bitte erst deren Freigabe zurücknehmen.")
         shutil.rmtree(d / "clips", ignore_errors=True)
         (d / "clips.json").unlink(missing_ok=True)
         (d / "reserve.json").unlink(missing_ok=True)
+        self._set(job_id, offen=None)   # von vorn, nicht da weiter, wo abgebrochen wurde
         self.restart(job_id)
 
     def take_reserve(self, job_id: str, min_score: int) -> dict:
@@ -772,6 +781,8 @@ class JobManager:
                     patch[key] = round(float(patch[key]), 2)
                     if patch[key] != clip.get(key):
                         clip["veraendert"] = True
+            if "tags" in patch:
+                clip["tags_fertig"] = True   # von Hand oder eigens gesucht: der Auto-Modus lässt sie stehen
             if isinstance(patch.get("tags"), str):
                 patch["tags"] = [t for t in (x.strip().lstrip("#") for x in patch["tags"].split(",")) if t]
             if "untertitel" in patch:
@@ -854,16 +865,20 @@ class JobManager:
     def _worker(self) -> None:
         while True:
             _, _, job_id, kind, arg = self.tasks.get()
+            self.signal = abbruch.Signal()
+            abbruch.beginnen(self.signal)
             self.current = job_id
             try:
                 auto = kind == "auto" or (kind == "process" and self._read_meta(self.job_dir(job_id)).get("automatik"))
-                self._set(job_id, lauf={"seit": time.time(), "schritte": (["hoeren", "finden"] if kind == "process" else []) + (["schneiden"] if auto else []) + (["rendern"] if kind != "process" or auto else [])})
+                self._set(job_id, offen=None, lauf={"seit": time.time(), "schritte": (["hoeren", "finden"] if kind == "process" else []) + (["schneiden"] if auto else []) + (["rendern"] if kind != "process" or auto else [])})
                 if kind == "process":
                     self._run_process(job_id)
                 elif kind == "render":
                     self._run_render(job_id, arg)
                 elif kind == "auto":
                     self._run_auto(job_id, arg)
+            except abbruch.Abgebrochen:
+                self._stopped(job_id, kind, arg)
             except JobError as exc:
                 self._fail(job_id, str(exc))
             except Exception as exc:  # alles andere landet sichtbar im Job
@@ -871,6 +886,41 @@ class JobManager:
             finally:
                 self.current = None
                 self.tasks.task_done()
+
+    def _stopped(self, job_id: str, kind: str, arg) -> None:
+        """Abbruch festhalten. „Fortsetzen“ (restart) nimmt denselben Auftrag wieder auf; nach reinem Rendern gibt es nichts fortzusetzen."""
+        try:
+            self._log(job_id, "Abgebrochen")
+            if kind == "render":
+                self._set(job_id, status="fertig", stage="Rendern abgebrochen", progress=1.0)
+            else:
+                self._set(job_id, status="unterbrochen", stage="Abgebrochen", error=None, offen=[kind, arg])
+        except JobError:
+            pass
+
+    def cancel(self, job_ids: list[str] | None = None) -> dict:
+        """Aufträge aus der Warteschlange nehmen und den laufenden stoppen. None = alles."""
+        want = None if job_ids is None else set(job_ids)
+        with self.tasks.mutex:
+            out = [t for t in self.tasks.queue if want is None or t[2] in want]
+            self.tasks.queue[:] = [t for t in self.tasks.queue if t not in out]
+            heapq.heapify(self.tasks.queue)
+        for _, _, job_id, kind, arg in sorted(out, key=lambda t: t[:2]):
+            self._stopped(job_id, kind, arg)
+        gone = {t[2] for t in out}
+        if want is not None and want - gone and self.current not in want:
+            time.sleep(0.1)   # gerade aus der Warteschlange geholt, aber noch nicht begonnen
+        signal, now = self.signal, self.current
+        stopping = now is not None and (want is None or now in want)
+        if stopping:
+            with self.lock:
+                try:
+                    if self._read_meta(self.job_dir(now))["status"] in RUNNING:
+                        self._set(now, stage="Wird abgebrochen")
+                except JobError:
+                    pass
+            signal.setzen()
+        return {"entfernt": len(gone), "gestoppt": bool(stopping)}
 
     def _fail(self, job_id: str, msg: str, tb: str | None = None) -> None:
         try:
@@ -883,6 +933,7 @@ class JobManager:
 
     def _teil(self, job_id: str, name: str | None, gesamt: int = 1) -> None:
         """Teilschritt für die Anzeige beginnen (web: JobHero.jsx, TEILE); der vorige ist damit fertig. gesamt: so oft kommt er in diesem Lauf vor (je Clip einmal)."""
+        abbruch.pruefen()
         with self.lock:
             lauf = dict(self._read_meta(self.job_dir(job_id)).get("lauf") or {})
             teile, now = {k: dict(v) for k, v in (lauf.get("teile") or {}).items()}, time.time()
@@ -897,6 +948,7 @@ class JobManager:
         last = [0.0]
 
         def cb(frac: float) -> None:
+            abbruch.pruefen()
             now = time.monotonic()
             if now - last[0] > 0.7 or frac >= 1.0:
                 last[0] = now
@@ -1037,7 +1089,7 @@ class JobManager:
         return meta
 
     def _run_auto(self, job_id: str, clip_ids: list[int] | None = None) -> None:
-        """Auto-Modus: Ähms raus, KI-Feinschnitt mit Texten und Zooms, rendern, Endkontrolle. Was schon erledigt oder von Hand gemacht ist, bleibt.
+        """Auto-Modus: Ähms raus, Hook prüfen, KI-Feinschnitt mit Texten und Zooms, rendern, Endkontrolle. Was schon erledigt oder von Hand gemacht ist, bleibt.
         Fällt ein KI-Schritt aus, geht es ohne ihn weiter. Freigeben und hochladen bleibt immer beim User."""
         d = self.job_dir(job_id)
         todo = [c for c in pipeline.load_clips(d) if (not clip_ids or c["id"] in clip_ids) and c.get("status") not in ("verworfen", "freigegeben")
@@ -1053,15 +1105,36 @@ class JobManager:
             self._set(job_id, look={**meta["look"], "caption": {**(meta["look"].get("caption") or {}), "seconds": 5}})
         for n, c in enumerate(todo):
             def melden(teil: str) -> None:
-                label, at = {"aehms": ("Ähms werden herausgeschnitten", 0), "kuerzen": ("KI kürzt zähe Stellen", 0.15), "zooms": ("KI setzt Zooms und Bildplätze", 0.55)}[teil]
+                label, at = {"aehms": ("Ähms werden herausgeschnitten", 0), "einstieg": ("KI prüft, ob eine Hook davor passt", 0.1), "kuerzen": ("KI kürzt zähe Stellen", 0.15), "zooms": ("KI setzt Zooms und Bildplätze", 0.55)}[teil]
                 self._set(job_id, status="rendert", stage=(f"Clip {n + 1} von {len(todo)}: " if len(todo) > 1 else "") + label, progress=round(0.6 * (n + at) / len(todo), 3))
                 self._teil(job_id, teil, len(todo))
+            tags = None
+            if not c.get("tags_fertig"):   # nebenbei, eigene Tags bleiben
+                pool = abbruch.Pool(1)
+                tags = pool.submit(self._run_tags, job_id, c["id"])
+                pool.shutdown(wait=False)
+            hook = None
+            if not (c.get("feinschnitt") or {}).get("fazit") and "einstieg_ki" not in c and c.get("teaser_aus") is None and not c.get("teaser_manuell"):
+                pool = abbruch.Pool(1)   # gleichzeitig mit den Ähms
+                hook = pool.submit(self._find_hook, d, meta, c)
+                pool.shutdown(wait=False)
             try:
                 melden("aehms")
                 if c.get("fueller") is None:
                     self.find_fillers(job_id, c["id"])
             except JobError as exc:
                 self._log(job_id, f"Auto-Modus #{c['id']}: {exc} Weiter ohne diesen Schritt.")
+            melden("einstieg")
+            if tags:
+                tags.result()
+            if hook:   # vor dem Feinschnitt, der streicht dann nichts aus der Hook
+                try:
+                    res = hook.result()
+                    self.update_clip(job_id, c["id"], {"einstieg_ki": {"hook": bool(res["teaser"]), "grund": res["grund"]},
+                                                       **({"teaser": res["teaser"], "teaser_aus": False, "teaser_manuell": True} if res["teaser"] else {})})
+                    self._log(job_id, f"Hook für #{c['id']}: {'ja' if res['teaser'] else 'nein'}. {res['grund']}")
+                except Exception as exc:
+                    self._log(job_id, f"Auto-Modus #{c['id']}: Hook-Prüfung fehlgeschlagen: {exc} Weiter ohne diesen Schritt.")
             if (c.get("feinschnitt") or {}).get("fazit"):
                 melden("kuerzen")
                 melden("zooms")
@@ -1071,6 +1144,22 @@ class JobManager:
             except JobError as exc:
                 self._log(job_id, f"Auto-Modus #{c['id']}: {exc} Weiter ohne diesen Schritt.")
         self._run_render(job_id, [c["id"] for c in todo], base=0.6)
+
+    def _run_tags(self, job_id: str, clip_id: int) -> None:
+        try:
+            self.suggest_tags(job_id, clip_id, new=True)
+        except Exception as exc:
+            self._log(job_id, f"Auto-Modus #{clip_id}: YouTube-Tags: {exc} Es bleiben die aus der Suche.")
+
+    def _find_hook(self, d: Path, meta: dict, clip: dict) -> dict:
+        from . import einstieg
+        from .transcribe import all_words
+        try:
+            audio = json.loads((d / "audio.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            audio = None
+        return einstieg.suggest(clip, all_words(json.loads((d / "transcript.json").read_text(encoding="utf-8"))), audio,
+                                backend=meta.get("backend") or "abo", model=meta.get("llm_model"))
 
     def _run_render(self, job_id: str, clip_ids: list[int] | None, base: float = 0.0) -> None:
         from . import look

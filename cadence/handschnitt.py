@@ -95,14 +95,27 @@ def restored(clip: dict, item: dict) -> bool:
 
 
 def fit_words(words: list[dict], pieces: list[dict], clip: dict) -> list[dict]:
-    """Untertitelwörter, die ein nachgestellter Schnitt anschneidet, auf ihr Stück kürzen, statt sie zu verschlucken."""
-    if not clip.get("handschnitt"):
+    """Untertitelwörter, die ein Schnitt anschneidet, auf ihr Stück kürzen, statt sie zu verschlucken. Whisper dehnt Wörter oft über eine Pause,
+    deshalb behält ein Wort an einer Pause immer seinen Platz. Von Hand oder von der KI Weggeschnittenes verschwindet dagegen."""
+    from . import feinschnitt
+
+    main = [p for p in pieces if p["src"] == "main"]
+    if not main:
         return words
-    main, out = [p for p in pieces if p["src"] == "main"], []
+    gone, out = [(s[0], s[1]) for s in (clip.get("handschnitt") or {}).get("raus", [])] + feinschnitt.cuts(clip), []
     for w in words:
         s, e = w["start"], w["end"]
-        a, b = max(((max(s, p["start"]), min(e, p["end"])) for p in main), key=lambda x: x[1] - x[0], default=(s, e))
-        out.append({**w, "start": a, "end": b} if (a, b) != (s, e) and b - a >= max(0.05, 0.35 * (e - s)) else w)
+        if e <= clip["start"] or s >= clip["end"] or any(p["start"] <= s and e <= p["end"] for p in main):
+            out.append(w)
+            continue
+        a, b = max(((max(s, p["start"]), min(e, p["end"])) for p in main), key=lambda x: x[1] - x[0])
+        if any(x < e and y > s for x, y in gone):
+            out.append({**w, "start": a, "end": b} if b - a >= max(0.05, 0.35 * (e - s)) else w)
+        elif b - a >= 0.05:
+            out.append({**w, "start": a, "end": b})
+        else:   # ganz in der Pause: ans nächste Stück
+            at, before = min([(p["end"], True) for p in main] + [(p["start"], False) for p in main], key=lambda x: abs(x[0] - (s + e) / 2))
+            out.append({**w, "start": at - 0.1, "end": at} if before else {**w, "start": at, "end": at + 0.1})
     return out
 
 

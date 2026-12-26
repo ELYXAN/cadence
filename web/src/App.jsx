@@ -108,7 +108,7 @@ export default function App() {
   else if (route.view === "masks") page = <Masks maskId={route.id} />;
   else if (STILE && route.view === "references") page = <References />;
   else if (STILE && route.view === "reference") page = <References folderId={route.id} />;
-  else if (route.view === "videos") page = <Videos key={route.query.tab || "shorts"} jobs={jobs} query={route.query} />;
+  else if (route.view === "videos") page = <Videos key={route.query.tab || "shorts"} jobs={jobs} query={route.query} onChange={refreshJobs} />;
   else if (route.view === "studio-entry") page = <StudioEntry jobs={jobs} query={route.query} />;
   else if (route.view === "studio") page = <ClipStudio key={route.id} jobId={route.id} clipId={route.clip} query={route.query} onChange={refreshJobs} />;
   else if (LONGFORM && route.view === "project") page = <ProjectView key={route.id} projectId={route.id} query={route.query} />;
@@ -128,7 +128,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Sidebar jobs={jobs} route={route} update={update?.new} patch={update?.patch} logOpen={showLog} onLog={() => setShowLog(!showLog)} />
+      <Sidebar jobs={jobs} route={route} update={update?.new} patch={update?.patch} logOpen={showLog} onLog={() => setShowLog(!showLog)} onChange={refreshJobs} />
       <main className={`main ${full ? "full" : ""}`}>
         {offline && (
           <div className="banner error floating">

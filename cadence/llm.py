@@ -16,7 +16,7 @@ import time
 from functools import wraps
 from pathlib import Path
 
-from . import accounts, config
+from . import abbruch, accounts, config
 
 
 class LLMError(RuntimeError):
@@ -28,10 +28,14 @@ def _logged(name: str):
     def deco(fn):
         @wraps(fn)
         def run(prompt, *args, **kw):
+            abbruch.pruefen()
             t = time.monotonic()
             print(f"KI: {name} arbeitet … ({len(prompt)} Zeichen{', mit Bildern' if kw.get('images') or kw.get('tools') else ''})")
             try:
                 out = fn(prompt, *args, **kw)
+            except abbruch.Abgebrochen:
+                print(f"KI: {name} abgebrochen nach {time.monotonic() - t:.0f} s")
+                raise
             except Exception as e:
                 print(f"Fehler: {name} nach {time.monotonic() - t:.0f} s: {str(e)[:500]}")
                 raise
@@ -73,7 +77,7 @@ def ask_claude_code(prompt: str, schema: dict, model: str | None = None, timeout
         cmd += ["--allowedTools", tools]
     if add_dir:
         cmd += ["--add-dir", add_dir]
-    proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
+    proc = abbruch.run(cmd, input=prompt, capture_output=True, text=True,
                           encoding="utf-8", timeout=timeout, cwd=add_dir or config.PROJECT_ROOT)
     try:
         envelope = json.loads(proc.stdout)
@@ -162,8 +166,8 @@ def ask_codex(prompt: str, schema: dict, model: str | None = None, timeout: int 
             prompt = ("Die Bilder hängen schon an dieser Nachricht, du brauchst kein Werkzeug zum Lesen. Reihenfolge:\n"
                       + "\n".join(f"{i + 1}. {f}" for i, f in enumerate(images)) + "\n\n" + prompt)
         try:
-            proc = subprocess.run([*cmd, "-"], input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                  timeout=timeout, cwd=work, env=_codex_env())
+            proc = abbruch.run([*cmd, "-"], input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=timeout, cwd=work, env=_codex_env())
         except subprocess.TimeoutExpired:
             raise LLMError("ChatGPT hat zu lange nicht geantwortet. Bitte noch einmal versuchen.")
         answer = d / "antwort.json"

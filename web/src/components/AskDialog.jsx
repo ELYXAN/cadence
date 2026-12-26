@@ -15,7 +15,7 @@ export default function AskDialog() {
       <h2 id="ask-title">{q.title}</h2>
       {q.text && <p id="ask-text">{q.text}</p>}
       <div className="ask-foot">
-        <button ref={cancel} className="btn" onClick={() => answer(false)}>Abbrechen</button>
+        <button ref={cancel} className="btn" onClick={() => answer(false)}>{q.cancel || "Abbrechen"}</button>
         <button className={`btn ${q.danger ? "destructive" : "primary"}`} onClick={() => answer(true)}>{q.ok || "Weiter"}</button>
       </div>
     </dialog>

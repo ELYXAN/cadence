@@ -29,9 +29,10 @@ export function HookControls({ job, clip, data, locked, save, onAdjust }) {
           <button className="btn sm ghost" disabled={locked} onClick={() => save({ teaser_aus: true, teaser_manuell: false }, "Einstieg entfernt")}><X size={13} />Entfernen</button>
         </div>
       </>}
+      {clip.einstieg_ki?.grund && clip.einstieg_ki.hook === teaserActive && <p className="small muted hook-grund"><Sparkles size={12} />{!teaserActive && "Keine Hook: "}{clip.einstieg_ki.grund}</p>}
       {picking && (
         <HookPicker job={job} clip={clip} onClose={() => setPicking(false)}
-          onPick={(seg) => { save({ teaser: { start: seg.start, end: seg.end }, teaser_aus: false, teaser_manuell: true }, "Einstieg gesetzt"); setPicking(false); }} />
+          onPick={(seg) => { save({ teaser: { start: seg.start, end: seg.end }, teaser_aus: false, teaser_manuell: true, einstieg_ki: null }, "Einstieg gesetzt"); setPicking(false); }} />
       )}
     </Block>
   );

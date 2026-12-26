@@ -10,7 +10,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from . import broll, caption, config, einblendung, feinschnitt, fuellwoerter, handschnitt, look, render, subtitles, untertitel
+from . import broll, caption, config, einblendung, feinschnitt, fuellwoerter, handschnitt, look, pausen, render, subtitles, untertitel
 
 
 @lru_cache(maxsize=24)
@@ -108,6 +108,7 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
         "words": out_words,
         "removed": [{"start": round(a["end"], 2), "end": round(b["start"], 2)}
                     for a, b in zip(main, main[1:]) if not any(x < b["start"] and y > a["end"] for x, y in fill + fein)],
+        "restpausen": pausen.leftovers(audio, render.AUDIO_SR, out_pieces, start) if audio is not None else None,
         "fillers": {"count": len(fuellwoerter.active(clip)), "seconds": round(sum(b - a for a, b in fill), 1)},
         "fein": {"count": len(feinschnitt.active(clip, "schnitt")), "seconds": round(sum(b - a for a, b in fein), 1)},
         "cuts": handschnitt.listing(pieces, out_pieces, clip, total),

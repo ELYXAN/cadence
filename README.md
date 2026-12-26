@@ -78,16 +78,21 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   sonst erscheint ein Hinweis mit „Übernehmen“.
 - **Direkt in der Vorschau anfassen** (pausiert): in „Untertitel“ und „Caption“ die Rahmen von Untertiteln
   und Caption ziehen: Höhe, an den Ecken die Größe (`scale` im Look). Beide bleiben waagerecht mittig.
-- **Analyse** (`#/analyse`, `cadence/lernen.py`, `web/src/components/Lernen.jsx`): lernt aus den eigenen YouTube-Shorts, auch aus ohne Cadence
-  hochgeladenen. Einmal am Tag (oder „Aktualisieren“) kommen Aufrufe der ersten 7 Tage und Zuschauerkurve (YouTube Data + Analytics
-  API); beim Upload merkt sich der Post auf jeder Plattform den Bauplan des Clips (`bau`: Caption, Schnitt, Text mit Zeiten). „Was läuft“ vergleicht Merkmale mit
-  gerechneter Sicherheit, „Vorschläge“ kommen von der KI (ab 5 Shorts, die 10 Tage alt sind), „Gelernt“ zeigt übernommene Regeln und ihre Wirkung.
-  Regeln gehen über `styles.prompt_block` in Clip-Auswahl, Captions und Titel. Daten: `data/lernen/<kanal>.json`, API: `/api/lernen/…`.
+- **Analyse** (`#/analyse`, `cadence/lernen.py`, `cadence/kanalcheck.py`, `web/src/components/Lernen.jsx` und `components/analyse/`): Dashboard und KI-Auswertung für
+  alles auf dem YouTube-Kanal, Shorts und normale Videos, auch ohne Cadence hochgeladene. Livestreams bleiben draußen, Premieren zählen als Video (`_without_streams`).
+  **Übersicht:** Kennzahlen mit Verlauf, Herkunft, Suche, Länder, Geräte, Alter, für 28 Tage, 90 Tage, 12 Monate, Gesamt. **Videos:** Karte und Liste mit Zuschauerkurve
+  (erste 90 Tage nach dem Hochladen). **KI-Auswertung** (`kanalcheck.analyse`): Stärken, Bremsen, Themen, Vorschläge; Sicherheit und Themenvergleich sind gerechnet. **Gelernt:** übernommene
+  Regeln und ihre Wirkung. Regeln gehen über `styles.prompt_block` in Clip-Auswahl, Captions und Titel. Beim Upload merkt sich der Post den Bauplan des Clips (`bau`).
+  Aktualisiert sich einmal am Tag; ab 5 neuen reifen Videos läuft auch die KI neu. Daten: `data/lernen/<kanal>.json`, API: `/api/lernen/…`.
+  Lehnt YouTube eine Abfrage ab, nimmt `lernen._first_ok` die nächste Variante und schreibt es ins Live-Log. `video,creatorContentType` als Dimension
+  geht trotz Google-Doku nicht, nur als Filter (`==shorts`, klein). Online-Zeiten gibt YouTube nicht her.
+  **Klickrate der Vorschaubilder** (`reichweite.py`): eigene „YouTube Reporting API“, im Google-Projekt einmal aktivieren; liefert nach ein bis zwei Tagen, 30 Tage rückwirkend, gesammelt in
+  `data/lernen/<kanal>-reichweite.json`. **Je Video** (`signale.py`): Herkunft, Suchbegriffe und empfehlende Videos (`<kanal>-details.json`); Kommentare, Untertitel und Vorschaubilder gehen nur an die KI.
   Hintergründe: `decisions/2026-12-23-analyse-selbstlernend.md`.
 - **Texte je Plattform** (`cadence/texte.py`): die Beschreibung der KI (je Short eine eigene), angehakte Kanäle (Einstellungen → Shorts-Standards, `texte.links`, Adressen aus `shorts.socials` oder `texte.links_url`) und
   Hashtags, je nach Plattform. Vorschau (`GET …/clips/{id}/texte`) und Upload nutzen dieselben Funktionen. Die zuletzt gewählten Plattformen stehen in `schedule.platforms`.
 - **Herunterladen:** Knopf an jeder Clip-Karte und im Clip-Studio, alle fertigen Shorts eines Videos als ZIP im Kopf der Video-Seite.
-- **Unter jeder Beschreibung:** fester Satz (`texte.schluss`), dann Kanal-Links, dann die ersten drei Hashtags (`texte.HASHTAGS`). **YouTube-Tags** sind etwas anderes: feste aus `texte.tags` plus `clip.tags`. Die KI füllt das Feld bis zur Grenze von 500 Zeichen (`cadence/tags.py`, zählt wie YouTube; Knopf unter „Posten“).
+- **Unter jeder Beschreibung:** fester Satz (`texte.schluss`), dann Kanal-Links, dann die ersten drei Hashtags (`texte.HASHTAGS`). **YouTube-Tags** sind etwas anderes: feste aus `texte.tags` plus `clip.tags`. Die KI liefert vier Gruppen (Zielgruppe aus `texte.zielgruppe`, Spiele, Themen, Umfeld), `tags.mix` verteilt den Platz und begrenzt Wiederholungen; im Auto-Modus läuft das von selbst, eigene Tags bleiben (`tags_fertig`). Die KI füllt das Feld bis zur Grenze von 500 Zeichen (`cadence/tags.py`, zählt wie YouTube; Knopf unter „Posten“).
 - **Ganze Folge** (`cadence/folge.py`, je Video `folge.json`): über die Video-ID eines YouTube-Downloads oder den Titel auf dem verbundenen Kanal gefunden, änderbar unter „Posten“. Der Link steht unter jeder Beschreibung. Den Knopf im Short („Ähnliches Video“) bietet die YouTube-Schnittstelle nicht an: Die Planung listet offene Shorts (`details.folge.offen`) und öffnet sie in YouTube Studio.
 - **Vorschaubild:** ein Bild mit sichtbarer Caption (`clip.cover_at`, setzt der Renderer). TikTok und Instagram bekommen den Zeitpunkt, Facebook das Bild direkt nach dem Post, YouTube erst nach der Verarbeitung (`posts._covers`, Stand in `details.cover`).
 - **Untertitel von Hand** (`cadence/untertitel.py`, `clip.untertitel`, Zeiten im Original): in der Zeitleiste Kanten ziehen (Nachbarzeile gibt nach), Lücke anklicken = Text eintragen, Entf = Zeile weg. Vorschau und Renderer nutzen dieselbe Funktion.
@@ -166,7 +171,7 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   eigenen Schnitt, Entf hebt einen auf. Gespeichert wird nur die Abweichung vom automatischen Schnitt (`rein`/`raus`, Quellzeiten).
   Auch der **Einstieg** lässt sich so stellen (Klick auf den rosa Block oder „Nachstellen“); er gilt dann genau so (`teaser.genau`).
   Der Übergang Einstieg → Clip blendet nur im Bild, der Ton beider Seiten bleibt vollständig.
-- **Auto-Modus** (Schalter unter „Neu erstellen“ oder im Menü „⋯“ eines Videos, `JobManager._run_auto`, `POST /api/jobs/<id>/auto`): Ähms raus,
+- **Auto-Modus** (Schalter unter „Neu erstellen“ oder im Menü „⋯“ eines Videos, `JobManager._run_auto`, `POST /api/jobs/<id>/auto`): Ähms raus, Hook prüfen,
   KI-Feinschnitt mit Texten und Zooms, Untertitel-Prüfung, Rendern, Endkontrolle. Bereits Bearbeitetes bleibt, ein ausgefallener KI-Schritt wird übersprungen.
   Vorher zeigt die Video-Seite die gefundenen Stellen im Original (`ClipPick.jsx`, `JobManager.choose`, Feld `auswahl`); geschnitten wird nur, was gewählt ist.
   Abschaltbar unter „Neu erstellen“ (`freigabe`). Dort lassen sich auch mehrere Videos auf einmal ablegen; sie laufen nacheinander, Schneiden und Rendern hat Vorrang.
@@ -183,8 +188,8 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   noch einmal mit einem Prompt voller Ähms ab, weil das normale Transkript sie meist weglässt. Ähms werden sofort geschnitten,
   Füllwörter (halt, quasi, …) und doppelte Wörter nur per Klick; jede Stelle lässt sich anhören und zurücknehmen. Wirkt auch ohne
   Jump-Cuts. Einzelne Ähms können übersehen werden, vor allem kurze und solche unter anderen Stimmen.
-- **Retention:** Caption, Bait-Hook (provokante Aussage vorneweg, weicher Übergang), Jump-Cuts (nur in
-  echten Sprechpausen), Fortschrittsbalken und Socials am Ende pro Job schaltbar. Socials und
+- **Retention:** Caption, Bait-Hook (provokante Aussage vorneweg, weicher Übergang), Jump-Cuts (Pausen
+  findet `cadence/pausen.py` im Ton mit Silero VAD, auch unter Spielsound; Lacher bleiben. Was übrig sein könnte, listet „Tempo“ zum Anhören und Schneiden, `pausen.leftovers`), Fortschrittsbalken und Socials am Ende pro Job schaltbar. Socials und
   Standard-Animation unter **Einstellungen → Shorts-Standards**.
   Kanalnamen auch direkt im Bereich „Extras“; ohne Namen wird nichts eingeblendet.
 - **Mindestwertung statt Anzahl:** Die KI bewertet Stellen nach einer festen Skala (`highlights.SCALE`, 0-100) und bekommt weder eine Wunschzahl
@@ -212,6 +217,9 @@ zuletzt geöffneter Clip, sonst der nächste offene).
 - **Einstellungen → YouTube / TikTok / Instagram / Facebook:** Konten verbinden, Sichtbarkeit und Kategorie festlegen. Instagram und
   Facebook teilen sich Meta-App und Login (`meta.py`); neue Plattformen in `PLATFORMS` (`posts.py`, `Status.jsx`) eintragen.
 - Jobs laufen nacheinander in einer Warteschlange, weil sie sich die GPU teilen.
+- **Abbrechen** (`cadence/abbruch.py`, `JobManager.cancel`, `POST /api/abbrechen`, `web/src/cancel.js`): einzelne Videos oder alle, wartend oder laufend. Gestartete Programme (ffmpeg, Codex, Claude)
+  werden beendet. „Fortsetzen“ nimmt denselben Auftrag wieder auf (`offen` in `job.json`), nach reinem Rendern bleibt der alte Clip. Neuer Code in einem Lauf: lange Programme über `abbruch.run`
+  starten und `abbruch.Pool` statt `ThreadPoolExecutor` nehmen, sonst laufen sie nach dem Abbruch weiter.
 
 Die Oberfläche ist nur auf diesem PC erreichbar (127.0.0.1). Frontend-Entwicklung: `cd web`,
 `npm run dev` (Port 5173, leitet `/api` an das laufende Backend weiter), danach `npm run build`.
@@ -284,7 +292,8 @@ der Oberfläche lässt sich die Wahl beim Anlegen überschreiben, auf der Komman
   (`look.caption`). Beginn und Dauer lassen sich in der Zeitleiste ziehen. Lange Texte schrumpfen automatisch. „KI-Ideen“ liefert je mehrere Captions und Titel
   (`POST /api/jobs/<id>/clips/<n>/texte/suggest`, gespeichert als `text_ideen`). `cadence/caption.py` zeichnet ein PNG
   (Pillow, Emojis aus Segoe UI Emoji), das Vorschau und Renderer gemeinsam nutzen. Leerer Text = keine Caption.
-- **Einstieg (Bait-Hook)** ist standardmäßig aus (kein automatischer Teaser). Im Clip-Studio (Bereich „Schnitt“) pro Clip:
+- **Einstieg (Hook)**: Im Auto-Modus prüft die KI je Clip, ob ein kurzer Moment von weiter hinten im Clip vorneweg hilft, und setzt ihn nur dann
+  (`cadence/einstieg.py`, Ergebnis und Grund in `einstieg_ki`; von Hand Gewähltes oder Entferntes bleibt). Sonst ist er aus. Im Clip-Studio (Bereich „Schnitt“) pro Clip:
   „Stelle wählen“ → Satz aus dem Transkript (rund um den Clip oder ganzes Video, mit Anhören) wird als Einstieg
   vorangestellt (`teaser_manuell`).
   KI-Vorschläge bleiben als Vorschlag sichtbar. API: `GET /api/jobs/<id>/sentences`.
@@ -424,8 +433,15 @@ Alles landet in `data\jobs\<videoname>\`:
 | `highlights.py` | Prompt (inkl. Bait-Hook-/Retention-Regeln), JSON-Schema, Ausrichtung an Wortgrenzen |
 | `reframe.py` | 9:16-Layouts, Gesichtsverfolgung, Facecam-Erkennung, Masken → ffmpeg-Filter |
 | `lernen.py` | Analyse: YouTube-Zahlen, Vergleich, KI-Vorschläge, gelernte Regeln |
+| `abbruch.py` | Abbruch laufender Jobs samt ihrer Programme |
+| `reichweite.py` | Impressionen und Klickrate der Vorschaubilder (YouTube Reporting API) |
+| `signale.py` | Analyse je Video: Herkunft, Suche, Empfehlungen; Kommentare, Texte und Vorschaubilder für die KI |
+| `neuigkeiten.py` | „Was ist neu“ in der Analyse, gerechnet ohne KI |
+| `kanalcheck.py` | Analyse: Zahlen fürs Dashboard, KI-Auswertung des ganzen Kanals, Themen |
 | `masks.py` | Eigene Masken: Schema, Speichern, Bilder, Standbild/Vorschau, Kopie in den Job |
 | `broll.py` | B-Roll-Einblendungen: Schema, Quellzeit → Short-Zeit, ffmpeg-Overlay, Ton-Mischung, KI-Vorschläge |
+| `pausen.py` | Sprechpausen im Ton finden (Silero VAD aus faster-whisper, Lach-Erkennung schützt Lacher) |
+| `einstieg.py` | Auto-Modus: KI entscheidet, ob eine Hook aus dem Clip vorneweg läuft |
 | `bildplatz.py` | KI-Platzhalter für Bilder: Stellen finden, freien Platz wählen |
 | `bildanim.py` | Bewegung der Bilder (Einfliegen, Aufzoomen) und Whoosh, gleiche Formeln wie `web/src/bildAnim.js` |
 | `fuellwoerter.py` | Ähms, Füllwörter und doppelte Wörter finden, aus Schnittliste und Untertiteln nehmen |

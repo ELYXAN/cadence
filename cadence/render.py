@@ -10,13 +10,12 @@ import re
 import shutil
 import subprocess
 import wave
-from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
-from . import config, reframe, subtitles
+from . import abbruch, config, reframe, subtitles
 
 AUDIO_SR = 48000
 TARGET_SPEECH_DB = -16.0  # mittlerer Pegel aktiver Sprache, entspricht grob -14 LUFS
@@ -26,8 +25,8 @@ PEAK_LIMIT = 0.89         # ca. -1 dBFS
 def _ffmpeg(args: list[str], cwd: Path | None = None, timeout: float = 300, stdout=subprocess.PIPE) -> subprocess.CompletedProcess:
     cmd = [config.ffmpeg_bin(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *args]
     try:
-        proc = subprocess.run(cmd, cwd=cwd, stdout=stdout, stderr=subprocess.PIPE,
-                              stdin=subprocess.DEVNULL, timeout=timeout)
+        proc = abbruch.run(cmd, cwd=cwd, stdout=stdout, stderr=subprocess.PIPE,
+                           stdin=subprocess.DEVNULL, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"ffmpeg reagiert nicht (Timeout nach {timeout:.0f}s): {' '.join(args[:12])} …")
     if proc.returncode != 0:
@@ -84,34 +83,10 @@ def write_wav(path: Path, audio: np.ndarray, sr: int = AUDIO_SR) -> Path:
 
 
 DEFAULT_OPTS = {"teaser": True, "jumpcuts": True, "progress_bar": False}
-JUMP_GAP = 0.6    # nur Pausen ab dieser Länge (laut Wortzeiten) kommen infrage
-JUMP_PAD = 0.16   # so viel Ruhe bleibt vor und nach jedem Schnitt stehen
-JUMP_MIN_CUT = 0.25
-# Schnitt/Tempo aus dem Stil: (Mindestpause laut Wortzeiten, Ruhe vor/nach dem Schnitt, kürzester Schnitt)
-JUMP_LEVELS = {"sanft": (0.9, 0.20, 0.30), "normal": (JUMP_GAP, JUMP_PAD, JUMP_MIN_CUT), "stark": (0.35, 0.11, 0.15)}
+# Sprechpausen kürzen: (ab dieser Länge, Ruhe nach dem letzten Wort, Ruhe vor dem nächsten). Hinten mehr, sonst fehlt ein leises „t“ am Wortende
+JUMP_LEVELS = {"sanft": (0.8, 0.20, 0.16), "normal": (0.35, 0.14, 0.08), "stark": (0.25, 0.09, 0.05)}
 ZOOM_MIN_CHUNK = 1.0  # kürzeste Einstellung zwischen zwei Zoom-Wechseln (s)
 XFADE = 0.35      # weicher Bildübergang vom Cold Open in den Clip (nur Bild: der Ton beider Seiten bleibt vollständig)
-
-
-def _silence_runs(audio, sr: int, rel_db: float = -18.0, win: float = 0.02) -> list[tuple[float, float]]:
-    """Wirklich leise Abschnitte (relativ zur Sprachlautstärke des Clips) in Sekunden ab Clipbeginn."""
-    import numpy as np
-    mono = audio.mean(axis=1) if audio.ndim == 2 else audio
-    n = int(sr * win)
-    if len(mono) < n * 5:
-        return []
-    frames = mono[: len(mono) // n * n].reshape(-1, n)
-    db = 20 * np.log10(np.sqrt((frames ** 2).mean(axis=1)) + 1e-9)
-    thresh = np.percentile(db, 90) + rel_db
-    quiet = db < thresh
-    runs, start = [], None
-    for i, q in enumerate(list(quiet) + [False]):
-        if q and start is None:
-            start = i
-        elif not q and start is not None:
-            runs.append((start * win, i * win))
-            start = None
-    return runs
 
 
 def _snap_teaser(t: dict, words: list[dict]) -> tuple[float, float]:
@@ -147,8 +122,8 @@ def auto_list(clip: dict, words: list[dict], opts: dict, audio=None, sr: int = 4
 def _pause_list(clip: dict, words: list[dict], opts: dict, audio, sr: int) -> list[dict]:
     """Schnittliste des Shorts: optional Teaser (Cold Open), dann der Clip mit Jump-Cuts.
 
-    Jump-Cuts schneiden nur dort, wo der Ton tatsächlich leise ist – Wortzeiten allein sind zu
-    ungenau und haben Wortanfänge/-enden abgeschnitten.
+    Pausen kommen aus dem Ton (pausen.py), nicht aus den Wortzeiten. Herausgeschnittene Ähms und Satzteile zählen als Teil der Pause,
+    sonst bliebe davor und danach je ein Rest Ruhe stehen.
     Jedes Stück: {"src": "teaser"|"main", "start", "end"} in Sekunden des Originals.
     """
     start, end = float(clip["start"]), float(clip["end"])
@@ -161,26 +136,26 @@ def _pause_list(clip: dict, words: list[dict], opts: dict, audio, sr: int) -> li
     if not opts.get("jumpcuts") or level == "aus" or audio is None:
         pieces.append({"src": "main", "start": start, "end": end})
         return pieces
-    gap, pad, min_cut = JUMP_LEVELS.get(level, JUMP_LEVELS["normal"])
-    inside = [w for w in words if w["start"] >= start - 0.05 and w["end"] <= end + 0.05]
-    silent = [(start + a, start + b) for a, b in _silence_runs(audio, sr)]
+    from . import feinschnitt, fuellwoerter, pausen
+
+    gap, after, before = JUMP_LEVELS.get(level, JUMP_LEVELS["normal"])
+    gone = [(max(start, a), min(end, b)) for a, b in fuellwoerter.cuts(clip) + feinschnitt.cuts(clip) if b > start and a < end]
+    quiet: list[list[float]] = []
+    for a, b in sorted(pausen.silences(audio, sr, words, start) + gone):
+        if quiet and a - quiet[-1][1] < 0.08:
+            quiet[-1][1] = max(quiet[-1][1], b)
+        else:
+            quiet.append([a, b])
     cur = start
-    for w1, w2 in zip(inside, inside[1:]):
-        if w2["start"] - w1["end"] < gap:
+    for a, b in quiet:
+        if b - a < gap:
             continue
-        # längste echte Stille innerhalb der Lücke suchen
-        best = None
-        for a, b in silent:
-            a, b = max(a, w1["end"]), min(b, w2["start"])
-            if b - a > (best[1] - best[0] if best else 0):
-                best = (a, b)
-        if not best:
-            continue
-        cut_a, cut_b = best[0] + pad, best[1] - pad
-        if cut_b - cut_a < min_cut:
-            continue
-        pieces.append({"src": "main", "start": cur, "end": cut_a})
-        cur = cut_b
+        if b >= end - 0.05:   # Leerlauf am Ende: kurz ausklingen lassen
+            end = min(end, a + 0.3)
+            break
+        if a > start + 0.05:
+            pieces.append({"src": "main", "start": cur, "end": a + after})
+        cur = b - before
     pieces.append({"src": "main", "start": cur, "end": end})
     return [p for p in pieces if p["end"] - p["start"] > 0.1]
 
@@ -283,7 +258,7 @@ def _still_strip(video: str, src: tuple, dst: tuple, minute: int) -> int:
         return np.frombuffer(raw, np.uint8).reshape(gh, gw).astype(np.int16) if len(raw) == gw * gh else None
 
     try:
-        with ThreadPoolExecutor(4) as ex:
+        with abbruch.Pool(4) as ex:
             frames = [f for f in ex.map(grab, [minute * 60 + k * 10 + 1 for k in range(9)]) if f is not None]
     except RuntimeError:
         return 0
@@ -333,7 +308,19 @@ def _zoom_filter(strength: int, layout: str, areas: list[list[int]], z: dict) ->
     return move(0.5, 0.5 if layout in ("gaming", "fit", "mask") else 0.38)  # Gesicht sitzt eher im oberen Drittel
 
 
-def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layout: str = "face",
+def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, **kw) -> Path:
+    try:
+        return _render_clip(video, clip, words, out_dir, **kw)
+    except abbruch.Abgebrochen:
+        shutil.rmtree(out_dir / f"_{_stem(clip)}", ignore_errors=True)
+        raise
+
+
+def _stem(clip: dict) -> str:
+    return f"{clip['id']:02d}_{slug(clip.get('title', 'clip'))}"
+
+
+def _render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layout: str = "face",
                 facecam=None, with_subs: bool = True, log=print, audio_track=None, sub_style: dict | None = None,
                 opts: dict | None = None, mask: dict | None = None) -> Path:
     import numpy as np
@@ -344,7 +331,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     words = feinschnitt.words_for(clip, fuellwoerter.words_for(clip, words))
     out_dir.mkdir(parents=True, exist_ok=True)
     video = video.resolve()
-    stem = f"{clip['id']:02d}_{slug(clip.get('title', 'clip'))}"
+    stem = _stem(clip)
     out_mp4 = out_dir / f"{stem}.mp4"
     work = out_dir / f"_{stem}"
     work.mkdir(exist_ok=True)
@@ -501,7 +488,8 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     inputs = ["-i", "bild.mp4"] + (["-i", "ton.wav"] if audio.size else []) + broll_inputs
     maps = ["-map", "[v]"] + (["-map", "1:a", "-c:a", "aac", "-b:a", "192k"] if audio.size else [])
     _ffmpeg([*inputs, "-filter_complex", chain, *maps, *config.video_encoder(), "-pix_fmt", "yuv420p", "-shortest",
-             "-movflags", "+faststart", str(out_mp4.resolve())], cwd=work, timeout=max(120, total_out * 10))
+             "-movflags", "+faststart", "fertig.mp4"], cwd=work, timeout=max(120, total_out * 10))
+    (work / "fertig.mp4").replace(out_mp4)   # erst jetzt: Nach einem Abbruch bleibt der alte Clip heil
     for f in (work / "untertitel.ass",):
         if f.exists():
             f.replace(out_dir / f"{stem}.ass")

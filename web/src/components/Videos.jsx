@@ -1,6 +1,10 @@
 import { useState } from "react";
-import { ChevronRight, Clapperboard, Film, Plus, Search, Smartphone } from "lucide-react";
+import { ChevronRight, Clapperboard, Film, Plus, RotateCcw, Search, Smartphone, Trash2, X } from "lucide-react";
+import { api } from "../api.js";
+import { ask } from "../ask.js";
+import { cancelJobs } from "../cancel.js";
 import { go } from "../router.js";
+import { toast } from "../toast.js";
 import { LONGFORM } from "../umfang.js";
 import { ProjectList } from "./Projects.jsx";
 import { thumbUrl } from "./Sidebar.jsx";
@@ -14,6 +18,7 @@ const SHORT_FILTERS = [
   { id: "pruefen", label: "Zu prüfen", match: (j) => !isRunning(j.status) && (j.open_count || 0) > 0 },
   { id: "laeuft", label: "In Arbeit", match: (j) => isRunning(j.status) },
   { id: "frei", label: "Freigegeben", match: (j) => (j.approved_count || 0) > 0 },
+  { id: "stopp", label: "Unterbrochen", match: (j) => j.status === "unterbrochen" },
 ];
 
 const when = (iso) => {
@@ -23,7 +28,7 @@ const when = (iso) => {
   return days < 1 ? `heute ${d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : days < 2 ? "gestern" : d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
 };
 
-export default function Videos({ jobs, query }) {
+export default function Videos({ jobs, query, onChange }) {
   const [tab, setTab] = useState(LONGFORM && query?.tab === "long" ? "long" : "shorts");
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("alle");
@@ -33,6 +38,16 @@ export default function Videos({ jobs, query }) {
   const tabs = SHORT_FILTERS.filter((x) => { const n = jobs.filter(x.match).length; return x.id === "alle" || (n > 0 && n < jobs.length); }); // nur Filter, die etwas ändern
   const f = tabs.find((x) => x.id === filter) || SHORT_FILTERS[0];
   const shown = jobs.filter((j) => f.match(j) && (!needle || j.name.toLowerCase().includes(needle)));
+
+  // Mehrere auf einmal; eins nach dem anderen, damit die Reihenfolge der Warteschlange stimmt
+  const each = async (list, fn, done) => {
+    try { for (const j of list) await fn(j.id); toast(done); } catch (e) { toast(e.message, "bad"); }
+    onChange?.();
+  };
+  const running = jobs.filter((j) => isRunning(j.status)), stopped = f.id === "stopp" ? [...shown].reverse() : [], empty = stopped.filter((j) => !j.clip_count);
+  const removeEmpty = async () => {
+    if (await ask({ title: empty.length === 1 ? "Dieses Video aus der Liste entfernen?" : `${empty.length} Videos aus der Liste entfernen?`, text: "Entfernt werden nur unterbrochene Videos, zu denen es noch keine Clips gibt. Die Originalvideos bleiben erhalten.", ok: "Entfernen", danger: true })) each(empty, api.deleteJob, "Entfernt");
+  };
 
   return (
     <div className="page">
@@ -53,13 +68,18 @@ export default function Videos({ jobs, query }) {
 
       {LONGFORM && tab === "long" ? <ProjectList query={q} /> : (
         <>
-          {tabs.length > 1 && <div className="segmented videos-filter">
+          <div className="videos-bar">{tabs.length > 1 && <div className="segmented videos-filter">
             {tabs.map((x) => (
               <button key={x.id} className={f.id === x.id ? "active" : ""} onClick={() => setFilter(x.id)}>
                 {x.label} <span className="count">{jobs.filter(x.match).length}</span>
               </button>
             ))}
           </div>}
+          {f.id === "laeuft" && running.length > 1 && <button className="btn sm push" onClick={async () => { if (await cancelJobs(running, { alle: true })) onChange?.(); }}><X size={14} />Alle abbrechen</button>}
+          {stopped.length > 0 && <div className="push">
+            {empty.length > 0 && <button className="btn sm" onClick={removeEmpty}><Trash2 size={14} />{empty.length === stopped.length ? "Entfernen" : `${empty.length} ohne Clips entfernen`}</button>}
+            <button className="btn sm" onClick={() => each(stopped, api.restart, "Geht weiter")}><RotateCcw size={14} />{stopped.length === 1 ? "Fortsetzen" : "Alle fortsetzen"}</button>
+          </div>}</div>
           {jobs.length === 0 ? (
             <div className="empty"><Clapperboard size={26} /><div>Noch keine Videos.</div>
               <button className="btn primary" onClick={() => go("/neu")}><Plus size={16} />Erstes Video importieren</button></div>

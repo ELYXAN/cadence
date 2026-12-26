@@ -2,6 +2,7 @@ import { ArrowUpCircle, CalendarClock, ChartLine, CircleHelp, Clapperboard, Cloc
 import { isLoading, openSource, useDownloads } from "../downloads.js";
 import { go } from "../router.js";
 import { STILE } from "../umfang.js";
+import { cancelJobs } from "../cancel.js";
 import { summary, useUploads } from "../uploads.js";
 import { brief } from "./JobHero.jsx";
 import Logo from "./Logo.jsx";
@@ -67,12 +68,14 @@ function DownloadsState() {
 const WAITING_SHOWN = 4;
 
 /** Alles, was gerade läuft: Videos mit Schritt und Stand, KI-Arbeit an einzelnen Clips, darunter die wartenden Videos in ihrer Reihenfolge. */
-function Working({ jobs, route }) {
+function Working({ jobs, route, onChange }) {
   const running = jobs.filter((j) => isRunning(j.status));
   const active = running.filter((j) => j.status !== "wartet"), side = jobs.flatMap((j) => j.nebenbei || []);
   const waiting = running.filter((j) => j.status === "wartet").sort((a, b) => (a.queue_position ?? 999) - (b.queue_position ?? 999)), more = waiting.length - WAITING_SHOWN;
+  const all = async () => { if (await cancelJobs(running, { alle: true })) onChange?.(); };
   return (
     <>
+      {running.length > 1 && <div className="side-stop"><span>{running.length} Videos in Arbeit</span><button onClick={all}>Alle abbrechen</button></div>}
       {active.map((j) => {
         const { label, part, bars } = brief(j);
         return (
@@ -101,7 +104,7 @@ function Working({ jobs, route }) {
   );
 }
 
-export default function Sidebar({ jobs, route, update, patch, logOpen, onLog }) {
+export default function Sidebar({ jobs, route, update, patch, logOpen, onLog, onChange }) {
   const open = jobs.reduce((n, j) => n + (isRunning(j.status) ? 0 : j.open_count || 0), 0);
   return (
     <aside className="sidebar">
@@ -119,7 +122,7 @@ export default function Sidebar({ jobs, route, update, patch, logOpen, onLog }) 
       <div className="side-work">
         {route.view !== "new" && <UploadState />}
         <DownloadsState />
-        <Working jobs={jobs} route={route} />
+        <Working jobs={jobs} route={route} onChange={onChange} />
       </div>
 
       <nav className="nav">

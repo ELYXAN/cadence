@@ -3,12 +3,11 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from pathlib import Path
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
-from . import config, gpu
+from . import abbruch, config, gpu
 
 
 def transcribe(video: Path, out_json: Path, model_name: str = config.DEFAULT_WHISPER_MODEL,
@@ -28,6 +27,7 @@ def transcribe(video: Path, out_json: Path, model_name: str = config.DEFAULT_WHI
 
     result = {"language": info.language, "duration": info.duration, "segments": []}
     for seg in segments:
+        abbruch.pruefen()
         words = [{"start": round(w.start, 3), "end": round(w.end, 3), "word": w.word.strip()}
                  for w in (seg.words or []) if w.word.strip()]
         result["segments"].append({
@@ -54,7 +54,7 @@ def load_audio(video: Path, sr: int = 16000, track=None):
 
     cmd = [config.ffmpeg_bin(), "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(video),
            *input_audio_args(video, track), "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"]
-    raw = subprocess.run(cmd, capture_output=True, check=True).stdout
+    raw = abbruch.run(cmd, capture_output=True, check=True).stdout
     return np.frombuffer(raw, np.int16).astype(np.float32) / 32768.0
 
 

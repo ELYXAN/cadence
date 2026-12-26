@@ -25,7 +25,7 @@ CLIP_SCHEMA = {
                     "reason": {"type": "string", "description": "Warum diese Stelle funktioniert"},
                     "description": {"type": "string", "description": "Beschreibung unter dem Short, 1-3 Sätze: worum es genau in dieser Stelle geht, gern mit einer Frage an die Zuschauer. Keine Links, Kanalnamen oder Hashtags, die kommen automatisch dazu"},
                     "hashtags": {"type": "array", "items": {"type": "string"}, "description": "Genau 3, das wichtigste zuerst: das Spiel oder Thema dieser Stelle, nichts Allgemeines wie #gaming oder #fyp"},
-                    "tags": {"type": "array", "items": {"type": "string"}, "description": "30-40 Suchbegriffe für das Tag-Feld von YouTube, ohne #, die wichtigsten zuerst: Spielname, Reihe, Konsole, Thema, übliche Schreibweisen und Abkürzungen, passende kurze Wortgruppen. Zusammen etwa 500 Zeichen, nichts, was nicht zur Stelle passt"},
+                    "tags": {"type": "array", "items": {"type": "string"}, "description": "8-12 Suchbegriffe für das Tag-Feld von YouTube, ohne #: alle genannten Spiele, dann die Themen der Stelle. Den Rest ergänzt später ein eigener Schritt"},
                     "hook_text": {"type": "string", "description": "Caption: großer Aufhänger-Text im Bild ab dem ersten Frame, 4-10 Wörter, Ragebait-Potenzial, durch den Clip gedeckt, 1-2 Schlüsselwörter mit *Sternchen*"},
                     "teaser_start": {"type": "number", "description": "Bait-Hook: Start einer provokanten/kontroversen gesprochenen Aussage (ganzer Satz, 1,5-6 s, im Clip oder thematisch passend aus dem restlichen Video), die VOR dem Clip gezeigt wird; -1 wenn keine passt"},
                     "teaser_end": {"type": "number", "description": "Ende des Teasers; -1 wenn keiner"},
@@ -207,7 +207,7 @@ def _limit(seconds: float) -> int:
 
 def _search_long(transcript, audio, duration, ask, backend, model, style_rules, log, report=None) -> list[dict]:
     """Jeden Abschnitt vollständig durchsuchen, dann alle Kandidaten mit demselben Maßstab bewerten."""
-    from concurrent.futures import ThreadPoolExecutor
+    from .abbruch import Pool
 
     n_parts = max(2, round(duration / PART_SEC))
     step = duration / n_parts
@@ -230,7 +230,7 @@ def _search_long(transcript, audio, duration, ask, backend, model, style_rules, 
             report(len(done), n_parts + 1)
         return [c for c in found if a - 5 <= float(c.get("start", -1)) <= b + 5]
 
-    with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
+    with Pool(max_workers=PARALLEL) as pool:
         cands = [c for part in pool.map(one, enumerate(ranges)) for c in part]
     # Doppelte aus den Überlappungen entfernen (bessere Bewertung gewinnt)
     cands.sort(key=_score, reverse=True)

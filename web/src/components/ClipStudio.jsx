@@ -3,6 +3,7 @@ import {
   ArrowLeft, AtSign, Captions, Check, ChevronLeft, ChevronRight, Clapperboard, Download, Eye, LayoutTemplate, Loader2,
   RefreshCw, RotateCcw, Scissors, Send, Sparkles, SlidersHorizontal, Type, Undo2, X,
 } from "lucide-react";
+import Restpausen from "./Restpausen.jsx";
 import { StudioTipp } from "./Einstieg.jsx";
 import { api, clipDownload, fileUrl, mediaUrl, sourceUrl } from "../api.js";
 import { go } from "../router.js";
@@ -300,6 +301,11 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
     setSel(null);
     return saveClip(patch, before, "Schnitt aufgehoben. Strg+Z macht ihn wieder.");
   };
+  /** Übrig gebliebene Pause herausnehmen, mit derselben Luft um die Wörter wie beim Schnittgrad „Normal“ (render.JUMP_LEVELS). */
+  const cutRest = (i) => {
+    const a = i.start + 0.14, b = i.end - 0.08;
+    return saveClip({ handschnitt: moveCut(pv.hand, pv.auto, { a, b: a }, { a, b }) }, { handschnitt: pv.hand ?? null }, "Pause herausgeschnitten. Strg+Z holt sie zurück.");
+  };
   const removeTeaser = () => {
     setSel(null);
     return saveClip({ teaser_aus: true, teaser_manuell: false }, { teaser_aus: !!clip.teaser_aus, teaser_manuell: !!clip.teaser_manuell }, "Einstieg entfernt. Strg+Z holt ihn zurück.");
@@ -580,7 +586,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
               <>
                 <KiFeinschnitt job={job} clip={clip} pv={pv} locked={running} save={saveFein} reload={reload} setSel={setSel} />
                 <Fuellwoerter job={job} clip={clip} locked={running} onSaved={reload} />
-                {pv && <Tempo pv={pv} saveLook={saveLook} scope={optScope} setScope={setOptScope} />}
+                {pv && <Tempo pv={pv} saveLook={saveLook} scope={optScope} setScope={setOptScope}><Restpausen job={job} items={pv.restpausen} locked={running} onCut={cutRest} /></Tempo>}
                 {pv && <HookControls onAdjust={() => setSel({ kind: "cut", id: "einstieg" })} job={job} clip={clip} data={pv} locked={running} save={(patch, ok) => f.save(patch, ok)} />}
               </>
             )}
@@ -701,7 +707,7 @@ function SubtitleLook({ pv, saveLook, scope, setScope, children }) {
 
 // ---------------------------------------------------------------- Bereich „Schnitt“: Pausen und Zooms
 
-function Tempo({ pv, saveLook, scope, setScope }) {
+function Tempo({ pv, saveLook, scope, setScope, children }) {
   const { cut, opts } = pv.look, own = pv.scopes?.cut || [];
   const level = opts.jumpcuts ? cut.jumpcuts : "aus";
   const setJump = async (v) => {
@@ -724,6 +730,7 @@ function Tempo({ pv, saveLook, scope, setScope }) {
           ))}
         </div>
       </div>
+      {children}
       {!pv.zoom?.ki && <div className="field"><span>Heranzoomen</span>
         <div className="segmented wide">
           {[[0, "Aus"], [3, "Alle 3 s"], [5, "Alle 5 s"], [8, "Alle 8 s"]].map(([v, l]) => (

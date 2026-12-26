@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, AudioLines, Check, Clapperboard, Loader2, ScissorsLineDashed, Search } from "lucide-react";
+import { ArrowLeft, AudioLines, Check, Clapperboard, Loader2, ScissorsLineDashed, Search, X } from "lucide-react";
 import { formatDuration } from "./VideoPreview.jsx";
 import { isRunning } from "./Status.jsx";
 
@@ -7,7 +7,7 @@ import { isRunning } from "./Status.jsx";
 const TEILE = {
   hoeren: [["tonspuren", "Tonspuren prüfen"], ["transkript", "Sprache in Text umwandeln"]],
   finden: [["ton", "Lacher und laute Stellen"], ["lesen", "KI liest das Gespräch"], ["vergleichen", "Kandidaten vergleichen"], ["layout", "Layout einrichten"]],
-  schneiden: [["kamera", "Kamera-Ausschnitt prüfen"], ["aehms", "Ähms entfernen"], ["kuerzen", "Zähe Stellen kürzen"], ["zooms", "Zooms und Bildplätze setzen"]],
+  schneiden: [["kamera", "Kamera-Ausschnitt prüfen"], ["aehms", "Ähms entfernen"], ["einstieg", "Hook prüfen"], ["kuerzen", "Zähe Stellen kürzen"], ["zooms", "Zooms und Bildplätze setzen"]],
   rendern: [["untertitel", "Untertitel prüfen"], ["video", "Video rendern"], ["kontrolle", "Letzter Blick der KI"]],
 };
 
@@ -65,7 +65,7 @@ function Elapsed({ since }) {
 }
 
 /** Kopf der Video-Seite: Standbild, Titel, Eckdaten; während der Arbeit dazu die Schritte mit Fortschritt. */
-export default function JobHero({ job, children }) {
+export default function JobHero({ job, onCancel, children }) {
   const running = isRunning(job.status);
   const failed = job.status === "fehler" || job.status === "unterbrochen";
   const { steps, now, part } = position(job);
@@ -105,7 +105,8 @@ export default function JobHero({ job, children }) {
               );
             })}
           </ol>
-          <div className="jh-stage"><span>{waiting && job.queue_position > 1 ? `Platz ${job.queue_position} in der Warteschlange` : job.stage}</span>{!waiting && job.lauf?.seit && <Elapsed since={job.lauf.seit} />}</div>
+          <div className="jh-stage"><span>{waiting && job.queue_position > 1 ? `Platz ${job.queue_position} in der Warteschlange` : job.stage}</span>{!waiting && job.lauf?.seit && <Elapsed since={job.lauf.seit} />}
+            <button className="btn sm" onClick={onCancel} disabled={job.stage === "Wird abgebrochen"}><X size={14} />Abbrechen</button></div>
         </div>
       )}
       {failed && <div className="jh-run"><strong>{job.stage}</strong>{job.error && <div className="error-text">{job.error}</div>}</div>}

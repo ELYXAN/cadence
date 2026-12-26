@@ -137,6 +137,8 @@ function Beschreibung({ data, onReload }) {
         <input defaultValue={t.links_titel} onBlur={(e) => e.target.value !== t.links_titel && save({ links_titel: e.target.value })} /></label>
       <label className="field"><span>Feste YouTube-Tags <em>– mit Komma getrennt, die KI ergänzt passende je Short</em></span>
         <input defaultValue={t.tags} onBlur={(e) => e.target.value !== t.tags && save({ tags: e.target.value })} /></label>
+      <label className="field"><span>Zielgruppe <em>– danach sucht die KI die Tags aus</em></span>
+        <input defaultValue={t.zielgruppe} onBlur={(e) => e.target.value !== t.zielgruppe && save({ zielgruppe: e.target.value })} /></label>
     </section>
   );
 }
