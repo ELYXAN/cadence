@@ -170,6 +170,7 @@ class JobIn(BaseModel):
     shorts_opts: dict | None = None             # teaser, jumpcuts, progress_bar (leer = Einstellungen)
     mask_id: str | None = None                  # eigene Maske (nur mit layout "mask")
     automatik: bool = False                     # Auto-Modus: Clips danach selbst schneiden und rendern
+    freigabe: bool = True                       # im Auto-Modus vorher fragen, welche Stellen geschnitten werden
 
 
 class RenderIn(BaseModel):
@@ -255,6 +256,20 @@ def automate(job_id: str, body: RenderIn):
     """Auto-Modus für vorhandene Clips: schneiden, Texte und Zooms setzen, rendern. Veröffentlicht nichts."""
     try:
         jobs().automate(job_id, body.clip_ids)
+        return {"ok": True}
+    except JobError as exc:
+        raise _err(exc)
+
+
+class AuswahlIn(BaseModel):
+    clip_ids: list[int]   # leer = keine davon
+
+
+@app.post("/api/jobs/{job_id}/auswahl")
+def choose_clips(job_id: str, body: AuswahlIn):
+    """Freigabe vor dem Schneiden (Auto-Modus)."""
+    try:
+        jobs().choose(job_id, body.clip_ids)
         return {"ok": True}
     except JobError as exc:
         raise _err(exc)
@@ -407,6 +422,65 @@ def job_file(job_id: str, path: str, download: bool = False):
     if d not in f.parents or not f.is_file():
         raise HTTPException(404, "Datei nicht gefunden")
     return FileResponse(f, filename=f.name if download else None)
+
+
+@app.get("/api/jobs/{job_id}/clips/{clip_id}/texte")
+def clip_texts(job_id: str, clip_id: int):
+    """Titel und Beschreibung je Plattform, genau wie sie gepostet werden."""
+    from . import texte
+
+    return texte.preview(_clip_of(job_id, clip_id)[1])
+
+
+def _clip_of(job_id: str, clip_id: int) -> tuple[Path, dict]:
+    try:
+        d, clips = jobs().job_dir(job_id), jobs().get_job(job_id, log_lines=0)["clips"]
+    except JobError as exc:
+        raise _err(exc)
+    clip = next((c for c in clips if c["id"] == clip_id), None)
+    if not clip:
+        raise HTTPException(404, "Clip nicht gefunden")
+    return d, clip
+
+
+@app.get("/api/jobs/{job_id}/clips/{clip_id}/download")
+def clip_download(job_id: str, clip_id: int):
+    """Fertiger Short mit seinem Titel als Dateiname."""
+    from .downloader import file_title
+
+    d, clip = _clip_of(job_id, clip_id)
+    if not clip.get("datei") or not (d / clip["datei"]).is_file():
+        raise HTTPException(404, "Der Short ist noch nicht gerendert.")
+    return FileResponse(d / clip["datei"], filename=f"{file_title(clip.get('title') or 'Short', 100)}.mp4")
+
+
+@app.get("/api/jobs/{job_id}/download")
+def job_download(job_id: str):
+    """Alle fertigen Shorts eines Videos (ohne verworfene) als ZIP."""
+    import tempfile
+    import zipfile
+
+    from starlette.background import BackgroundTask
+
+    from .downloader import file_title
+
+    try:
+        d, job = jobs().job_dir(job_id), jobs().get_job(job_id, log_lines=0)
+    except JobError as exc:
+        raise _err(exc)
+    done = [c for c in job["clips"] if c.get("status") != "verworfen" and c.get("datei") and (d / c["datei"]).is_file()]
+    if not done:
+        raise HTTPException(404, "Noch keine fertigen Shorts.")
+    with tempfile.NamedTemporaryFile(dir=config.DATA_DIR, prefix="shorts_", suffix=".zip", delete=False) as f:
+        tmp = Path(f.name)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:   # Videos sind schon komprimiert
+            for n, c in enumerate(done, 1):
+                z.write(d / c["datei"], f"{n:02d} {file_title(c.get('title') or 'Short', 100)}.mp4")
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return FileResponse(tmp, filename=f"Shorts - {file_title(job['name'], 100)}.zip", background=BackgroundTask(tmp.unlink, missing_ok=True))
 
 
 @app.get("/api/jobs/{job_id}/thumb")
@@ -907,17 +981,18 @@ def _platform_err(exc: Exception) -> HTTPException:
 
 @app.get("/api/accounts")
 def get_accounts():
-    from . import elevenlabs
+    from . import elevenlabs, texte
 
+    settings = accounts.load_settings()
     return {"youtube": youtube.status(), "tiktok": tiktok.status(), **meta.status(),
             "elevenlabs": elevenlabs.status(),
-            "settings": accounts.load_settings()}
+            "settings": settings, "link_adressen": {k: texte.address(k, settings) for k in texte.SOCIALS}}
 
 
 @app.put("/api/settings")
 def put_settings(patch: dict):
     saved = accounts.save_settings(patch)
-    if "texte" in patch:
+    if "texte" in patch or "socials" in (patch.get("shorts") or {}):
         jobs().refresh_exports()
     return saved
 

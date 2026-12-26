@@ -1,4 +1,4 @@
-"""Einblendungen im Short: hochzählende Zahl oder Kommentar, leicht gekippt, mit Aufplopp-Animation.
+"""Einblendungen im Short: hochzählende Zahl oder kurzer Text auf einer dunklen Karte, die weich ins Bild kommt.
 
 Der Stil steht am Vorschlag (clip["feinschnitt"], art "text", Feld "stil"). Bild und Animation kommen für Renderer und Live-Vorschau von
 hier: Die Vorschau bekommt dasselbe Bild und dieselbe Kurve (`CURVE`), der Renderer fertige Einzelbilder (`frames`).
@@ -16,6 +16,7 @@ from . import caption
 STILE = ("zahl", "text")
 SS = 2
 MAX_W = 900
+KARTE, RAND, SCHRIFT, AKZENT = (10, 16, 32, 235), (120, 190, 255, 90), "#FFFFFF", "#6CC5FF"   # dunkles Blau wie der Trophy-Hour-Banner
 _ZAHL = re.compile(r"(?<!\w)(?<!-)\d[\d.,:]*(?:\s?(?:%|€|\$|£|[xX]\b|Mio\.?|Mrd\.?|k\b|K\b))?")
 
 
@@ -26,7 +27,7 @@ def _big(text: str) -> bool:
 
 
 def guess(text: str) -> str:
-    """Stil für Texte ohne Angabe: mit Zahl → große Zahl, sonst Kommentar."""
+    """Stil für Texte ohne Angabe: mit Zahl → große Zahl, sonst Text."""
     return "zahl" if _big(text) else "text"
 
 
@@ -36,13 +37,13 @@ TICK = 60  # alle Zeiten der Animation in 1/60 s
 
 
 def _curve() -> dict:
-    """rein/raus: [Größe, Deckkraft] je 1/60 s, rein mit Überschwinger. zaehlen: so lange steht jede Zwischenzahl."""
-    n_in, n_out, c = 17, 8, 2.2
+    """rein/raus: [Größe, Deckkraft] je 1/60 s, rein mit kaum sichtbarem Überschwinger. zaehlen: so lange steht jede Zwischenzahl."""
+    n_in, n_out, c = 17, 8, 0.7
     rein = []
     for k in range(n_in):
         p = k / (n_in - 1) - 1
-        rein.append([round(0.35 + 0.65 * (1 + (c + 1) * p ** 3 + c * p ** 2), 3), round(min(1, (k + 1) / 5), 2)])
-    raus = [[round(1 - 0.45 * ((k + 1) / n_out) ** 2, 3), round(1 - (k + 1) / (n_out + 1), 2)] for k in range(n_out)]
+        rein.append([round(0.86 + 0.14 * (1 + (c + 1) * p ** 3 + c * p ** 2), 3), round(min(1, (k + 1) / 5), 2)])
+    raus = [[round(1 - 0.08 * ((k + 1) / n_out) ** 2, 3), round(1 - (k + 1) / (n_out + 1), 2)] for k in range(n_out)]
     return {"rein": rein, "raus": raus, "zaehlen": 4}
 
 
@@ -81,23 +82,16 @@ def frames(imgs: list, fps: int, seconds: float) -> tuple[list, str]:
 # ---------------------------------------------------------------- Zeichnen
 
 @lru_cache(maxsize=96)
-def draw(text: str, stil: str, color: str, side: int) -> tuple:
-    """→ RGBA-Bilder (mehrere = hochzählende Zahl, das letzte bleibt stehen), leer ohne Inhalt. side −1/1: Richtung der Kippung."""
+def draw(text: str, stil: str) -> tuple:
+    """→ RGBA-Bilder (mehrere = hochzählende Zahl, das letzte bleibt stehen), leer ohne Inhalt."""
     from PIL import Image
 
-    tilt = 4
-    if stil == "zahl" and _big(text):
-        raw = [_zahl(t, text, color) for t in _count(text)]
-    else:
-        tilt, raw = 3, [_label(text, color)]
+    raw = [_zahl(t, text) for t in _count(text)] if stil == "zahl" and _big(text) else [_label(text)]
     if raw[-1] is None:
         return ()
-    turned = [im.rotate(-side * tilt, resample=Image.BICUBIC, expand=True) for im in raw]
-    crop = turned[-1].getbbox()
-    out = [im.crop(crop) for im in turned]
-    k = min(1 / SS, MAX_W / out[-1].width)
-    size = (max(1, round(out[-1].width * k)), max(1, round(out[-1].height * k)))
-    return tuple(im if im.size == size else im.resize(size, Image.LANCZOS) for im in out)
+    k = min(1 / SS, MAX_W / raw[-1].width)
+    size = (max(1, round(raw[-1].width * k)), max(1, round(raw[-1].height * k)))
+    return tuple(im.resize(size, Image.LANCZOS) for im in raw)
 
 
 @lru_cache(maxsize=96)
@@ -137,41 +131,44 @@ def _shadow(img, px: int):
     return out
 
 
-def _zahl(text: str, final: str, color: str):
-    """Zahl riesig und farbig, der Rest klein darüber bzw. darunter. Größe und Fläche nach dem Endstand `final`, damit beim Hochzählen nichts springt."""
+def _card(w: int, h: int):
     from PIL import Image, ImageDraw
+
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(img).rounded_rectangle([0, 0, w - 1, h - 1], radius=26 * SS, fill=KARTE, outline=RAND, width=2 * SS)
+    return img
+
+
+def _zahl(text: str, final: str):
+    """Zahl groß, der Rest klein darüber bzw. darunter. Größe und Fläche nach dem Endstand `final`, damit beim Hochzählen nichts springt."""
+    from PIL import ImageDraw
 
     def rows(t: str) -> list:
         plain = caption._EMOJI.sub("", caption.plain(t)).strip()
         m = _ZAHL.search(plain)
-        return [(plain[:m.start()].strip(), 68, "#FFFFFF"), (m.group().strip(), 210, color), (plain[m.end():].strip(" ,.!"), 68, "#FFFFFF")]
+        return [(plain[:m.start()].strip(), 46, SCHRIFT), (m.group().strip(), 132, AKZENT), (plain[m.end():].strip(" ,.!"), 46, SCHRIFT)]
     fitted = []
     for (now, _, _), (t, px, c) in zip(rows(text), rows(final)):
         if not t:
             continue
         px *= SS
-        while caption._font("farbig", px).getlength(t) > MAX_W * SS * 0.92 and px > 30 * SS:
+        while caption._font("farbig", px).getlength(t) > MAX_W * SS * 0.8 and px > 30 * SS:
             px = int(px * 0.94)
         fitted.append((now, t, px, c))
-    pad = 24 * SS
-    w = int(max(caption._font("farbig", px).getlength(t) for _, t, px, _ in fitted)) + 2 * pad
-    h = int(sum(px * (0.86 if px > 100 * SS else 1.12) for _, _, px, _ in fitted)) + 2 * pad
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d, y = ImageDraw.Draw(img), pad
+    high = lambda px: px * (0.92 if px > 80 * SS else 1.3)  # noqa: E731
+    img = _card(int(max(caption._font("farbig", px).getlength(t) for _, t, px, _ in fitted)) + 88 * SS, int(sum(high(px) for _, _, px, _ in fitted)) + 44 * SS)
+    d, y = ImageDraw.Draw(img), 22 * SS
     for t, _, px, c in fitted:
-        step = px * (0.86 if px > 100 * SS else 1.12)
-        d.text((w / 2, y + step / 2 + px * 0.355), t, font=caption._font("farbig", px), anchor="ms", fill=c, stroke_width=int(max(5 * SS, px * 0.055)), stroke_fill="#0A0A0E")
-        y += step
-    return _shadow(img, 9 * SS)
+        d.text((img.width / 2, y + high(px) / 2 + px * 0.355), t, font=caption._font("farbig", px), anchor="ms", fill=c)
+        y += high(px)
+    return _shadow(img, 8 * SS)
 
 
-def _label(text: str, color: str):
-    """Kommentar: fette Schrift auf farbigem Schild, *markierte* Wörter auf dunklem Grund."""
-    from PIL import Image, ImageDraw
+def _label(text: str):
+    """Kurzer Text, *markierte* Wörter in der Akzentfarbe."""
+    from PIL import ImageDraw
 
-    r, g, b = (int(color[k:k + 2], 16) for k in (1, 3, 5))
-    ink = "#0A0A0E" if 0.299 * r + 0.587 * g + 0.114 * b > 120 else "#FFFFFF"
-    size = 78 * SS
+    size = 58 * SS
     font, words = caption._font("farbig", size), caption._words(caption.clean_text(text))
     if not words:
         return None
@@ -180,24 +177,21 @@ def _label(text: str, color: str):
         em = caption._emoji(run[0], size) if run[1] else None
         return (em.width + size * 0.1 if em else 0) if run[1] else font.getlength(run[0])
     widths, space = [sum(width(r) for r in w) for w in words], font.getlength(" ")
-    lines = caption._wrap(widths, space, MAX_W * SS * 0.86)
-    px, py, step = int(size * 0.42), int(size * 0.24), int(size * 1.16)
+    lines = caption._wrap(widths, space, MAX_W * SS * 0.8)
+    step = int(size * 1.2)
     line_w = [sum(widths[a:b]) + space * (b - a - 1) for a, b in lines]
-    img = Image.new("RGBA", (int(max(line_w)) + 2 * px, step * len(lines) + 2 * py), (0, 0, 0, 0))
+    img = _card(int(max(line_w)) + 72 * SS, step * len(lines) + 40 * SS)
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle([0, 0, img.width - 1, img.height - 1], radius=int(size * 0.3), fill=color)
     for i, (a, b) in enumerate(lines):
-        x, mid = (img.width - line_w[i]) / 2, py + (i + 0.5) * step
-        for w, ww in zip(words[a:b], widths[a:b]):
-            if any(run[2] and not run[1] for run in w):
-                d.rounded_rectangle([x - size * 0.12, mid - step * 0.45, x + ww + size * 0.12, mid + step * 0.45], radius=int(size * 0.18), fill=ink)
+        x, mid = (img.width - line_w[i]) / 2, 20 * SS + (i + 0.5) * step
+        for w in words[a:b]:
             for run in w:
                 if run[1]:
                     em = caption._emoji(run[0], size)
                     if em:
                         img.alpha_composite(em, (int(x + size * 0.05), int(mid - em.height / 2)))
                 else:
-                    d.text((x, mid + size * 0.355), run[0], font=font, anchor="ls", fill=color if run[2] else ink)
+                    d.text((x, mid + size * 0.355), run[0], font=font, anchor="ls", fill=AKZENT if run[2] else SCHRIFT)
                 x += width(run)
             x += space
-    return _shadow(img, 9 * SS)
+    return _shadow(img, 8 * SS)

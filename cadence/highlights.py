@@ -23,7 +23,7 @@ CLIP_SCHEMA = {
                     "title": {"type": "string", "description": "Kurzer, neugierig machender Titel (max. 70 Zeichen)"},
                     "hook": {"type": "string", "description": "Der erste Satz, der sofort fesselt"},
                     "reason": {"type": "string", "description": "Warum diese Stelle funktioniert"},
-                    "description": {"type": "string", "description": "Beschreibung für YouTube/TikTok, 1-3 Sätze"},
+                    "description": {"type": "string", "description": "Beschreibung unter dem Short, 1-3 Sätze: worum es genau in dieser Stelle geht, gern mit einer Frage an die Zuschauer. Keine Links, Kanalnamen oder Hashtags, die kommen automatisch dazu"},
                     "hashtags": {"type": "array", "items": {"type": "string"}},
                     "hook_text": {"type": "string", "description": "Caption: großer Aufhänger-Text im Bild ab dem ersten Frame, 4-10 Wörter, Ragebait-Potenzial, durch den Clip gedeckt, 1-2 Schlüsselwörter mit *Sternchen*"},
                     "teaser_start": {"type": "number", "description": "Bait-Hook: Start einer provokanten/kontroversen gesprochenen Aussage (ganzer Satz, 1,5-6 s, im Clip oder thematisch passend aus dem restlichen Video), die VOR dem Clip gezeigt wird; -1 wenn keine passt"},

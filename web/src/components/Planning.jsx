@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, CalendarPlus, Clock, ExternalLink, List, Send, Sparkles, X } from "lucide-react";
 import { api, toLocalInput } from "../api.js";
 import { toast } from "../toast.js";
@@ -39,6 +39,15 @@ export default function Planning({ jobs }) {
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [approvedSig]);
+
+  // Plattformen vorbelegen: zuletzt gewählte, sonst alle verbundenen
+  const preset = useRef(false);
+  useEffect(() => {
+    if (!accounts || preset.current) return;
+    preset.current = true;
+    const last = accounts.settings.schedule.platforms;
+    setAuto((a) => ({ ...a, ...Object.fromEntries(PLATFORM_IDS.map((p) => [p, !!accounts[p]?.connected && (last ? last.includes(p) : true)])) }));
+  }, [accounts]);
 
   const load = useCallback(async () => {
     try {
@@ -94,13 +103,15 @@ export default function Planning({ jobs }) {
 
   const runAuto = () =>
     act(
-      () =>
-        api.autoSchedule({
+      async () => {
+        await api.saveSettings({ schedule: { platforms } });
+        return api.autoSchedule({
           job_id: auto.job || null,
           platforms,
           times: auto.times.split(/[,\s]+/).filter(Boolean),
           start: auto.start,
-        }),
+        });
+      },
       (res) => `${res.length} Termin(e) eingeplant.`,
     );
 

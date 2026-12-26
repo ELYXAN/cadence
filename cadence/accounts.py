@@ -64,7 +64,9 @@ DEFAULT_SETTINGS = {
         "kanal": "",                  # Kanal für den VOD-Import (leer = Twitch-Name aus den Socials)
     },
     "texte": {
-        "description": "",            # Standard-Beschreibung für alle Shorts (leer = Text des Clips)
+        "links": ["twitch", "youtube", "tiktok", "instagram"],   # diese Socials stehen in jeder Beschreibung (texte.py)
+        "links_titel": "Mehr von mir:",
+        "links_url": {},              # eigene Adresse statt der aus dem Namen gebauten, z. B. für den Podcast
     },
     "lernen": {
         "auto": True,                 # KI-Auswertung von selbst, sobald genug neue Shorts reif sind
@@ -79,6 +81,7 @@ DEFAULT_SETTINGS = {
     },
     "schedule": {
         "times": ["18:00"],           # Standard-Uhrzeiten für automatisches Einplanen
+        "platforms": None,            # zuletzt gewählte Plattformen (None = alle verbundenen)
         "late_limit_hours": 6,        # verpasste TikTok-/Instagram-/Facebook-Termine nur so lange nachholen
     },
 }
@@ -125,10 +128,3 @@ def save_settings(patch: dict) -> dict:
             current[section].update({k: v for k, v in values.items() if k in current[section]})
     write_json(SETTINGS_FILE, current)
     return current
-
-
-def with_description(clip: dict, settings: dict | None = None) -> dict:
-    """Clip mit der Beschreibung, die wirklich gepostet wird: Standard-Beschreibung für alle Videos, außer der Clip
-    hat eine eigene (description_own) oder es gibt keinen Standard."""
-    text = (settings or load_settings())["texte"]["description"].strip()
-    return clip if clip.get("description_own") or not text else {**clip, "description": text}

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Megaphone } from "lucide-react";
+import { AlignLeft, Megaphone } from "lucide-react";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
+import SocialIcon from "./SocialIcon.jsx";
 
 const PLATFORMS = [
   ["youtube", "YouTube", "@deinkanal"],
@@ -42,18 +43,6 @@ export function SocialFields({ saved, onSave, only }) {
 export default function ShortsSettings({ data, onReload }) {
   const s = data.settings.shorts;
   const [text, setText] = useState(s.socials_text);
-  const [desc, setDesc] = useState(data.settings.texte.description);
-  const saveDesc = async () => {
-    if (desc === data.settings.texte.description) return;
-    try {
-      await api.saveSettings({ texte: { description: desc } });
-      toast("Beschreibung für alle Videos gespeichert");
-      onReload();
-    } catch (e) {
-      toast(e.message, "bad");
-    }
-  };
-
   const save = async (patch, msg) => {
     try {
       await api.saveSettings({ shorts: patch });
@@ -65,6 +54,8 @@ export default function ShortsSettings({ data, onReload }) {
   };
 
   return (
+    <>
+    <Beschreibung data={data} onReload={onReload} />
     <section className="card account-card">
       <div className="account-head">
         <Megaphone size={20} />
@@ -94,9 +85,48 @@ export default function ShortsSettings({ data, onReload }) {
           </select>
         </label>
       </div>
-      <label className="field"><span>Beschreibung für alle Videos <em>– z. B. Links zu deinen Socials; leer = jeder Clip nutzt seinen eigenen Text</em></span>
-        <textarea rows={6} value={desc} onChange={(e) => setDesc(e.target.value)} onBlur={saveDesc} />
-      </label>
+    </section>
+    </>
+  );
+}
+
+/** Welche Kanäle unter der KI-Beschreibung stehen: Liste zum Anhaken, daneben die Adresse. */
+function Beschreibung({ data, onReload }) {
+  const t = data.settings.texte;
+  const [links, setLinks] = useState(t.links);
+  const save = async (patch) => {
+    try {
+      await api.saveSettings({ texte: patch });
+      onReload();
+    } catch (e) {
+      setLinks(t.links);
+      toast(e.message, "bad");
+    }
+  };
+  const toggle = (id, on) => { const next = on ? [...links, id] : links.filter((k) => k !== id); setLinks(next); save({ links: next }); };
+  return (
+    <section className="card account-card">
+      <div className="account-head">
+        <AlignLeft size={20} />
+        <div>
+          <h2>Kanäle in der Beschreibung</h2>
+          <p className="muted small">Die KI schreibt für jeden Short eine eigene Beschreibung. Angehakte Kanäle stehen darunter.</p>
+        </div>
+      </div>
+      <div className="link-list">
+        {["twitch", "youtube", "tiktok", "instagram", "facebook", "x", "kick", "spotify", "applepodcasts"].map((id) => {
+          const label = PLATFORMS.find(([k]) => k === id)[1], where = data.link_adressen[id];
+          return (
+            <div key={id} className="link-row">
+              <label><input type="checkbox" checked={links.includes(id)} onChange={(e) => toggle(id, e.target.checked)} /><SocialIcon id={id} />{label}</label>
+              <input key={where} aria-label={`Adresse ${label}`} defaultValue={where} placeholder={links.includes(id) ? "Adresse fehlt, erscheint so nicht" : "Adresse"}
+                onBlur={(e) => e.target.value.trim() !== where && save({ links_url: { ...t.links_url, [id]: e.target.value.trim() } })} />
+            </div>
+          );
+        })}
+      </div>
+      <label className="field"><span>Zeile darüber</span>
+        <input defaultValue={t.links_titel} onBlur={(e) => e.target.value !== t.links_titel && save({ links_titel: e.target.value })} /></label>
     </section>
   );
 }

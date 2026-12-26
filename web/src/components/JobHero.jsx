@@ -1,7 +1,15 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, AudioLines, Check, Clapperboard, ScissorsLineDashed, Search } from "lucide-react";
+import { ArrowLeft, AudioLines, Check, Clapperboard, Loader2, ScissorsLineDashed, Search } from "lucide-react";
 import { formatDuration } from "./VideoPreview.jsx";
 import { isRunning } from "./Status.jsx";
+
+// Teilschritte je Schritt, Namen wie in jobs.py (_teil). Was ein Lauf überspringt, fällt weg
+const TEILE = {
+  hoeren: [["tonspuren", "Tonspuren prüfen"], ["transkript", "Sprache in Text umwandeln"]],
+  finden: [["ton", "Lacher und laute Stellen"], ["lesen", "KI liest das Gespräch"], ["vergleichen", "Kandidaten vergleichen"], ["layout", "Layout einrichten"]],
+  schneiden: [["kamera", "Kamera-Ausschnitt prüfen"], ["aehms", "Ähms entfernen"], ["kuerzen", "Zähe Stellen kürzen"], ["zooms", "Zooms setzen"]],
+  rendern: [["untertitel", "Untertitel prüfen"], ["video", "Video rendern"], ["kontrolle", "Letzter Blick der KI"]],
+};
 
 const STEPS = {
   hoeren: { label: "Zuhören", icon: AudioLines },
@@ -20,6 +28,27 @@ function position(job) {
     : !steps.includes("schneiden") ? ["rendern", p]
     : p < 0.6 ? ["schneiden", p / 0.6] : ["rendern", (p - 0.6) / 0.4];
   return { steps, now: steps.indexOf(id), part: Math.max(0, Math.min(1, part)) };
+}
+
+const dauer = (s) => (s >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, "0")} min` : `${Math.max(1, Math.round(s))} s`);
+
+function Teile({ id, state, lauf }) {
+  const data = lauf?.teile || {};
+  const list = TEILE[id];
+  const last = list.findLastIndex(([k]) => data[k]);
+  return (
+    <ul className="jh-teile">
+      {list.map(([k, label], i) => {
+        const t = data[k], on = lauf?.teil === k && state === "active";
+        if (!t && (state === "done" || i < last)) return null;
+        const done = t && !on && t.fertig >= t.gesamt;
+        return <li key={k} className={on ? "on" : done ? "ok" : ""}>
+          {on ? <Loader2 size={12} className="spin" /> : done ? <Check size={12} /> : <i />}<span>{label}</span>
+          {t?.gesamt > 1 && !done ? <em>{Math.min(t.fertig + (on ? 1 : 0), t.gesamt)}/{t.gesamt}</em> : done && <em>{dauer(t.dauer)}</em>}
+        </li>;
+      })}
+    </ul>
+  );
 }
 
 function Elapsed({ since }) {
@@ -45,7 +74,7 @@ export default function JobHero({ job, children }) {
 
   return (
     <header className={`jh ${running ? "running" : ""} ${failed ? "failed" : ""}`}>
-      <img className="jh-back" src={`/api/jobs/${encodeURIComponent(job.id)}/thumb`} alt="" aria-hidden />
+      <div className="jh-back" aria-hidden><img src={`/api/jobs/${encodeURIComponent(job.id)}/thumb`} alt="" /></div>
       <div className="jh-top">
         <a className="icon-btn" href="#/videos" title="Zurück zu den Videos"><ArrowLeft size={16} /></a>
         <div className="jh-thumb"><img src={`/api/jobs/${encodeURIComponent(job.id)}/thumb`} alt="" onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} /></div>
@@ -65,6 +94,7 @@ export default function JobHero({ job, children }) {
                 <li key={id} className={state}>
                   <span className="jh-step"><Icon size={15} />{label}{state === "done" && <Check size={14} className="jh-check" />}{state === "active" && <b>{Math.round(part * 100)} %</b>}</span>
                   <span className="jh-bar"><i style={{ width: `${state === "done" ? 100 : state === "active" ? Math.max(2, part * 100) : 0}%` }} /></span>
+                  <Teile id={id} state={state} lauf={job.lauf} />
                 </li>
               );
             })}

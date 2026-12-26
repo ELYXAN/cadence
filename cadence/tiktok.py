@@ -238,8 +238,9 @@ def _source_info(path: str) -> dict:
 
 
 def build_caption(clip: dict) -> str:
-    tags = " ".join(clip.get("hashtags", []))
-    return f"{clip.get('title', '')} {tags}".strip()[:CAPTION_MAX]
+    """Titel, Beschreibung (samt Links aus texte.py), Hashtags."""
+    parts = (clip.get("title"), clip.get("description"), " ".join(clip.get("hashtags") or []))
+    return "\n\n".join(t.strip() for t in parts if (t or "").strip())[:CAPTION_MAX]
 
 
 def publish(video_path: str, clip: dict, settings: dict, progress=None) -> dict:

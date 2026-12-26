@@ -79,7 +79,7 @@ export default function LiveLog({ jobs, onClose }) {
         <Terminal size={14} /><strong>Live-Log</strong>
         <span className={`livelog-dot ${lost ? "off" : ""}`} /><span className="muted small">{lost ? "Keine Verbindung" : "Live"}</span>
         <label className="check-inline push small" title="Für die Fehlersuche: Anfragen, ffmpeg-Befehle, Bibliotheken und Browser-Fehler. Zugangsdaten werden herausgefiltert.">
-          <input type="checkbox" checked={details} onChange={(e) => setDetails(e.target.checked)} /> Details
+          <input type="checkbox" checked={details} onChange={(e) => setDetails(e.target.checked)} /> Show Debug Logs
         </label>
         <div className="segmented">
           <button className={onlyBad ? "" : "active"} onClick={() => setOnlyBad(false)}>Alles</button>

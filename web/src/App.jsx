@@ -115,7 +115,7 @@ export default function App() {
   else if (route.view === "plan") page = <Planning jobs={jobs} />;
   else if (route.view === "job") page = <JobView key={route.id} jobId={route.id} onChange={refreshJobs} />;
   else if (route.view === "new")
-    page = config && <NewJob key={route.query.art || "shorts"} config={config} query={route.query} onCreated={(job) => { refreshJobs(); go(`/job/${encodeURIComponent(job.id)}`); }} />;
+    page = config && <NewJob key={route.query.art || "shorts"} config={config} query={route.query} onCreated={(made) => { refreshJobs(); go(made.length > 1 ? "/videos" : `/job/${encodeURIComponent(made[0].id)}`); }} />;
   else page = <Overview jobs={jobs} steps={config?.schritte} onHideSteps={() => { setConfig((c) => ({ ...c, schritte: false })); api.saveSettings({ app: { schritte_aus: true } }).catch(() => {}); }} />;
   const intro = config && ((config.einstieg && !introSeen) || route.query.einfuehrung);
   const closeIntro = (to) => {
