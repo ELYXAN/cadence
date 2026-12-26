@@ -1,52 +1,53 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft, Check, ChevronLeft, ChevronRight, Clapperboard, Download, Eye, Film, LayoutTemplate, Loader2, Minus,
-  Plus, RefreshCw, RotateCcw, Scissors, Send, SlidersHorizontal, Sparkles, Subtitles, Type, Undo2, X,
+  ArrowLeft, AtSign, Captions, Check, ChevronLeft, ChevronRight, Clapperboard, Download, Eye, LayoutTemplate, Loader2,
+  RefreshCw, RotateCcw, Scissors, Send, Sparkles, SlidersHorizontal, Type, Undo2, X,
 } from "lucide-react";
 import { StudioTipp } from "./Einstieg.jsx";
-import { api, fileUrl, formatTime, mediaUrl, parseTime, sourceUrl } from "../api.js";
+import { api, fileUrl, mediaUrl, sourceUrl } from "../api.js";
 import { go } from "../router.js";
-import { anchorAt, applyChange, entries, findCut, moveCut, placeAt, r2 } from "../timeline.js";
+import { anchorAt, applyChange, entries, findCut, moveCut, placeAt, r2, spanAt, zoomBlocks } from "../timeline.js";
 import { toast } from "../toast.js";
 import BrollPanel from "./BrollPanel.jsx";
 import Fuellwoerter from "./Fuellwoerter.jsx";
-import KiFeinschnitt, { Endkontrolle } from "./KiFeinschnitt.jsx";
+import KiFeinschnitt, { Auswahl, Endkontrolle, Slider } from "./KiFeinschnitt.jsx";
 import DescriptionField from "./DescriptionField.jsx";
-import CaptionStep from "./CaptionStep.jsx";
+import CaptionStep, { Ideas } from "./CaptionStep.jsx";
 import { CorrectionPanel, HookControls } from "./ClipTools.jsx";
 import LivePreview from "./LivePreview.jsx";
-import Scope, { FrameHint } from "./Scope.jsx";
+import Scope, { Block, ClipCount, Menu, Toggle } from "./Panel.jsx";
 import { LayoutStep, SourceStage, useMaskDraft } from "./MaskStudio.jsx";
 import PublishDialog from "./PublishDialog.jsx";
 import { ANIMATIONS, SocialFields } from "./ShortsSettings.jsx";
 import SourcePreview from "./SourcePreview.jsx";
 import { thumbUrl } from "./Sidebar.jsx";
-import { ClipBadge, EnergyMeter, PlatformIcon, PostBadge, Progress, isRunning } from "./Status.jsx";
+import { PlatformIcon, PostBadge, Progress, isRunning } from "./Status.jsx";
 import { rememberClip } from "./StudioEntry.jsx";
 
-// Clip-Studio: ein Clip auf einer ganzen Seite. Links die Clips des Jobs, Mitte die Live-Vorschau (LivePreview –
-// so sieht der fertige Short aus, mit Playhead), rechts geführte Schritte. Gerendert wird erst im letzten Schritt.
+// Clip-Studio: ein Clip auf einer ganzen Seite. Mitte: Live-Vorschau (LivePreview, so sieht der fertige Short aus) und darunter die
+// Zeitleiste, in der alles liegt, was im Short passiert. Rechts die Werkzeuge in Bereichen ohne feste Reihenfolge; wer in der Zeitleiste
+// etwas anklickt, bekommt dort das passende Werkzeug. Oben rechts steht immer genau eine Hauptaktion: rendern, freigeben oder einplanen.
 // Maske, Untertitel-Look, Schnitt und Extras gelten fürs ganze Video, ein Clip kann abweichen (cadence/look.py).
 // decisions/2026-12-19-clip-studio-live
 
 export const studioUrl = (jobId, clipId, step) => `/job/${encodeURIComponent(jobId)}/clip/${clipId}${step ? `?schritt=${step}` : ""}`;
 
 const STEPS = [
-  { id: "zuschnitt", label: "Zuschnitt", icon: Scissors, hint: "Start, Ende, KI-Feinschnitt, Füllwörter, Einstieg" },
-  { id: "layout", label: "Layout", icon: LayoutTemplate, hint: "Maske bauen: wie das Bild ins Hochformat kommt" },
-  { id: "untertitel", label: "Untertitel", icon: Subtitles, hint: "KI-Prüfung, Look, Schlüsselwörter" },
-  { id: "caption", label: "Caption & Titel", icon: Type, hint: "Aufhänger im Bild ab der ersten Sekunde, dazu der Titel" },
-  { id: "broll", label: "B-Roll & Bild", icon: Film, hint: "Szenen und eigene Bilder einblenden" },
-  { id: "feinschliff", label: "Feinschliff", icon: SlidersHorizontal, hint: "Jump-Cuts, Zooms, Balken, Socials" },
-  { id: "posten", label: "Posten & Rendern", icon: Send, hint: "Texte prüfen, rendern, freigeben" },
+  { id: "schnitt", label: "Schnitt", icon: Scissors },
+  { id: "layout", label: "Layout", icon: LayoutTemplate },
+  { id: "caption", label: "Caption", icon: Type },
+  { id: "untertitel", label: "Untertitel", icon: Captions },
+  { id: "extras", label: "Extras", icon: SlidersHorizontal },
+  { id: "posten", label: "Posten", icon: Send },
 ];
-const STEP_IDS = STEPS.map((s) => s.id);
+const OLD_STEPS = { zuschnitt: "schnitt", broll: "extras", feinschliff: "extras" }; // frühere Adressen
+const stepOf = (x) => (STEPS.some((s) => s.id === x) ? x : OLD_STEPS[x] || null);
+const TOOL_OF = { caption: "caption", socials: "extras", broll: "extras" }; // gewähltes Element → Werkzeuge
 const FONTS = ["Montserrat Black", "Montserrat ExtraBold", "Anton", "Inter Black", "Arial Black", "Impact", "Segoe UI Black", "Bahnschrift", "Verdana"];
 const isOpen = (c) => c.status === "gerendert" || c.status === "vorgeschlagen";
 
 const fields = (c) => ({
-  emphasis: (c.emphasis || []).join(", "), title: c.title || "", description: c.description || "",
-  hashtags: (c.hashtags || []).join(" "), start: formatTime(c.start), end: formatTime(c.end),
+  emphasis: (c.emphasis || []).join(", "), title: c.title || "", description: c.description || "", hashtags: (c.hashtags || []).join(" "),
 });
 
 /** Felder eines Clips mit Autospeichern beim Verlassen; tippt man gerade, überschreiben Serverdaten nichts. */
@@ -81,26 +82,16 @@ function useClipFields(job, clip, onSaved) {
   const edit = (k, v) => { setDraft((d) => ({ ...d, [k]: v })); setDirty((d) => ({ ...d, [k]: true })); };
   const saveField = (k) => {
     if (!dirty[k]) return;
-    if (k === "start" || k === "end") {
-      const v = parseTime(draft[k]);
-      if (Number.isNaN(v)) return toast("Zeit bitte als m:ss.s oder in Sekunden angeben.", "bad");
-      return save({ [k]: v });
-    }
     return save({ [k]: draft[k] });
   };
-  const nudge = (k, delta) => {
-    const v = Math.max(0, Math.round((clip[k] + delta) * 10) / 10);
-    setDraft((d) => ({ ...d, [k]: formatTime(v) }));
-    save({ [k]: v });
-  };
-  return { draft, edit, save, saveField, nudge, saveState, setSaveState, flash };
+  return { draft, edit, save, saveField, saveState, setSaveState, flash };
 }
 
 export default function ClipStudio({ jobId, clipId, query, onChange }) {
   const [job, setJob] = useState(null);
   const [posts, setPosts] = useState([]);
   const [error, setError] = useState(null);
-  const [step, setStep] = useState(STEP_IDS.includes(query?.schritt) ? query.schritt : "zuschnitt");
+  const [step, setStep] = useState(stepOf(query?.schritt) || "schnitt");
 
   const load = useCallback(async () => {
     try {
@@ -119,7 +110,7 @@ export default function ClipStudio({ jobId, clipId, query, onChange }) {
     return () => clearInterval(t);
   }, [load, running]);
   useEffect(() => rememberClip(jobId, clipId), [jobId, clipId]);
-  useEffect(() => { if (STEP_IDS.includes(query?.schritt)) setStep(query.schritt); }, [query?.schritt]);
+  useEffect(() => { if (stepOf(query?.schritt)) setStep(stepOf(query.schritt)); }, [query?.schritt]);
   useEffect(() => {
     const url = `#${studioUrl(jobId, clipId, step)}`;
     if (window.location.hash !== url) window.history.replaceState(null, "", url);
@@ -169,7 +160,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
       if (pending.current) return; // nach dem Speichern kommt ohnehin eine neue Anfrage
       const at = edits.current;
       api.preview(job.id, clip.id)
-        .then((d) => { if (alive && at === edits.current) { setPv(d); setPvError(null); } })
+        .then((d) => { if (alive && at === edits.current) { setPv({ ...d, zooms: zoomBlocks(latest.current.clip.feinschnitt, d.pieces, d.total) }); setPvError(null); } })
         .catch((e) => alive && setPvError(e.message))
         .finally(() => alive && setPvBusy(false));
     }, 150);
@@ -222,6 +213,9 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
     return put(next).then((good) => { if (good && ok) toast(ok); return good; });
   };
 
+  const [sel, setSelRaw] = useState(null); // gewähltes Element der Zeitleiste {kind, id}
+  const setSel = (x) => { setSelRaw(x); if (TOOL_OF[x?.kind]) setStep(TOOL_OF[x.kind]); };
+  const openStep = (id) => { setSelRaw(null); setStep(id); };
   const feinRef = useRef(clip.feinschnitt);
   useEffect(() => { if (!pending.current) feinRef.current = clip.feinschnitt; }, [clip.feinschnitt, rev]); // eslint-disable-line react-hooks/exhaustive-deps
   /** KI-Feinschnitt speichern (Liste rechts, Texte in der Zeitleiste), mit Strg+Z zurück. */
@@ -231,15 +225,36 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
     remember(() => put(before), () => put(next));
     return put(next).then((good) => { if (good && ok) toast(ok); return good; });
   };
+  /** Eigener Text oder Zoom an der Abspielposition; „eigene“ bleibt, wenn die KI neu vorschlägt (feinschnitt.EIGEN). */
+  const addFein = (art, t) => {
+    const fein = feinRef.current || { start: clip.start, end: clip.end, fazit: "", items: [] };
+    const from = Math.max(0, Math.min(t, pv.total - 1)), id = Math.random().toString(36).slice(2, 10);
+    const own = { id, art, grund: "eigene", hinweis: "", aktiv: true };
+    const more = [];
+    if (art === "text") {
+      const { at, vorab } = placeAt(from, pv.pieces);
+      if (vorab != null) return toast("Während des Einstiegs geht das nicht, erst im Clip danach.", "bad");
+      more.push({ ...own, start: at, end: r2(at + 0.3), text: "Dein Text", dur: 2.5, stil: "text", y: null });
+    } else {
+      if (placeAt(from, pv.pieces).vorab != null) return toast("Während des Einstiegs geht das nicht, erst im Clip danach.", "bad");
+      if (pv.zooms.some((z) => from >= z.t0 - 0.05 && from < z.t1)) return toast("Hier ist schon ein Zoom.", "bad");
+      // Zooms im festen Takt würden mit dem ersten eigenen verschwinden: als einzelne Blöcke übernehmen
+      if (!pv.zoom?.ki) for (const p of pv.pieces) for (const [a, b] of p.src === "main" ? p.zooms : []) if (b <= from || a >= from + 2) more.push({ ...own, id: Math.random().toString(36).slice(2, 10), ...spanAt(a, b, pv.pieces), text: "Zoom" });
+      const until = Math.min(pv.total, from + 2, ...pv.zooms.map((z) => z.t0).filter((x) => x > from));
+      more.push({ ...own, ...spanAt(from, until, pv.pieces), text: "Zoom" });
+    }
+    setSel({ kind: art, id });
+    return saveFein({ ...fein, staerke: fein.staerke || pv.look.cut.zoom_staerke || undefined, items: [...fein.items, ...more] });
+  };
   const patchFein = (id, patch, ok) => saveFein({ ...feinRef.current, items: feinRef.current.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) }, ok);
 
-  const [sel, setSel] = useState(null); // gewähltes Element der Zeitleiste {kind, id}
   /** Clip-Felder speichern, mit Strg+Z zurück. before: Stand davor für dieselben Felder. */
   const saveClip = (patch, before, ok) => {
     const put = (p) => { if ("feinschnitt" in p) feinRef.current = p.feinschnitt; return enqueue(() => api.updateClip(job.id, clip.id, p)); };
     remember(() => put(before), () => put(patch));
     return put(patch).then((good) => { if (good && ok) toast(ok); return good; });
   };
+  const saveTrim = (side, value) => saveClip({ [side]: value }, { [side]: clip[side] });
   /** Schnitt aus der Schnitt-Lupe: Kanten auf `next` {a, b}. Ohne Schnitt am Clip-Rand wandert der Ausschnitt selbst. */
   const saveCut = (cut, next) => {
     if (cut.rand === "einstieg") return saveClip({ teaser: { start: next.a, end: next.b, genau: true } }, { teaser: clip.teaser });
@@ -287,12 +302,14 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
       return saveBroll(brollRef.current.map((b) => {
         const n = b.id in lane ? { ...b, spur: lane[b.id] } : b;
         if (b.id !== c.id) return n;
-        if (c.kind === "box") return { ...n, box: c.box };
+        if (c.kind === "box") return { ...n, box: c.box, fit: c.fit || n.fit };
         const pos = placeAt(c.t0, pv.pieces);
         return { ...n, ...pos, anchor: anchorAt(pos.at, pv.words) || b.anchor, dur: r2(c.t1 - c.t0), src_start: c.src_start };
       }));
     }
+    if (c.kind === "textY") return patchFein(c.id, { y: Math.round(c.y * 10000) / 10000 });
     setPv((d) => applyChange(d, { ...c, keepOutro: false }));
+    if (c.kind === "zoom") return patchFein(c.id, spanAt(c.t0, c.t1, pv.pieces));
     if (c.kind === "text") {
       const { at } = placeAt(c.t0, pv.pieces);
       return patchFein(c.id, { start: at, end: r2(at + 0.3), dur: r2(c.t1 - c.t0) });
@@ -319,13 +336,17 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
     if (x.kind === "broll") return saveBroll(brollRef.current.filter((b) => b.id !== x.id), "Entfernt. Strg+Z holt es zurück.");
     if (x.kind === "text") {
       setPv((d) => ({ ...d, texts: d.texts.filter((o) => o.id !== x.id) }));
-      return patchFein(x.id, { aktiv: false }, "Einblendung entfernt. Strg+Z holt sie zurück.");
+      return patchFein(x.id, { aktiv: false }, "Text entfernt. Strg+Z holt ihn zurück.");
+    }
+    if (x.kind === "zoom") {
+      setPv((d) => ({ ...d, zooms: d.zooms.filter((o) => o.id !== x.id) }));
+      return patchFein(x.id, { aktiv: false }, "Zoom entfernt. Strg+Z holt ihn zurück.");
     }
     setPv((d) => ({ ...d, ...(x.kind === "caption" ? { caption: null } : { socials: null, outro: 0 }) }));
     return x.kind === "caption" ? saveLook("clip", "caption", { on: false }, "Caption in diesem Clip ausgeblendet. Strg+Z holt sie zurück.")
       : saveLook("clip", "opts", { socials: false }, "Socials in diesem Clip ausgeblendet. Strg+Z holt sie zurück.");
   };
-  const openElement = (b) => setStep(b.kind === "broll" ? "broll" : b.kind === "caption" ? "caption" : b.kind === "text" ? "zuschnitt" : "feinschliff");
+  const openElement = (b) => { if (TOOL_OF[b.kind]) setStep(TOOL_OF[b.kind]); };
   const newItem = (t, more) => {
     const pos = placeAt(Math.max(0, Math.min(t, pv.total - 0.6)), pv.pieces);
     return { id: Math.random().toString(36).slice(2, 10), file: null, src_start: 0, dur: 4, ...pos, anchor: anchorAt(pos.at, pv.words),
@@ -345,7 +366,6 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
   const addFootage = (t = timeRef.current) => {
     const item = newItem(t);
     setSel({ kind: "broll", id: item.id });
-    setStep("broll");
     return saveBroll([...brollRef.current, item]);
   };
 
@@ -353,8 +373,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
   const prev = clips[idx - 1];
   const next = clips[idx + 1];
   const nextOpen = useMemo(() => clips.slice(idx + 1).find(isOpen) || clips.slice(0, idx).find(isOpen), [clips, idx]);
-  const open = (c, s = "zuschnitt") => go(studioUrl(job.id, c.id, s));
-  const si = STEP_IDS.indexOf(step);
+  const open = (c, s = "schnitt") => go(studioUrl(job.id, c.id, s));
 
   const act = async (fn, ok, then) => {
     try {
@@ -367,7 +386,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
     }
   };
   const setStatus = (status, ok, advance) => act(() => api.updateClip(job.id, clip.id, { status }), ok, advance && nextOpen ? () => open(nextOpen) : undefined);
-  const render = () => act(async () => { await md.flush(); await api.render(job.id, [clip.id]); }, clip.datei ? "Clip wird neu gerendert" : "Clip wird gerendert – die KI prüft vorher noch die Untertitel, falls nötig");
+  const render = () => act(async () => { openStep("posten"); await md.flush(); await api.render(job.id, [clip.id]); }, clip.datei ? "Clip wird neu gerendert" : "Clip wird gerendert. Prüf so lange Titel und Beschreibung.");
 
   /** Look speichern: fürs ganze Video (Abweichung dieses Clips für dieselben Werte wird entfernt) oder nur für den Clip. */
   const saveLook = (scope, part, patch, ok) => {
@@ -406,65 +425,65 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
   const rejected = clip.status === "verworfen";
   const resetTo = clip.datei ? "gerendert" : "vorgeschlagen";
   const renderingThis = running && job.status === "rendert";
-  const canApprove = clip.datei && !clip.veraendert;
+  const ready = clip.datei && !clip.veraendert; // fertiges Video zeigt den aktuellen Stand
+  const rendered = useRef(clip.rendered_at);
+  useEffect(() => { // gerade fertig gerendert: gleich zeigen
+    if (clip.rendered_at && clip.rendered_at !== rendered.current) setShowRendered(true);
+    rendered.current = clip.rendered_at;
+  }, [clip.rendered_at]);
   const center = step === "posten" && showRendered && clip.datei;
+  const picked = sel?.kind === "text" || sel?.kind === "zoom";
+
+  const main = rejected ? <button className="btn" onClick={() => setStatus(resetTo, "Clip wiederhergestellt")}><Undo2 size={15} />Wiederherstellen</button>
+    : running ? <button className="btn" disabled title={job.stage}><Loader2 size={15} className="spin" />{renderingThis ? `Rendert …${job.progress ? ` ${Math.round(job.progress * 100)} %` : ""}` : "Arbeitet …"}</button>
+      : approved && ready ? <button className="btn primary" onClick={() => setPublishing(true)}><Send size={15} />Einplanen</button>
+        : ready ? <button className="btn approve" onClick={() => setStatus("freigegeben", nextOpen ? "Freigegeben, weiter zum nächsten Clip" : "Clip freigegeben", true)}><Check size={15} />Freigeben</button>
+          : <button className="btn primary" onClick={render}>{clip.datei ? <RefreshCw size={15} /> : <Sparkles size={15} />}{clip.datei ? "Neu rendern" : "Rendern"}</button>;
 
   return (
+    <ClipCount.Provider value={clips.length}>
     <div className="studio">
       <StudioTipp />
       <header className="studio-head">
         <a className="icon-btn" href={`#/job/${encodeURIComponent(job.id)}`} title="Zurück zum Video"><ArrowLeft size={16} /></a>
-        <nav className="crumbs studio-crumbs">
-          <a href="#/videos">Videos</a><ChevronRight size={13} />
-          <a href={`#/job/${encodeURIComponent(job.id)}`} className="ellipsis" title={job.name}>{job.name}</a><ChevronRight size={13} />
-          <span>Clip {idx + 1} von {clips.length}</span>
-        </nav>
-        <span className={`save-state ${f.saveState || ""}`}>{f.saveState === "saving" ? "Speichert …" : f.saveState === "saved" ? <><Check size={13} /> Gespeichert</> : ""}</span>
-        <div className="studio-nav">
-          <button className="icon-btn" disabled={!prev} onClick={() => open(prev, step)} title="Vorheriger Clip"><ChevronLeft size={16} /></button>
-          <button className="icon-btn" disabled={!next} onClick={() => open(next, step)} title="Nächster Clip"><ChevronRight size={16} /></button>
+        <div className="studio-name">
+          <h1 title={[clip.title, clip.reason].filter(Boolean).join("\n\n")}>{clip.title}</h1>
+          <span className="muted small ellipsis" title={job.name}>{job.name}</span>
         </div>
+        <span className={`save-state ${f.saveState || ""}`}>{f.saveState === "saving" ? "Speichert …" : f.saveState === "saved" ? <><Check size={13} /> Gespeichert</> : ""}</span>
+        {clips.length > 1 && <div className="studio-nav">
+          <button className="icon-btn" disabled={!prev} onClick={() => open(prev, step)} title="Vorheriger Clip"><ChevronLeft size={16} /></button>
+          <span className="small muted">{idx + 1} / {clips.length}</span>
+          <button className="icon-btn" disabled={!next} onClick={() => open(next, step)} title="Nächster Clip"><ChevronRight size={16} /></button>
+        </div>}
+        <Menu items={[
+          { label: "Stelle im Original ansehen", icon: Eye, onClick: () => setPreview(true) },
+          clip.datei && { label: "Fertiges Video herunterladen", icon: Download, href: fileUrl(job.id, clip.datei, "?download=true") },
+          ready && !running && !rejected && { label: "Noch einmal rendern", icon: RefreshCw, onClick: render },
+          approved && { label: "Freigabe zurücknehmen", icon: RotateCcw, onClick: () => setStatus(resetTo, "Freigabe zurückgenommen") },
+        ]} />
+        {!rejected && !approved && <button className="btn ghost" onClick={() => setStatus("verworfen", "Clip verworfen", true)}><X size={15} />Verwerfen</button>}
+        {main}
+        {running && <Progress value={job.progress} slim />}
       </header>
 
-      <div className={`studio-body ${step === "layout" ? "layout-mode" : ""}`}>
-        <aside className="studio-clips">
-          <div className="studio-col-label">Clips <span className="muted">{clips.filter((c) => c.status === "freigegeben").length} frei · {clips.filter(isOpen).length} offen</span></div>
-          {clips.map((c, i) => (
-            <button key={c.id} className={`studio-clip ${c.id === clip.id ? "on" : ""} ${c.status}`} onClick={() => open(c, step)}>
-              <span className="studio-clip-thumb">
-                {c.datei ? <img src={`${thumbUrl(job.id, c.id)}&v=${c.rendered_at || 0}`} alt="" loading="lazy" /> : <Clapperboard size={14} />}
-              </span>
-              <span className="studio-clip-text">
-                <span className="studio-clip-title">{i + 1}. {c.title}</span>
-                <span className="muted small">{Math.round(c.end - c.start)} s · Score {c.score ?? "–"}{c.veraendert ? " · geändert" : ""}</span>
-              </span>
-              <span className={`status-dot ${c.status === "freigegeben" ? "ok" : c.status === "verworfen" ? "" : c.datei ? "busy" : "warn"}`} title={c.status} />
+      <div className={`studio-body ${step === "layout" ? "layout-mode" : ""} ${clips.length > 1 ? "" : "single"}`}>
+        {clips.length > 1 && <aside className="studio-clips">
+          {clips.map((c) => (
+            <button key={c.id} className={`studio-clip ${c.id === clip.id ? "on" : ""} ${c.status}`} onClick={() => open(c, step)} title={c.title}>
+              <Thumb job={job} clip={c} />
+              <span className="studio-clip-title">{c.title}</span>
+              {c.status === "freigegeben" && <Check size={14} className="ok-text" aria-label="freigegeben" />}
             </button>
           ))}
-        </aside>
+        </aside>}
 
         <section className="studio-center">
           <div className="studio-main">
-          <div className="studio-title-row">
-            <div className="studio-title">
-              <h1 title={clip.title}>{clip.title}</h1>
-              <div className="meta-chips">
-                <ClipBadge status={clip.status} />
-                <span className="muted small">{formatTime(clip.start)}–{formatTime(clip.end)} im Original · Score {clip.score ?? "–"}</span>
-                <EnergyMeter ton={clip.ton} compact />
-              </div>
-            </div>
-            {step === "posten" && clip.datei && (
-              <div className="segmented">
-                <button className={!showRendered ? "active" : ""} onClick={() => setShowRendered(false)}><Eye size={14} />Live-Vorschau</button>
-                <button className={showRendered ? "active" : ""} onClick={() => setShowRendered(true)}><Film size={14} />Gerendert</button>
-              </div>
-            )}
-          </div>
-          {running && (
-            <div className="studio-running">
-              <Loader2 size={14} className="spin" /><span className="small">{job.stage || job.status}</span>
-              <Progress value={job.progress} slim />
+          {step === "posten" && clip.datei && (
+            <div className="segmented small studio-view">
+              <button className={!showRendered ? "active" : ""} onClick={() => setShowRendered(false)}>Vorschau</button>
+              <button className={showRendered ? "active" : ""} onClick={() => setShowRendered(true)}>Fertiges Video{clip.veraendert ? " (alter Stand)" : ""}</button>
             </div>
           )}
           {pvError && <div className="banner error">{pvError}</div>}
@@ -473,14 +492,13 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
             {center ? (
               <div className="studio-video">
                 <video key={`${clip.datei}-${clip.rendered_at || ""}`} src={fileUrl(job.id, clip.datei, `?v=${clip.rendered_at || 0}`)} controls playsInline preload="metadata" />
-                {clip.veraendert && <div className="banner warn small">Seit dem Rendern geändert – das Video zeigt noch den alten Stand.</div>}
               </div>
             ) : pv ? (
-              <LivePreview jobId={job.id} clip={clip} onCut={saveCut} onSplit={splitAt} data={pv} sourceUrl={sourceUrl(job.id)} mediaUrl={mediaUrl} onEditLine={running ? undefined : editLine}
+              <LivePreview jobId={job.id} clip={clip} onCut={saveCut} onSplit={splitAt} onTrim={saveTrim} limit={job.duration || undefined} data={pv} sourceUrl={sourceUrl(job.id)} mediaUrl={mediaUrl} onEditLine={running ? undefined : editLine}
                 edit={running ? null : step === "layout" ? "mask" : step === "untertitel" || step === "caption" ? "text" : null}
                 md={md} source={source} onTextFrame={(part, patch) => saveLook(part === "caption" ? capScope : subScope, part, patch)}
                 dock={dock} sel={sel} setSel={setSel} locked={running} busy={pvBusy} initialTime={timeRef.current} timeRef={timeRef}
-                onChange={applyTimeline} onOpen={openElement} onRemove={removeElement} onAddImage={addImage} onAddFootage={addFootage}
+                onChange={applyTimeline} onOpen={openElement} onRemove={removeElement} onAddText={(t) => addFein("text", t)} onAddZoom={(t) => addFein("zoom", t)} onAddImage={addImage} onAddFootage={addFootage}
                 onUndo={() => timeTravel("undo", "redo")} onRedo={() => timeTravel("redo", "undo")}
                 canUndo={hist.current.undo.length > 0} canRedo={hist.current.redo.length > 0} />
             ) : !pvError && (
@@ -492,46 +510,19 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
         </section>
 
         <aside className="studio-tools">
-          <div className="studio-steps">
-            {STEPS.map((s, i) => (
-              <button key={s.id} className={`studio-step ${step === s.id ? "active" : ""} ${i < si ? "done" : ""}`} onClick={() => setStep(s.id)} title={s.hint}>
-                <span className="studio-step-n">{i < si ? <Check size={11} /> : i + 1}</span>
-                <span className="studio-step-label">{s.label}</span>
-              </button>
+          <nav className="studio-tabs" aria-label="Werkzeuge">
+            {STEPS.map(({ id, label, icon: Icon }) => (
+              <button key={id} className={step === id && !picked ? "active" : ""} aria-current={step === id && !picked ? "true" : undefined} onClick={() => openStep(id)}><Icon size={17} />{label}</button>
             ))}
-          </div>
+          </nav>
           <div className="studio-tool-body">
-            <div className="studio-step-head">
-              <strong>{si + 1}. {STEPS[si].label}</strong>
-              <span className="muted small">{STEPS[si].hint}</span>
-            </div>
-
-            {step === "zuschnitt" && (
+            {picked ? <Auswahl key={sel.id} sel={sel} fein={clip.feinschnitt} locked={running} patch={patchFein} save={saveFein} onRemove={() => removeElement(sel)} onClose={() => setSel(null)} /> : <>
+            {step === "schnitt" && (
               <>
-                <TrimBar clip={clip} locked={running} onSave={(start, end) => f.save({ start, end }, "Zuschnitt gespeichert")} />
-                <div className="field">
-                  <span>Start / Ende im Original <em>– {Math.round(clip.end - clip.start)} s</em></span>
-                  <div className="time-row">
-                    {["start", "end"].map((k) => (
-                      <div key={k} className="time-input">
-                        <span className="time-label">{k === "start" ? "Start" : "Ende"}</span>
-                        <button className="icon-btn sm" disabled={running} onClick={() => f.nudge(k, -0.5)} title="−0,5 s"><Minus size={14} /></button>
-                        <input value={f.draft[k]} disabled={running} onChange={(e) => f.edit(k, e.target.value)} onBlur={() => f.saveField(k)} onKeyDown={(e) => e.key === "Enter" && e.target.blur()} />
-                        <button className="icon-btn sm" disabled={running} onClick={() => f.nudge(k, 0.5)} title="+0,5 s"><Plus size={14} /></button>
-                      </div>
-                    ))}
-                  </div>
-                  <button className="btn sm ghost self-start" onClick={() => setPreview(true)}><Eye size={14} />Im Original ansehen</button>
-                </div>
-                <KiFeinschnitt job={job} clip={clip} pv={pv} locked={running} save={saveFein} reload={reload} />
+                <KiFeinschnitt job={job} clip={clip} pv={pv} locked={running} save={saveFein} reload={reload} setSel={setSel} />
                 <Fuellwoerter job={job} clip={clip} locked={running} onSaved={reload} />
+                {pv && <Tempo pv={pv} saveLook={saveLook} scope={optScope} setScope={setOptScope} />}
                 {pv && <HookControls onAdjust={() => setSel({ kind: "cut", id: "einstieg" })} job={job} clip={clip} data={pv} locked={running} save={(patch, ok) => f.save(patch, ok)} />}
-                {(clip.hook || clip.reason) && (
-                  <div className="ai-note">
-                    {clip.hook && <div className="hook">„{clip.hook}“</div>}
-                    {clip.reason && <div className="reason">{clip.reason}</div>}
-                  </div>
-                )}
               </>
             )}
 
@@ -540,10 +531,11 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
 
             {step === "untertitel" && pv && (
               <>
+                <SubtitleLook pv={pv} saveLook={saveLook} scope={subScope} setScope={setSubScope}>
+                  <label className="field"><span>Betonte Wörter</span>
+                    <input value={f.draft.emphasis} placeholder="mit Komma trennen" onChange={(e) => f.edit("emphasis", e.target.value)} onBlur={() => f.saveField("emphasis")} /></label>
+                </SubtitleLook>
                 <CorrectionPanel job={job} clip={clip} locked={running} version={corrV} autoCheck onChanged={() => { reload(); setCorrV((n) => n + 1); }} />
-                <label className="field"><span>Schlüsselwörter <em>– werden größer und farbig, mit Komma trennen</em></span>
-                  <input value={f.draft.emphasis} onChange={(e) => f.edit("emphasis", e.target.value)} onBlur={() => f.saveField("emphasis")} /></label>
-                <SubtitleLook pv={pv} saveLook={saveLook} scope={subScope} setScope={setSubScope} />
               </>
             )}
 
@@ -551,74 +543,41 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
               <CaptionStep job={job} clip={clip} pv={pv} save={f.save} saveLook={saveLook} reload={reload} scope={capScope} setScope={setCapScope} />
             )}
 
-            {step === "broll" && pv && (
-              <BrollPanel job={job} clip={clip} pieces={pv.pieces} total={pv.total} locked={running} onSaved={reload}
-                saveItems={saveBroll} onAddImage={addImage} onAddFootage={addFootage} sel={sel} setSel={setSel} />
+            {step === "extras" && pv && (
+              <>
+                <BrollPanel job={job} clip={clip} pieces={pv.pieces} locked={running} onSaved={reload} saveItems={saveBroll} sel={sel} setSel={setSel} />
+                <Extras pv={pv} saveLook={saveLook} scope={optScope} setScope={setOptScope} refresh={() => setRev((n) => n + 1)} />
+              </>
             )}
-
-            {step === "feinschliff" && pv && <FinishStep pv={pv} clip={clip} saveLook={saveLook} scope={optScope} setScope={setOptScope} refresh={() => setRev((n) => n + 1)} />}
 
             {step === "posten" && (
               <>
-                <label className="field"><span>Titel</span>
-                  <input className="title-field" value={f.draft.title} onChange={(e) => f.edit("title", e.target.value)} onBlur={() => f.saveField("title")} /></label>
-                <DescriptionField clip={clip} f={f} />
-                <label className="field"><span>Hashtags</span>
-                  <input value={f.draft.hashtags} onChange={(e) => f.edit("hashtags", e.target.value)} onBlur={() => f.saveField("hashtags")} placeholder="#tag #tag" /></label>
-                {pv && <Summary pv={pv} clip={clip} goto={setStep} />}
-                <div className="render-box">
-                  {!clip.datei ? <span className="small">Alles passt? Dann rendern – danach siehst du hier das fertige Video.</span>
-                    : clip.veraendert ? <span className="small warn-text">Seit dem letzten Rendern geändert – neu rendern, um es zu übernehmen.</span>
-                      : <span className="small ok-text">Gerendert und aktuell.</span>}
-                  <button className={`btn ${!clip.datei || clip.veraendert ? "primary" : ""}`} disabled={running || rejected} onClick={render}>
-                    {renderingThis ? <Loader2 size={15} className="spin" /> : clip.datei ? <RefreshCw size={15} /> : <Sparkles size={15} />}
-                    {renderingThis ? "Rendert …" : clip.datei ? "Neu rendern" : "Jetzt rendern"}
-                  </button>
-                </div>
-                <Endkontrolle job={job} clip={clip} locked={running} goto={setStep} reload={reload} />
-                <div className="field"><span>Veröffentlichungen</span>
-                  {clipPosts.length === 0 ? <span className="muted small">{approved ? "Noch nicht eingeplant." : "Nach dem Rendern freigeben, dann einplanen."}</span> : (
-                    <div className="post-chips">
-                      {clipPosts.map((p) => (
-                        <a key={p.id} className="post-chip" href={p.url || "#/plan"} target={p.url ? "_blank" : undefined} rel="noreferrer" title={p.error || ""}>
-                          <PlatformIcon platform={p.platform} size={20} />
-                          <span>{new Date(p.scheduled_at).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
-                          <PostBadge post={p} />
-                        </a>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                {clip.datei && <a className="btn sm ghost self-start" href={fileUrl(job.id, clip.datei, "?download=true")}><Download size={14} />Download</a>}
+                <Block>
+                  <label className="field"><span>Titel</span>
+                    <input className="title-field" maxLength={100} value={f.draft.title} onChange={(e) => f.edit("title", e.target.value)} onBlur={() => f.saveField("title")} /></label>
+                  <Ideas job={job} clip={clip} kind="titel" current={f.draft.title} before={() => f.saveField("title")} reload={reload} onPick={(v) => f.save({ title: v.replaceAll("*", "") })} />
+                  <DescriptionField clip={clip} f={f} />
+                  <label className="field"><span>Hashtags</span>
+                    <input value={f.draft.hashtags} onChange={(e) => f.edit("hashtags", e.target.value)} onBlur={() => f.saveField("hashtags")} placeholder="#tag #tag" /></label>
+                </Block>
+                <Endkontrolle job={job} clip={clip} locked={running} goto={openStep} reload={reload} />
+                {clipPosts.length > 0 && <Block title="Eingeplant">
+                  <div className="post-chips">
+                    {clipPosts.map((p) => (
+                      <a key={p.id} className="post-chip" href={p.url || "#/plan"} target={p.url ? "_blank" : undefined} rel="noreferrer" title={p.error || ""}>
+                        <PlatformIcon platform={p.platform} size={20} />
+                        <span>{new Date(p.scheduled_at).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
+                        <PostBadge post={p} />
+                      </a>
+                    ))}
+                  </div>
+                </Block>}
               </>
             )}
+            </>}
           </div>
         </aside>
       </div>
-
-      <footer className="studio-foot">
-        <button className="btn ghost" disabled={si === 0} onClick={() => setStep(STEP_IDS[si - 1])}><ChevronLeft size={15} />Zurück</button>
-        {!rejected && step !== "posten" && <button className="btn ghost danger" onClick={() => setStatus("verworfen", "Clip verworfen", true)}><X size={15} />Clip verwerfen</button>}
-        <span className="push" />
-        {rejected ? (
-          <button className="btn" onClick={() => setStatus(resetTo, "Clip wiederhergestellt")}><Undo2 size={15} />Wiederherstellen</button>
-        ) : step !== "posten" ? (
-          <button className="btn primary" onClick={() => setStep(STEP_IDS[si + 1])}>Weiter: {STEPS[si + 1].label}<ChevronRight size={15} /></button>
-        ) : approved ? (
-          <>
-            <button className="btn ghost" onClick={() => setStatus(resetTo, "Freigabe zurückgenommen")}><RotateCcw size={15} />Freigabe zurücknehmen</button>
-            <button className="btn primary" onClick={() => setPublishing(true)}><Send size={15} />Veröffentlichen</button>
-          </>
-        ) : (
-          <>
-            <button className="btn ghost danger" onClick={() => setStatus("verworfen", "Clip verworfen", true)}><X size={15} />Verwerfen</button>
-            <button className="btn approve" disabled={!canApprove} title={!clip.datei ? "Erst rendern" : clip.veraendert ? "Geändert – erst neu rendern" : ""}
-              onClick={() => setStatus("freigegeben", nextOpen ? "Freigegeben – weiter zum nächsten Clip" : "Clip freigegeben", true)}>
-              <Check size={15} />{nextOpen ? "Freigeben & nächster Clip" : "Freigeben"}
-            </button>
-          </>
-        )}
-      </footer>
 
       {preview && <SourcePreview job={job} clip={clip} onClose={() => setPreview(false)} />}
       {publishing && (
@@ -626,70 +585,28 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
           onDone={() => { setPublishing(false); toast("Veröffentlichung eingeplant"); reload(); }} />
       )}
     </div>
+    </ClipCount.Provider>
   );
 }
 
-// ---------------------------------------------------------------- Schritt 1: Zuschnitt auf der Quell-Zeitachse
-
-function TrimBar({ clip, locked, onSave }) {
-  const ref = useRef(null);
-  const [sel, setSel] = useState([clip.start, clip.end]);
-  useEffect(() => setSel([clip.start, clip.end]), [clip.start, clip.end]);
-  const pad = Math.max(15, (clip.end - clip.start) * 0.4);
-  const a0 = Math.max(0, clip.start - pad), a1 = clip.end + pad;
-  const pct = (x) => `${((x - a0) / (a1 - a0)) * 100}%`;
-  const down = (which) => (e) => {
-    if (locked) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const r = ref.current.getBoundingClientRect();
-    const t0 = a0 + ((e.clientX - r.left) / r.width) * (a1 - a0);
-    const s0 = [...sel];
-    let cur = s0;
-    const move = (ev) => {
-      const tt = a0 + ((ev.clientX - r.left) / r.width) * (a1 - a0);
-      const d = tt - t0;
-      if (which === "l") cur = [Math.min(Math.max(a0, s0[0] + d), s0[1] - 3), s0[1]];
-      else if (which === "r") cur = [s0[0], Math.max(Math.min(a1, s0[1] + d), s0[0] + 3)];
-      else cur = [Math.max(a0, s0[0] + d), Math.max(a0, s0[0] + d) + (s0[1] - s0[0])];
-      cur = cur.map((x) => Math.round(x * 10) / 10);
-      setSel(cur);
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      if (cur[0] !== clip.start || cur[1] !== clip.end) onSave(cur[0], cur[1]);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-  return (
-    <div className="field">
-      <span>Ausschnitt aus dem Original <em>– Ränder ziehen; die Vorschau zeigt sofort den neuen Schnitt</em></span>
-      <div className="trim" ref={ref}>
-        <div className="trim-sel" style={{ left: pct(sel[0]), width: `calc(${pct(sel[1])} - ${pct(sel[0])})` }} onPointerDown={down("m")}>
-          <span className="trim-grip l" onPointerDown={down("l")} />
-          <span className="trim-len">{Math.round(sel[1] - sel[0])} s</span>
-          <span className="trim-grip r" onPointerDown={down("r")} />
-        </div>
-      </div>
-      <div className="trim-scale"><span>{formatTime(a0)}</span><span>{formatTime(sel[0])} – {formatTime(sel[1])}</span><span>{formatTime(a1)}</span></div>
-    </div>
-  );
+/** Kleines Bild eines Clips: aus dem fertigen Short, sonst aus dem Original. */
+export function Thumb({ job, clip }) {
+  const [gone, setGone] = useState(false);
+  const src = `${thumbUrl(job.id, clip.id)}&v=${clip.rendered_at || `h${Math.round(clip.start)}`}`;
+  useEffect(() => setGone(false), [src]);
+  return <span className="clip-thumb">{gone ? <Clapperboard size={14} /> : <img src={src} alt="" loading="lazy" onError={() => setGone(true)} />}</span>;
 }
 
-// ---------------------------------------------------------------- Schritt 3: Untertitel-Look
+// ---------------------------------------------------------------- Bereich „Untertitel“
 
-function SubtitleLook({ pv, saveLook, scope, setScope }) {
+function SubtitleLook({ pv, saveLook, scope, setScope, children }) {
   const ownKeys = pv.scopes?.subtitles || [];
   const s = pv.look.subtitles || {};
   const set = (patch) => saveLook(scope, "subtitles", patch);
-  const generic = !["bunt", "clean"].includes(s.animation);
+  const generic = !["bunt", "clean"].includes(s.animation), words = s.words || (s.animation === "clean" ? 2 : 3);
   return (
-    <div className="look-box">
-      <div className="row-between"><strong className="small">Look der Untertitel</strong></div>
-      <Scope scope={scope} setScope={setScope} own={ownKeys.length > 0} onReset={() => saveLook("clip", "subtitles", Object.fromEntries(ownKeys.map((k) => [k, null])), "Wieder wie das Video")} />
-      <label className="field"><span>Vorlage</span>
+    <Block title="Aussehen" action={<Scope scope={scope} setScope={setScope} own={ownKeys.length > 0} onReset={() => saveLook("clip", "subtitles", Object.fromEntries(ownKeys.map((k) => [k, null])), "Wieder wie die anderen Clips")} />}>
+      <label className="field"><span>Animation</span>
         <select value={s.animation || "bunt"} onChange={(e) => set({ animation: e.target.value })}>
           {ANIMATIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select></label>
@@ -698,8 +615,8 @@ function SubtitleLook({ pv, saveLook, scope, setScope }) {
           <select value={s.font || "Montserrat Black"} onChange={(e) => set({ font: e.target.value })}>
             {FONTS.map((x) => <option key={x}>{x}</option>)}
           </select></label>
-        <label className="field"><span>Wörter pro Einblendung <em>{s.words || (s.animation === "clean" ? 2 : 3)}</em></span>
-          <input type="range" min="1" max="6" value={s.words || (s.animation === "clean" ? 2 : 3)} onChange={(e) => set({ words: +e.target.value })} /></label>
+        <label className="field"><span>Wörter auf einmal <em>{words}</em></span>
+          <input type="range" min="1" max="6" value={words} onChange={(e) => set({ words: +e.target.value })} /></label>
         {s.animation !== "bunt" && (
           <label className="field"><span>{s.animation === "clean" ? "Farbe Schlüsselwort" : "Farbe aktives Wort"}</span>
             <input type="color" value={s.highlight || (s.animation === "clean" ? "#FFD21F" : "#FFE500")} onChange={(e) => set({ highlight: e.target.value })} /></label>
@@ -708,24 +625,18 @@ function SubtitleLook({ pv, saveLook, scope, setScope }) {
           <label className="field"><span>Farbe Betonung</span>
             <input type="color" value={s.emphasis_color || "#FF3B5C"} onChange={(e) => set({ emphasis_color: e.target.value })} /></label>
         )}
-        {generic && (
-          <label className="switch-row compact">
-            <input type="checkbox" className="switch" checked={!!s.uppercase} onChange={(e) => set({ uppercase: e.target.checked })} />
-            <span><strong>Großbuchstaben</strong></span>
-          </label>
-        )}
       </div>
-      <FrameHint onReset={() => set({ y: null, scale: null })} />
-      {s.animation === "bunt" && <p className="muted small">„Bunt“: das aktive Wort ploppt farbig auf, die Farbe wechselt von Wort zu Wort.</p>}
-    </div>
+      {generic && <Toggle label="Großbuchstaben" checked={!!s.uppercase} onChange={(uppercase) => set({ uppercase })} />}
+      {children}
+      <button className="btn sm ghost self-start" onClick={() => set({ y: null, scale: null })} title="Im Bild ziehst du die Untertitel an ihrem Rahmen, die Ecken ändern die Größe"><Undo2 size={13} />Größe und Position zurücksetzen</button>
+    </Block>
   );
 }
 
-// ---------------------------------------------------------------- Schritt 5: Feinschliff
+// ---------------------------------------------------------------- Bereich „Schnitt“: Pausen und Zooms
 
-function FinishStep({ pv, clip, saveLook, scope, setScope, refresh }) {
-  const own = [...(pv.scopes?.cut || []), ...(pv.scopes?.opts || [])];
-  const { cut, opts } = pv.look;
+function Tempo({ pv, saveLook, scope, setScope }) {
+  const { cut, opts } = pv.look, own = pv.scopes?.cut || [];
   const level = opts.jumpcuts ? cut.jumpcuts : "aus";
   const setJump = async (v) => {
     if (v === "aus") await saveLook(scope, "opts", { jumpcuts: false });
@@ -734,59 +645,49 @@ function FinishStep({ pv, clip, saveLook, scope, setScope, refresh }) {
       if (!opts.jumpcuts) await saveLook(scope, "opts", { jumpcuts: true });
     }
   };
-  const [strength, setStrength] = useState(cut.zoom_staerke || 8);
-  useEffect(() => setStrength(cut.zoom_staerke || 8), [cut.zoom_staerke]);
   const reset = async () => {
-    const c = pv.scopes?.cut || [], o = pv.scopes?.opts || [];
-    if (c.length) await saveLook("clip", "cut", Object.fromEntries(c.map((k) => [k, null])));
-    if (o.length) await saveLook("clip", "opts", Object.fromEntries(o.map((k) => [k, null])), "Wieder wie das Video");
+    if (own.length) await saveLook("clip", "cut", Object.fromEntries(own.map((k) => [k, null])));
+    if (pv.scopes?.opts?.includes("jumpcuts")) await saveLook("clip", "opts", { jumpcuts: null });
   };
   return (
-    <>
-      <Scope scope={scope} setScope={setScope} own={own.length > 0} onReset={reset} />
-      <div className="field"><span>Jump-Cuts <em>– schneidet nur echte Sprechpausen heraus</em></span>
+    <Block title="Tempo" action={<Scope scope={scope} setScope={setScope} own={own.length > 0 || pv.scopes?.opts?.includes("jumpcuts")} onReset={reset} />}>
+      <div className="field"><span>Sprechpausen kürzen {pv.removed?.length > 0 && <em>{pv.removed.reduce((a, r) => a + r.end - r.start, 0).toFixed(1).replace(".", ",")} s raus</em>}</span>
         <div className="segmented wide">
           {[["aus", "Aus"], ["sanft", "Sanft"], ["normal", "Normal"], ["stark", "Stark"]].map(([v, l]) => (
             <button key={v} className={level === v ? "active" : ""} onClick={() => setJump(v)}>{l}</button>
           ))}
         </div>
-        {pv.removed?.length > 0 && <span className="muted small">{pv.removed.length} Pausen entfernt ({pv.removed.reduce((a, r) => a + r.end - r.start, 0).toFixed(1).replace(".", ",")} s)</span>}
       </div>
-      <div className="field"><span>Punch-in-Zooms <em>– {pv.zoom?.areas?.length ? "nur die Facecam kommt näher" : "kurzes Heranzoomen für Tempo"}</em></span>
+      {!pv.zoom?.ki && <div className="field"><span>Heranzoomen</span>
         <div className="segmented wide">
-          {[[0, "Aus"], [3, "alle 3 s"], [5, "alle 5 s"], [8, "alle 8 s"]].map(([v, l]) => (
+          {[[0, "Aus"], [3, "Alle 3 s"], [5, "Alle 5 s"], [8, "Alle 8 s"]].map(([v, l]) => (
             <button key={v} className={(cut.zoom_alle || 0) === v ? "active" : ""} onClick={() => saveLook(scope, "cut", { zoom_alle: v })}>{l}</button>
           ))}
         </div>
-        {pv.zoom?.ki && <span className="muted small">Bei diesem Clip setzt der KI-Feinschnitt die Zooms, der feste Takt pausiert.</span>}
-        {cut.zoom_alle > 0 && !pv.zoom?.ki && (
-          <label className="field"><span>Stärke <em>{strength} %</em></span>
-            <input type="range" min="3" max="25" value={strength} onChange={(e) => setStrength(+e.target.value)}
-              onPointerUp={() => saveLook(scope, "cut", { zoom_staerke: strength })} onKeyUp={() => saveLook(scope, "cut", { zoom_staerke: strength })} /></label>
-        )}
-      </div>
-      <label className="switch-row compact">
-        <input type="checkbox" className="switch" checked={!!opts.progress_bar} onChange={(e) => saveLook(scope, "opts", { progress_bar: e.target.checked })} />
-        <span><strong>Fortschrittsbalken</strong><span className="muted small block">zeigt unten, wie viel noch kommt</span></span>
-      </label>
-      <label className="switch-row compact">
-        <input type="checkbox" className="switch" checked={!!opts.socials} onChange={(e) => saveLook(scope, "opts", { socials: e.target.checked })} />
-        <span><strong>Socials</strong><span className="muted small block">Kanäle unter <a className="link inline" href="#/einstellungen?bereich=shorts">Einstellungen → Shorts-Standards</a></span></span>
-      </label>
-      {opts.socials && (
+      </div>}
+      {!pv.zoom?.ki && cut.zoom_alle > 0 && <Slider label="Zoomstärke" value={cut.zoom_staerke || 8} min={3} max={25} onSave={(v) => saveLook(scope, "cut", { zoom_staerke: v })} />}
+    </Block>
+  );
+}
+
+// ---------------------------------------------------------------- Bereich „Extras“: Kanäle und Fortschrittsbalken
+
+function Extras({ pv, saveLook, scope, setScope, refresh }) {
+  const own = (pv.scopes?.opts || []).filter((k) => k !== "jumpcuts"), { opts } = pv.look;
+  const set = (patch) => saveLook(scope, "opts", patch);
+  return (
+    <Block title="Einblenden" action={<Scope scope={scope} setScope={setScope} own={own.length > 0} onReset={() => saveLook("clip", "opts", Object.fromEntries(own.map((k) => [k, null])), "Wieder wie die anderen Clips")} />}>
+      <Toggle label="Fortschrittsbalken" checked={!!opts.progress_bar} onChange={(v) => set({ progress_bar: v })} />
+      <Toggle label="Meine Kanäle" checked={!!opts.socials} onChange={(v) => set({ socials: v })} />
+      {opts.socials && <>
         <div className="segmented wide">
-          <button className={opts.socials_mode !== "outro" ? "active" : ""} onClick={() => saveLook(scope, "opts", { socials_mode: "overlay", socials_seconds: null, socials_start: null })}>Über dem Clip</button>
-          <button className={opts.socials_mode === "outro" ? "active" : ""} onClick={() => saveLook(scope, "opts", { socials_mode: "outro", socials_seconds: null, socials_start: null })}>Kurzer Abspann danach</button>
+          <button className={opts.socials_mode !== "outro" ? "active" : ""} onClick={() => set({ socials_mode: "overlay", socials_seconds: null, socials_start: null })}>Über dem Clip</button>
+          <button className={opts.socials_mode === "outro" ? "active" : ""} onClick={() => set({ socials_mode: "outro", socials_seconds: null, socials_start: null })}>Abspann danach</button>
         </div>
-      )}
-      {pv.socials && (
-        <div className="row-between">
-          <span className="muted small">Dauer {opts.socials_seconds ? `${String(opts.socials_seconds).replace(".", ",")} s` : "automatisch"} – den grünen Balken in der Zeitleiste kannst du ziehen, auch mitten in den Clip.</span>
-          {(!!opts.socials_seconds || opts.socials_start != null) && <button className="btn sm ghost" onClick={() => saveLook(scope, "opts", { socials_seconds: 0, socials_start: null })}><Undo2 size={13} />Automatisch</button>}
-        </div>
-      )}
-      {opts.socials && <SocialNames missing={!pv.socials} refresh={refresh} />}
-    </>
+        {pv.socials && (!!opts.socials_seconds || opts.socials_start != null) && <button className="btn sm ghost self-start" onClick={() => set({ socials_seconds: 0, socials_start: null })}><Undo2 size={13} />Zeit automatisch</button>}
+        <SocialNames missing={!pv.socials} refresh={refresh} />
+      </>}
+    </Block>
   );
 }
 
@@ -806,33 +707,9 @@ function SocialNames({ missing, refresh }) {
   };
   return (
     <>
-      {missing && <p className="small warn-text">Es fehlen noch deine Kanalnamen, deshalb erscheint nichts. Trag mindestens einen ein:</p>}
-      {!open && <button className="btn sm ghost" onClick={() => setOpen(true)}>Kanalnamen ändern</button>}
+      {missing && <p className="small warn-text">Trag mindestens einen Kanalnamen ein, sonst erscheint nichts.</p>}
+      {!open && <button className="btn sm ghost self-start" onClick={() => setOpen(true)}><AtSign size={13} />Kanalnamen ändern</button>}
       {open && saved && <div className="form-grid compact"><SocialFields saved={saved} onSave={save} /></div>}
     </>
-  );
-}
-
-// ---------------------------------------------------------------- Schritt 6: Zusammenfassung
-
-function Summary({ pv, clip, goto }) {
-  const s = pv.look.subtitles || {};
-  const anim = (ANIMATIONS.find(([v]) => v === s.animation) || [s.animation, s.animation])[1].split(" – ")[0];
-  const rows = [
-    ["zuschnitt", "Zuschnitt", `${Math.round(clip.end - clip.start)} s Original → ${Math.round(pv.total)} s Short${pv.fillers?.count ? ` · ${pv.fillers.count} Füllwörter raus` : ""}${pv.fein?.count ? ` · KI hat ${String(pv.fein.seconds).replace(".", ",")} s gestrichen` : ""}${pv.pieces[0]?.src === "teaser" ? " · mit Einstieg" : ""}`],
-    ["layout", "Layout", pv.look.mask?.name || "–"],
-    ["untertitel", "Untertitel", `${anim}, ${s.font || "Montserrat Black"}`],
-    ["caption", "Caption", pv.caption ? (clip.hook_text || "").replace(/\*/g, "") : "keine"],
-    ["broll", "B-Roll & Bild", pv.broll.length ? `${pv.broll.length} Einblendung${pv.broll.length > 1 ? "en" : ""}` : "keine"],
-    ["feinschliff", "Feinschliff", [pv.look.opts.jumpcuts ? `Jump-Cuts ${pv.look.cut.jumpcuts}` : "ohne Jump-Cuts", pv.zoom?.ki ? "Zooms von der KI" : pv.look.cut.zoom_alle ? `Zoom alle ${pv.look.cut.zoom_alle} s` : null, pv.progress_bar ? "Balken" : null, pv.socials ? "Socials" : null].filter(Boolean).join(" · ")],
-  ];
-  return (
-    <div className="summary">
-      {rows.map(([id, label, text]) => (
-        <button key={id} className="summary-row" onClick={() => goto(id)} title="Zu diesem Schritt">
-          <span className="muted small">{label}</span><span className="small">{text}</span><ChevronRight size={13} className="muted" />
-        </button>
-      ))}
-    </div>
   );
 }

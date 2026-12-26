@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Crop, ImagePlus, Loader2, Play, RotateCcw, Save, ScanFace, SquareDashed } from "lucide-react";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
-import Scope from "./Scope.jsx";
+import Scope, { Block } from "./Panel.jsx";
 import { Box, LayerPanel, MaskIcon, addCrop, addImage, cropColor, facecamTarget, snapper } from "./Masks.jsx";
 
 // Schritt „Layout“ im Clip-Studio: Maske bauen und im fertigen Short sehen, auf einem Bildschirm.
@@ -137,7 +137,6 @@ export function SourceStage({ job, clip, md, source, locked }) {
     <div className="src-col">
       <div className="mask-panel-head">
         <strong>Quelle</strong>
-        <span className="muted small">Rahmen = was im Short zu sehen ist</span>
         <button className="icon-btn sm push" onClick={md.undo} disabled={!md.canUndo || locked} title="Rückgängig (Strg+Z)"><RotateCcw size={14} /></button>
       </div>
       <div className="src-stage" ref={stage} onPointerDown={() => setSel(null)}>
@@ -156,7 +155,7 @@ export function SourceStage({ job, clip, md, source, locked }) {
           {busy === "face" ? <Loader2 size={14} className="spin" /> : <ScanFace size={14} />}Facecam suchen</button>
         <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { upload(e.target.files[0]); e.target.value = ""; }} />
       </div>
-      <p className="muted small">Hier wählst du, <strong>was</strong> gezeigt wird, im Short daneben, <strong>wo</strong> es liegt. Gleiche Farbe = gleiches Element. Umschalt hält das Seitenverhältnis, Alt schaltet das Einrasten aus, Pfeiltasten schieben fein.</p>
+      <p className="muted small" title="Umschalt hält das Seitenverhältnis, Alt schaltet das Einrasten aus, Pfeiltasten schieben fein">Links wählst du, <strong>was</strong> gezeigt wird, rechts, <strong>wo</strong> es liegt.</p>
     </div>
   );
 }
@@ -245,8 +244,6 @@ export function LayoutStep({ job, clip, clips, pv, md, source, reload, flash, sc
   const isPreset = (p) => !current.id && (current.name || "").toLowerCase().startsWith(p.name.split(",")[0].toLowerCase());
   return (
     <>
-      <Scope scope={scope} setScope={setScope} own={own} onReset={() => choose({ reset: true }, "reset")} />
-
       {newer && !auto && (
         <div className="banner warn small mask-newer">
           <span>Die Vorlage „{tpl.name}“ wurde geändert.</span>
@@ -254,28 +251,26 @@ export function LayoutStep({ job, clip, clips, pv, md, source, reload, flash, sc
         </div>
       )}
 
-      <div className="field"><span>Vorlage</span>
+      <Block title="Vorlage" action={<Scope scope={scope} setScope={setScope} own={own} onReset={() => choose({ reset: true }, "reset")} />}>
         <div className="mask-pick">
           {(masks || []).map((m) => (
             <button key={m.id} className={`mask-opt ${current.id === m.id ? "on" : ""}`} onClick={() => choose({ mask_id: m.id }, m.id)} disabled={off} title={m.notiz || m.name}>
               <MaskIcon mask={m} size={36} />
-              <span><strong>{m.name}</strong><span className="muted small block">{busy === m.id ? "wird übernommen …" : current.id === m.id && current.angepasst ? "angepasst" : "eigene Vorlage"}</span></span>
+              <span><strong>{m.name}</strong><span className="muted small block">{busy === m.id ? "wird übernommen …" : current.id === m.id && current.angepasst ? "angepasst" : ""}</span></span>
             </button>
           ))}
           {PRESETS.map((p) => (
-            <button key={p.id} className={`mask-opt ${isPreset(p) ? "on" : ""}`} onClick={() => choose({ preset: p.id }, p.id)} disabled={off}>
+            <button key={p.id} className={`mask-opt ${isPreset(p) ? "on" : ""}`} onClick={() => choose({ preset: p.id }, p.id)} disabled={off} title={p.hint}>
               <MaskIcon mask={PRESET_ICON[p.id]} size={36} />
-              <span><strong>{p.name}</strong><span className="muted small block">{busy === p.id ? "wird erkannt …" : p.hint}</span></span>
+              <span><strong>{p.name}</strong><span className="muted small block">{busy === p.id ? "wird erkannt …" : ""}</span></span>
             </button>
           ))}
         </div>
-      </div>
-
       <div className="mask-tpl">
         {name === null ? (
           <>
             {tpl && current.angepasst !== false && <button className="btn sm" disabled={off} onClick={() => saveTemplate(true)}><Save size={14} />„{tpl.name}“ aktualisieren</button>}
-            <button className="btn sm" disabled={off} onClick={() => setName("")}><SquareDashed size={14} />Als neue Vorlage speichern</button>
+            <button className="btn sm ghost" disabled={off} onClick={() => setName("")} title="Dann kannst du dieses Layout auch in anderen Videos nutzen"><SquareDashed size={14} />Als Vorlage speichern</button>
           </>
         ) : (
           <>
@@ -286,7 +281,7 @@ export function LayoutStep({ job, clip, clips, pv, md, source, reload, flash, sc
           </>
         )}
       </div>
-      <p className="muted small">Änderungen gelten sofort für {scope === "clip" ? "diesen Clip" : "alle Clips dieses Videos"}. Eine Vorlage brauchst du nur, um das Layout in anderen Videos wieder zu nutzen.</p>
+      </Block>
 
       {!locked && <LayerPanel mask={md.mask} sel={md.sel} setSel={md.setSel} change={md.change} srcSize={source.current}
         uploadBackground={async (f) => { await md.flush(); return (await api.uploadClipMaskAsset(job.id, clip.id, f)).file; }} />}

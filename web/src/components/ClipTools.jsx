@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Loader2, Play, Scissors, Search, SpellCheck, Sparkles, Undo2, X } from "lucide-react";
+import { ArrowRight, Loader2, Play, Scissors, Search, Sparkles, Undo2, X } from "lucide-react";
 import { api, sourceUrl } from "../api.js";
 import { toast } from "../toast.js";
+import { Block } from "./Panel.jsx";
 
-// Werkzeuge im Clip-Studio: Einstieg (Schritt „Zuschnitt“) und Untertitel-Korrekturen (Schritt
+// Werkzeuge im Clip-Studio: Einstieg (Bereich „Schnitt“) und Untertitel-Korrekturen (Bereich
 // „Untertitel“, KI-Prüfung startet dort automatisch). Grundlage sind die Vorschau-Daten (cadence/preview.py).
 
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -15,29 +16,24 @@ export function HookControls({ job, clip, data, locked, save, onAdjust }) {
   const teaserText = (data?.words || []).filter((w) => w.teaser).map((w) => w.word.trim()).join(" ");
   const teaserDur = teaserActive ? data.pieces[0].end - data.pieces[0].start : 0;
   return (
-    <>
-      <div className="field"><span>Einstieg <em>– ein Satz vorneweg, weich übergeblendet</em></span>
-        <div className="studio-box">
-          {teaserActive ? (
-            <span className="small">„{teaserText || "…"}“ <span className="muted">({teaserDur.toFixed(1).replace(".", ",")} s vorneweg)</span></span>
-          ) : (
-            <span className="muted small">Kein Einstieg – der Clip startet direkt.</span>
-          )}
-          <div className="mg-row">
-            <button className="btn sm" onClick={() => setPicking(true)} disabled={locked}><Search size={13} />Stelle wählen</button>
-            {teaserActive && <button className="btn sm" onClick={onAdjust} disabled={locked}><Scissors size={13} />Nachstellen</button>}
-            {teaserActive && <button className="btn ghost sm" onClick={() => save({ teaser_aus: true, teaser_manuell: false }, "Einstieg entfernt")}><X size={13} />Entfernen</button>}
-            {!teaserActive && clip.teaser && !clip.teaser_aus && (
-              <button className="btn ghost sm" title="Vorschlag der KI übernehmen" onClick={() => save({ teaser_aus: false, teaser_manuell: true }, "KI-Vorschlag übernommen")}><Sparkles size={13} />KI-Vorschlag</button>
-            )}
-          </div>
+    <Block title="Einstieg" action={!teaserActive && (
+      <div className="pb-actions">
+        {clip.teaser && !clip.teaser_aus && <button className="btn sm ghost" disabled={locked} title="Vorschlag der KI übernehmen" onClick={() => save({ teaser_aus: false, teaser_manuell: true }, "KI-Vorschlag übernommen")}><Sparkles size={13} />Vorschlag</button>}
+        <button className="btn sm" onClick={() => setPicking(true)} disabled={locked} title="Ein starker Satz aus dem Video läuft vor dem Clip">Satz wählen</button>
+      </div>)}>
+      {teaserActive && <>
+        <p className="small">„{teaserText || "…"}“ <span className="muted">{teaserDur.toFixed(1).replace(".", ",")} s</span></p>
+        <div className="pb-actions left">
+          <button className="btn sm" onClick={() => setPicking(true)} disabled={locked}><Search size={13} />Ändern</button>
+          <button className="btn sm" onClick={onAdjust} disabled={locked}><Scissors size={13} />Nachstellen</button>
+          <button className="btn sm ghost" disabled={locked} onClick={() => save({ teaser_aus: true, teaser_manuell: false }, "Einstieg entfernt")}><X size={13} />Entfernen</button>
         </div>
-      </div>
+      </>}
       {picking && (
         <HookPicker job={job} clip={clip} onClose={() => setPicking(false)}
           onPick={(seg) => { save({ teaser: { start: seg.start, end: seg.end }, teaser_aus: false, teaser_manuell: true }, "Einstieg gesetzt"); setPicking(false); }} />
       )}
-    </>
+    </Block>
   );
 }
 
@@ -131,28 +127,20 @@ export function CorrectionPanel({ job, clip, locked, onChanged, version, autoChe
   }, [autoCheck, data, locked]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!data) return null;
   return (
-    <section className="mg-panel">
-      <div className="row-between">
-        <h3 className="profile-h" style={{ margin: 0 }}><SpellCheck size={14} className="inline-ico" /> Untertitel-Korrekturen</h3>
-        <button className="btn sm" disabled={busy || locked} onClick={() => run(() => api.checkCorrections(job.id, clip.id), "Untertitel geprüft")}>
-          {busy ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}{busy ? "KI prüft …" : data.geprueft ? "Erneut prüfen" : "KI prüfen"}
-        </button>
-      </div>
-      <p className="muted small">
-        {data.geprueft ? "Die KI hat die Untertitel dieses Clips im Satzzusammenhang geprüft." : "Noch nicht geprüft."} Etwas
-        übersehen? Klick in der Vorschau auf den eingeblendeten Untertitel und ändere ihn dort.
-      </p>
+    <Block title="Rechtschreibung" action={<button className="btn sm ghost" disabled={busy || locked} onClick={() => run(() => api.checkCorrections(job.id, clip.id), "Untertitel geprüft")}>
+      {busy ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}{busy ? "KI prüft …" : data.geprueft ? "Neu prüfen" : "KI prüfen"}</button>}>
+      <p className="muted small">Zum Ändern klickst du im Bild auf den Untertitel.</p>
       {data.items.length > 0 && (
         <div className="corr-list">
           {data.items.map((i) => (
-            <div key={i.id} className={`corr-item ${i.ok === false ? "off" : ""}`}>
+            <div key={i.id} title={i.quelle === "hand" ? undefined : i.grund} className={`corr-item ${i.ok === false ? "off" : ""}`}>
               <span className="corr-old">{i.falsch}</span><ArrowRight size={12} className="muted" /><strong>{i.richtig || "entfernt"}</strong>
-              <span className="muted small ellipsis">{i.quelle === "hand" ? (i.stelle != null ? "von Hand" : "von Hand · alle Stellen") : i.grund}{i.ok === false ? " · nicht gefunden" : ""}</span>
+              {i.ok === false && <span className="muted small ellipsis">nicht gefunden</span>}
               <button className="icon-btn sm push" title="Rückgängig" disabled={busy || locked} onClick={() => run(() => api.removeCorrection(job.id, clip.id, i.id), "Korrektur zurückgenommen")}><Undo2 size={13} /></button>
             </div>
           ))}
         </div>
       )}
-    </section>
+    </Block>
   );
 }

@@ -1,26 +1,27 @@
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Play, RefreshCw, Scissors, Sparkles, Undo2, WandSparkles, ZoomIn } from "lucide-react";
-import { api, formatTime, sourceUrl } from "../api.js";
+import { ArrowLeft, Loader2, RefreshCw, Scissors, Sparkles, Trash2, TriangleAlert, Type, Undo2, WandSparkles, ZoomIn } from "lucide-react";
+import { api, formatTime } from "../api.js";
+import { cutId } from "../timeline.js";
 import { toast } from "../toast.js";
+import { Block, Fold } from "./Panel.jsx";
 
-// KI-Feinschnitt (Backend: cadence/feinschnitt.py): Satzteile streichen, dann Einblendungen und Zooms im Takt. Jeder Vorschlag einzeln an/aus.
+// KI-Feinschnitt (Backend: cadence/feinschnitt.py): Satzteile streichen, dann Texte und Zooms im Takt.
+// Bearbeitet wird in der Zeitleiste; was dort gewählt ist, zeigt `Auswahl` in der Werkzeugleiste.
 
-const GROUPS = [["schnitt", "Gestrichen", Scissors], ["text", "Einblendungen", Sparkles], ["zoom", "Zooms", ZoomIn]];
+const ICON = { schnitt: Scissors, text: Type, zoom: ZoomIn };
 const STILE = [["zahl", "Zahl"], ["text", "Kommentar"]];
+const VERLAUF = [["schnell", "Kurz ran", "Fährt weich heran, bleibt kurz und fährt weich zurück"], ["langsam", "Langsam ran", "Schiebt sich bis zum Ende immer näher heran und geht dann schnell zurück"]];
 const de = (x) => x.toFixed(1).replace(".", ",");
+const count = (n, one, many) => (n ? `${n} ${n === 1 ? one : many}` : null);
 
-export default function KiFeinschnitt({ job, clip, pv, locked, save, reload }) {
+export default function KiFeinschnitt({ job, clip, pv, locked, save, reload, setSel }) {
   const [busy, setBusy] = useState(false);
-  const [data, setData] = useState(clip.feinschnitt);
-  const audio = useRef(null), stop = useRef(null);
-  useEffect(() => setData(clip.feinschnitt), [clip.feinschnitt]);
-  useEffect(() => () => clearInterval(stop.current), []);
-
+  const data = clip.feinschnitt;
   const start = async (only) => {
     setBusy(only ? "bild" : "alles");
     try {
       const { feinschnitt: f } = await api.suggestCut(job.id, clip.id, only);
-      toast(f.items.some((i) => i.aktiv) ? only ? "Neue Einblendungen sind drin, die Vorschau zeigt sie schon" : "Feinschnitt fertig, die Vorschau zeigt ihn schon" : "Der Clip ist schon dicht, es gab nichts zu ändern");
+      toast(f.items.some((i) => i.aktiv) ? only ? "Neue Texte und Zooms sind drin" : "Der Clip ist gestrafft" : "Der Clip ist schon dicht, es gab nichts zu ändern");
       await reload();
     } catch (e) {
       toast(e.message, "bad");
@@ -28,98 +29,98 @@ export default function KiFeinschnitt({ job, clip, pv, locked, save, reload }) {
       setBusy(false);
     }
   };
-  const put = (next) => { setData(next); save(next); };
-  const patch = (id, p) => put({ ...data, items: data.items.map((i) => (i.id === id ? { ...i, ...p } : i)) });
-  const listen = (i) => { // Originalton rund um die Stelle
-    const a = audio.current;
-    clearInterval(stop.current);
-    a.currentTime = Math.max(0, i.start - 1.5);
-    a.play().catch(() => {});
-    stop.current = setInterval(() => { if (a.currentTime >= i.end + 1.5) { a.pause(); clearInterval(stop.current); } }, 50);
+  const items = (data?.items || []).filter((i) => !["bild", "emoji"].includes(i.stil) && i.grund !== "eigene" && i.end > clip.start + 0.05 && i.start < clip.end - 0.05);
+  const on = items.filter((i) => i.aktiv), ran = !!data?.fazit || items.length > 0;
+  const moved = ran && (Math.abs(clip.start - data.start) > 0.5 || Math.abs(clip.end - data.end) > 0.5);
+  const patch = (test, aktiv) => save({ ...data, items: data.items.map((i) => (test(i) ? { ...i, aktiv } : i)) });
+  const show = (i) => {
+    if (!i.aktiv) return;
+    if (i.art !== "schnitt") return setSel({ kind: i.art, id: i.id });
+    const c = pv?.cuts?.find((x) => !x.rand && x.a < i.end - 0.05 && x.b > i.start + 0.05);
+    if (c) setSel({ kind: "cut", id: cutId(c) });
   };
-
-  const items = (data?.items || []).filter((i) => !["bild", "emoji"].includes(i.stil) && i.end > clip.start + 0.05 && i.start < clip.end - 0.05);
-  const on = items.filter((i) => i.aktiv);
-  const moved = data && (Math.abs(clip.start - data.start) > 0.5 || Math.abs(clip.end - data.end) > 0.5);
+  const n = (art) => on.filter((i) => i.art === art).length;
+  const result = [pv?.fein?.count ? `${de(pv.fein.seconds)} s gekürzt` : null, count(n("text"), "Text", "Texte"), count(n("zoom"), "Zoom", "Zooms")].filter(Boolean).join(" · ");
   return (
-    <div className="look-box fueller">
-      <div className="row-between">
-        <strong className="small">KI-Feinschnitt</strong>
-        <button className={`btn sm ${data ? "" : "primary"}`} disabled={busy || locked} onClick={() => start(false)}>
-          {busy === "alles" ? <Loader2 size={13} className="spin" /> : data ? <RefreshCw size={13} /> : <WandSparkles size={13} />}{busy === "alles" ? "KI schneidet …" : data ? "Neu vorschlagen" : "Clip straffen"}</button>
-      </div>
-      {busy ? <p className="muted small">{busy === "bild" ? "Die KI sucht neue Einblendungen und Zooms, deine Schnitte bleiben." : "Die KI schneidet den Clip, prüft ihre Schnitte und setzt danach Einblendungen und Zooms."} Das dauert etwa eine halbe bis ganze Minute.</p>
-        : !data && <p className="muted small">Streicht zähe Stellen und sorgt dafür, dass alle paar Sekunden etwas passiert: große Zahlen, Kommentare und Zooms. Du kannst danach jeden Vorschlag einzeln zurücknehmen.</p>}
-      {data?.fazit && <p className="small fein-fazit">{data.fazit}</p>}
-      {data && items.length === 0 && <span className="muted small">Keine Vorschläge, der Clip ist schon dicht.</span>}
-      {items.length > 0 && (
-        <div className="row-between small">
-          <span className="muted">{pv?.fein?.count ? `${de(pv.fein.seconds)} s gestrichen, der Short dauert jetzt ${Math.round(pv.total)} s.` : "Zurzeit ist nichts gestrichen."}</span>
-          {on.length > 0 && <button className="link small" disabled={locked} onClick={() => put({ ...data, items: data.items.map((i) => ({ ...i, aktiv: false })) })}>Alles zurücknehmen</button>}
-        </div>
-      )}
-      {!busy && (
-        <div className="row-between small">
-          <span className={pv?.luecke?.seconds > 5 ? "warn-text" : "muted"}>{pv?.luecke ? `Längste Strecke ohne neues Bild: ${de(pv.luecke.seconds)} s (ab ${formatTime(pv.luecke.start)})` : ""}</span>
-          <button className="btn sm" disabled={locked} onClick={() => start(true)} title="Setzt Einblendungen und Zooms neu, die Schnitte bleiben, wie sie sind"><Sparkles size={13} />{data ? "Einblendungen neu" : "Nur Einblendungen"}</button>
-        </div>
-      )}
-      {moved && <span className="small warn-text">Du hast den Ausschnitt seitdem geändert. Lass am besten neu vorschlagen.</span>}
-      {GROUPS.map(([art, label, Icon]) => {
-        const list = items.filter((i) => i.art === art);
-        if (!list.length) return null;
-        return (
-          <div key={art} className="fueller-group fein-group">
-            <span className="small fein-label"><Icon size={13} />{label} <span className="muted">{list.filter((i) => i.aktiv).length} von {list.length}</span></span>
-            {list.map((i) => (
-              <div key={i.id} className={`fein-item ${art} ${i.aktiv ? "on" : ""}`}>
-                <div className="fein-main">
-                  {art === "text" ? <div className="fein-row"><TextField item={i} locked={locked} onSave={(text) => patch(i.id, { text })} />
-                    <select value={i.stil || "text"} disabled={locked} aria-label="Stil" onChange={(e) => patch(i.id, { stil: e.target.value })}>{STILE.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div> : <span className="fein-text" title={i.text}>{i.text}</span>}
-                  <span className="muted small">{formatTime(Math.max(0, i.start - clip.start))} · {i.grund}</span>
-                  {i.hinweis && <span className="small warn-text">{i.aktiv ? "Bedenken der KI: " : "Nicht geschnitten: "}{i.hinweis}</span>}
-                  {art === "text" && i.aktiv && <Height item={i} shown={pv?.texts?.find((x) => x.id === i.id)} locked={locked} onSave={(y) => patch(i.id, { y })} />}
-                </div>
-                {art === "schnitt" && <button className="icon-btn sm" onClick={() => listen(i)} title="Originalton anhören"><Play size={12} /></button>}
-                <button className="icon-btn sm" disabled={locked} aria-pressed={i.aktiv} onClick={() => patch(i.id, { aktiv: !i.aktiv })}
-                  title={i.aktiv ? "Zurücknehmen" : art === "schnitt" ? "Doch streichen" : "Wieder einschalten"}>{i.aktiv ? <Undo2 size={13} /> : <Icon size={13} />}</button>
+    <Block title="KI-Feinschnitt" action={ran && !busy && (
+      <div className="pb-actions">
+        <button className="btn sm ghost" disabled={locked} onClick={() => start(true)} title="Setzt nur Texte und Zooms neu, die Schnitte bleiben"><Sparkles size={13} />Nur Texte</button>
+        <button className="btn sm ghost" disabled={locked} onClick={() => start(false)} title="Schnitte, Texte und Zooms neu vorschlagen lassen"><RefreshCw size={13} />Neu</button>
+      </div>)}>
+      {busy ? <div className="fein-busy"><Loader2 size={16} className="spin" /><span>{busy === "bild" ? "Setzt Texte und Zooms neu …" : "Schneidet, prüft und setzt Texte …"}<span className="muted small block">Dauert bis zu einer Minute</span></span></div>
+        : !ran ? <button className="btn primary block" disabled={locked} onClick={() => start(false)} title="Streicht zähe Stellen und setzt Texte und Zooms"><WandSparkles size={15} />Clip straffen lassen</button>
+          : <p className="small" title={data.fazit || undefined}>{result || "Nichts geändert, der Clip war schon dicht."}</p>}
+      {moved && !busy && <p className="small warn-text">Der Ausschnitt hat sich geändert. Lass am besten neu vorschlagen.</p>}
+      {items.length > 0 && !busy && (
+        <Fold label="Vorschläge einzeln" count={on.length === items.length ? items.length : `${on.length} von ${items.length}`}>
+          {["schnitt", "text", "zoom"].flatMap((art) => items.filter((i) => i.art === art)).map((i) => {
+            const Icon = ICON[i.art];
+            return (
+              <div key={i.id} className={`fein-line ${i.art} ${i.aktiv ? "on" : ""}`}>
+                <button className="fein-pick" disabled={!i.aktiv} onClick={() => show(i)} title={[i.text, i.grund, i.hinweis && `Bedenken: ${i.hinweis}`].filter(Boolean).join("\n")}>
+                  <Icon size={13} /><span className="ellipsis">{i.text.replaceAll("*", "")}</span>{i.hinweis && <TriangleAlert size={12} className="warn-text" />}
+                </button>
+                <input type="checkbox" className="switch" checked={i.aktiv} disabled={locked} aria-label={`${i.text} verwenden`} onChange={() => patch((x) => x.id === i.id, !i.aktiv)} />
               </div>
-            ))}
-            {art === "zoom" && list.some((i) => i.aktiv) && <Strength value={data.staerke} locked={locked} onSave={(staerke) => put({ ...data, staerke })} />}
-          </div>
-        );
-      })}
-      {items.some((i) => i.art === "schnitt") && <video ref={audio} src={sourceUrl(job.id)} preload="metadata" hidden />}
-    </div>
+            );
+          })}
+          {on.length > 0 && <button className="btn sm ghost self-start" disabled={locked} onClick={() => patch((x) => items.some((i) => i.id === x.id), false)}><Undo2 size={13} />Alle zurücknehmen</button>}
+        </Fold>
+      )}
+    </Block>
+  );
+}
+
+/** Schieberegler, der erst beim Loslassen speichert. */
+export function Slider({ label, value, min, max, unit = "%", disabled, onSave }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  const done = () => { if (v !== value) onSave(v); };
+  return <label className="field"><span>{label} <em>{v} {unit}</em></span>
+    <input type="range" min={min} max={max} value={v} disabled={disabled} onChange={(e) => setV(+e.target.value)} onPointerUp={done} onKeyUp={done} /></label>;
+}
+
+/** In der Zeitleiste gewählter Text oder Zoom. */
+export function Auswahl({ sel, fein, locked, patch, save, onRemove, onClose }) {
+  const item = fein?.items.find((i) => i.id === sel.id && i.aktiv);
+  return (
+    <>
+      <button className="btn sm ghost self-start sel-back" onClick={onClose}><ArrowLeft size={14} />Zurück</button>
+      {!item ? <div className="sb-loading"><Loader2 size={16} className="spin" /></div> : (
+        <Block title={sel.kind === "text" ? "Text" : "Zoom"} action={<button className="btn sm ghost danger" disabled={locked} onClick={onRemove}><Trash2 size={13} />Entfernen</button>}>
+          {sel.kind === "text" ? <>
+            <TextField key={item.id} item={item} locked={locked} onSave={(text) => patch(item.id, { text })} />
+            <div className="segmented wide">
+              {STILE.map(([v, l]) => <button key={v} className={(item.stil || "text") === v ? "active" : ""} disabled={locked} onClick={() => patch(item.id, { stil: v })}>{l}</button>)}
+            </div>
+            {item.y != null && <button className="btn sm ghost self-start" disabled={locked} onClick={() => patch(item.id, { y: null })}><Undo2 size={13} />Höhe automatisch</button>}
+          </> : <>
+            <div className="segmented wide">
+              {VERLAUF.map(([v, l, tip]) => <button key={v} title={tip} className={(item.verlauf || "schnell") === v ? "active" : ""} disabled={locked} onClick={() => patch(item.id, { verlauf: v })}>{l}</button>)}
+            </div>
+            <Slider label="Stärke für alle Zooms" value={fein.staerke} min={5} max={30} disabled={locked} onSave={(staerke) => save({ ...fein, staerke })} />
+          </>}
+        </Block>
+      )}
+    </>
   );
 }
 
 function TextField({ item, locked, onSave }) {
   const [v, setV] = useState(item.text);
+  const latest = useRef(v);
+  latest.current = v;
+  const fresh = item.text === "Dein Text";
   useEffect(() => setV(item.text), [item.text]);
-  const done = () => { if (!v.trim()) setV(item.text); else if (v.trim() !== item.text) onSave(v.trim()); };
-  return <input className="fein-input" value={v} maxLength={60} disabled={locked} aria-label="Text der Einblendung" title="Wörter in *Sternchen* werden hervorgehoben"
-    onChange={(e) => setV(e.target.value)} onBlur={done} onKeyDown={(e) => e.key === "Enter" && e.target.blur()} />;
+  const done = () => { const x = latest.current.trim(); if (!x) setV(item.text); else if (x !== item.text) onSave(x); };
+  const doneRef = useRef(done);
+  doneRef.current = done;
+  useEffect(() => () => doneRef.current(), []); // Auswahl aufgehoben, ohne das Feld zu verlassen
+  return <input className="title-field" value={v} maxLength={60} disabled={locked} autoFocus={fresh} aria-label="Text der Einblendung" title="Wörter in *Sternchen* werden farbig"
+    onFocus={(e) => fresh && e.target.select()} onChange={(e) => setV(e.target.value)} onBlur={done} onKeyDown={(e) => e.key === "Enter" && e.target.blur()} />;
 }
 
-/** Schieberegler, der erst beim Loslassen speichert. */
-function Slider({ label, value, min, max, unit, locked, onSave, children }) {
-  const [v, setV] = useState(value);
-  useEffect(() => setV(value), [value]);
-  const done = () => { if (v !== value) onSave(v); };
-  return <label className="fein-slider small"><span className="muted">{label}</span><input type="range" min={min} max={max} value={v} disabled={locked} onChange={(e) => setV(+e.target.value)} onPointerUp={done} onKeyUp={done} />
-    <span className="muted">{v} {unit}</span>{children}</label>;
-}
-
-const Strength = ({ value, locked, onSave }) => <Slider label="Zoomstärke" value={value} min={5} max={30} unit="%" locked={locked} onSave={onSave} />;
-
-function Height({ item, shown, locked, onSave }) {
-  if (!shown) return null;
-  return <Slider label="Höhe" value={Math.round((shown.y / 1920) * 100)} min={2} max={92} unit="%" locked={locked} onSave={(v) => onSave(v / 100)}>
-    {item.y != null && <button className="link small" disabled={locked} onClick={(e) => { e.preventDefault(); onSave(null); }}>Automatisch</button>}</Slider>;
-}
-
-const STEP_OF = { caption: "caption", text: "zuschnitt", zoom: "zuschnitt", untertitel: "untertitel", layout: "layout" };
+const STEP_OF = { caption: "caption", text: "schnitt", zoom: "schnitt", untertitel: "untertitel", layout: "layout" };
 
 /** Endkontrolle: Die KI hat sich den gerenderten Short angesehen (nach einem Feinschnitt von selbst, sonst per Klick). */
 export function Endkontrolle({ job, clip, locked, goto, reload }) {
@@ -131,16 +132,14 @@ export function Endkontrolle({ job, clip, locked, goto, reload }) {
     try { await api.checkShort(job.id, clip.id); await reload(); } catch (e) { toast(e.message, "bad"); } finally { setBusy(false); }
   };
   return (
-    <div className="look-box">
-      <div className="row-between"><strong className="small">Endkontrolle durch die KI</strong>
-        <button className="btn sm" disabled={busy || locked} onClick={run}>{busy && <Loader2 size={13} className="spin" />}{busy ? "Sieht ihn sich an …" : k ? "Noch einmal" : "Short prüfen"}</button></div>
-      {!k ? <span className="muted small">Die KI sieht sich Bilder aus dem fertigen Short an: verdeckte Gesichter, schlecht lesbarer Text, falscher Ausschnitt.</span>
-        : k.punkte.length === 0 ? <span className="small ok-text">Nichts Auffälliges gefunden.</span>
-          : k.punkte.map((p, i) => (
-            <button key={i} className="fein-punkt" onClick={() => goto(STEP_OF[p.bereich])} title="Zum passenden Schritt">
-              <span className="small"><b>{formatTime(p.zeit)}</b> {p.problem}</span><span className="muted small">{p.vorschlag}</span>
-            </button>
-          ))}
-    </div>
+    <Block title="Letzter Blick der KI" action={<button className="btn sm" disabled={busy || locked} onClick={run} title="Die KI sieht sich Bilder aus dem fertigen Short an: verdeckte Gesichter, schlecht lesbarer Text, falscher Ausschnitt">
+      {busy && <Loader2 size={13} className="spin" />}{busy ? "Sieht ihn sich an …" : k ? "Noch einmal" : "Short prüfen"}</button>}>
+      {k && (k.punkte.length === 0 ? <span className="small ok-text">Nichts Auffälliges gefunden.</span>
+        : k.punkte.map((p, i) => (
+          <button key={i} className="fein-punkt" onClick={() => goto(STEP_OF[p.bereich])} title={p.vorschlag}>
+            <span className="small"><b>{formatTime(p.zeit)}</b> {p.problem}</span>
+          </button>
+        )))}
+    </Block>
   );
 }

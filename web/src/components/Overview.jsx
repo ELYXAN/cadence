@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, CalendarClock, CheckCircle2, Clapperboard, Film, Plus, Send, Sparkles } from "lucide-react";
+import { ArrowRight, CalendarClock, Film, PanelsTopLeft, Plus, Sparkles } from "lucide-react";
 import { api } from "../api.js";
 import { go } from "../router.js";
 import { ErsteSchritte } from "./Einstieg.jsx";
@@ -26,7 +26,7 @@ const ASK = ["Was machen wir heute draus?", "Was schneiden wir heute?", "Bereit 
 const LINES = [
   "Langes Video rein, fertige Shorts raus – transkribiert, geschnitten, untertitelt und geplant.",
   "Jeder gute Short ist eine Einladung in den nächsten Stream.",
-  "Tipp: Im Clip-Studio gehst du mit „Freigeben & weiter“ alle Clips am Stück durch.",
+  "Tipp: Nach dem Freigeben springt das Clip-Studio gleich zum nächsten Clip.",
   "Die erste Sekunde entscheidet – ein starker Einstieg schlägt jeden Effekt.",
   "Tipp: B-Roll zeigt, wovon gerade die Rede ist – direkt im Studio auf YouTube suchen.",
   "Heute schon eine Platin geholt? Dann ab in den Short damit.",
@@ -75,22 +75,12 @@ export default function Overview({ jobs, steps, onHideSteps }) {
     return () => clearInterval(t);
   }, []);
 
-  const clips = jobs.reduce((n, j) => n + (j.clip_count || 0), 0);
-  const approved = jobs.reduce((n, j) => n + (j.approved_count || 0), 0);
   const upcoming = posts.filter((p) => ["geplant", "bei youtube geplant", "lädt hoch"].includes(p.status));
-  const published = posts.filter((p) => p.status === "veröffentlicht").length;
   const running = jobs.filter((j) => isRunning(j.status));
   const notConnected = accounts && PLATFORM_IDS.filter((p) => !accounts[p]?.connected);
   const openClips = jobs.reduce((n, j) => n + (isRunning(j.status) ? 0 : j.open_count || 0), 0);
   const nextPost = [...upcoming].sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at))[0];
   const g = useGreeting({ open: openClips, running: running.length, next: nextPost });
-
-  const stats = [
-    { label: "Videos verarbeitet", value: jobs.length, icon: Film, tone: "violet" },
-    { label: "Clips erstellt", value: clips, icon: Clapperboard, tone: "blue" },
-    { label: "Freigegeben", value: approved, icon: CheckCircle2, tone: "green" },
-    { label: "Geplant · veröffentlicht", value: `${upcoming.length} · ${published}`, icon: Send, tone: "orange" },
-  ];
 
   return (
     <div className="page">
@@ -101,24 +91,10 @@ export default function Overview({ jobs, steps, onHideSteps }) {
           <p key={g.lineKey} className="muted hero-line">{g.line}</p>
         </div>
         <div className="hero-actions">
-          {openClips > 0 && <button className="btn lg" onClick={() => go("/studio?naechster=1")} title="Nächsten offenen Clip im Clip-Studio öffnen"><Clapperboard size={17} /> {openClips} zu prüfen</button>}
-          <button className="btn primary lg" onClick={() => go("/neu")}>
-            <Plus size={18} /> Neu erstellen
-          </button>
+          {openClips > 0 ? <button className="btn primary lg" onClick={() => go("/studio?naechster=1")}><PanelsTopLeft size={17} />{openClips === 1 ? "Clip bearbeiten" : `${openClips} Clips bearbeiten`}</button>
+            : <button className="btn primary lg" onClick={() => go("/neu")}><Plus size={18} />Neues Video</button>}
         </div>
       </header>
-
-      <div className="stats">
-        {stats.map(({ label, value, icon: Icon, tone }) => (
-          <div key={label} className="stat">
-            <span className={`stat-icon ${tone}`}><Icon size={18} /></span>
-            <div>
-              <div className="stat-value">{value}</div>
-              <div className="stat-label">{label}</div>
-            </div>
-          </div>
-        ))}
-      </div>
 
       {steps && accounts && ki !== null && <ErsteSchritte jobs={jobs} posts={posts} accounts={accounts} ki={ki} onHide={onHideSteps} />}
 
@@ -177,12 +153,12 @@ export default function Overview({ jobs, steps, onHideSteps }) {
                 <a key={j.id} className="tile" href={`#/job/${encodeURIComponent(j.id)}`}>
                   <div className="tile-media">
                     <img src={thumbUrl(j.id)} alt="" loading="lazy" onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
-                    <span className="tile-badge"><JobBadge status={j.status} /></span>
+                    {j.status !== "fertig" && <span className="tile-badge"><JobBadge status={j.status} /></span>}
                   </div>
                   <div className="tile-body">
                     <div className="tile-title">{j.name}</div>
                     <div className="tile-meta">
-                      {j.clip_count || 0} Clips <span className="sep" /> <span className={j.approved_count ? "ok-text" : ""}>{j.approved_count || 0} freigegeben</span>
+                      {j.clip_count === 1 ? "1 Clip" : `${j.clip_count || 0} Clips`}{j.approved_count > 0 && <><span className="sep" /><span className="ok-text">{j.approved_count} freigegeben</span></>}
                     </div>
                   </div>
                 </a>

@@ -18,7 +18,7 @@ export default function MinScore({ value, onChange }) {
   };
   return (
     <label className="field">
-      <span>Mindestwertung</span>
+      <span>Wie gut muss eine Stelle sein?</span>
       <div className="range">
         <input type="range" min="50" max="95" step="5" value={value} onChange={(e) => set(Number(e.target.value))} />
         <strong className="range-value">{value}</strong>

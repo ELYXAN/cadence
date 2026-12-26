@@ -77,9 +77,9 @@ def _speech_music(samples: list[np.ndarray]) -> tuple[float, float] | None:
     if not audio_events.available():
         return None
     import torch
-    from transformers import ASTFeatureExtractor, ASTForAudioClassification
+    from transformers import ASTForAudioClassification
 
-    ext = ASTFeatureExtractor.from_pretrained(audio_events.MODEL_ID)
+    ext = audio_events.load_extractor()
     model = ASTForAudioClassification.from_pretrained(audio_events.MODEL_ID)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = model.to(device).eval()

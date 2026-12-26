@@ -53,7 +53,7 @@ und -Referenzen). Code, API und Projekte unter `data/projects` bleiben erhalten;
 **Aufbau der Oberfläche** (nach Arbeitsablauf, siehe `decisions/2026-12-19-app-struktur-studio.md`):
 **Neu erstellen** (ein Einstieg: Shorts aus langem Video oder Long-Form aus einer Idee) · **Übersicht**
 (wechselnde Begrüßung nach Tageszeit, was ansteht) · **Videos** (Shorts-Jobs und Long-Form-Projekte als Tabs,
-Suche, Filter „Zu prüfen / In Arbeit / Mit freigegebenen Clips“) · **Planung** (Kalender) · **Gestaltung**: Stile,
+Suche, Filter „Zu prüfen / In Arbeit / Freigegeben“) · **Planung** (Kalender) · **Gestaltung**: Stile,
 Masken, Referenzen · **Einstellungen** (eigene Seitenleiste mit Tabs: YouTube, TikTok, Instagram, Facebook, Shorts-Standards, KI-Stimme, Eigene Stimmen;
 `#/einstellungen?bereich=<tab>`, alte Adresse `#/konten` leitet um). **Clip-Studio** hat einen eigenen Eintrag (`#/studio`:
 zuletzt geöffneter Clip, sonst der nächste offene).
@@ -63,21 +63,20 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   erkannt, ohne Facecam „ganzes Bild“) – als Maske im Job. **Alles Weitere im Clip-Studio** mit Live-Vorschau;
   gerendert wird erst dort.
 - **Clip-Studio** (`#/job/<id>/clip/<n>?schritt=…`, aus der Seitenleiste, der Job-Seite oder per Klick auf einen Clip):
-  links alle Clips des Jobs, in der Mitte die **Live-Vorschau** (der fertige Short wird im Browser zusammengesetzt:
-  Maske, Untertitel-Animation, Caption, B-Roll, Zooms, Socials, Balken – mit Play/Pause, Leertaste, Zeitleiste mit
-  Playhead, Jump-Cuts und Zooms; Jump-Cuts werden live übersprungen), rechts **geführte Schritte**:
-  1 **Zuschnitt** (Ausschnitt auf der Quell-Zeitachse ziehen, Start/Ende, Ähms & Füllwörter, Einstieg) · 2 **Layout**
-  (Maske bauen, siehe unten) · 3 **Untertitel** (KI-Prüfung startet automatisch, Korrekturen,
-  Schlüsselwörter, Vorlage/Schrift/Größe/Wörter/Farbe/Position) · 4 **Caption & Titel** · 5 **B-Roll & Bild** · 6 **Feinschliff** (Jump-Cuts,
-  Punch-in-Zooms, Fortschrittsbalken, Socials) · 7 **Posten & Rendern** (Texte, Zusammenfassung, Rendern, danach
-  „Gerendert“ ansehen, „Freigeben & nächster Clip“, Veröffentlichen). Rendern gibt es nur im letzten Schritt.
+  links die Clips des Videos (nur bei mehreren), in der Mitte die **Live-Vorschau** (der fertige Short wird im Browser zusammengesetzt)
+  über der **Zeitleiste**, in der alles liegt, was im Short passiert. Rechts Werkzeuge in Bereichen ohne feste Reihenfolge: **Schnitt**
+  (KI-Feinschnitt, Ähms, Tempo, Einstieg) · **Layout** · **Caption** · **Untertitel** · **Extras** (Bild und Footage, Kanäle,
+  Fortschrittsbalken) · **Posten** (Titel, Beschreibung, Hashtags, letzter Blick der KI). Anklicken in der Zeitleiste öffnet das passende
+  Werkzeug. Oben rechts steht immer genau eine Hauptaktion: Rendern → Freigeben → Einplanen; Seltenes liegt im Menü „⋯“.
+  Frühere Adressen (`zuschnitt`, `broll`, `feinschliff`) leiten um. Bausteine der Werkzeugleiste: `Panel.jsx`. Die Auswahl
+  „Alle Clips / Nur dieser“ erscheint nur, wenn das Video mehrere Clips hat.
 - **Layout = Maske bauen und Ergebnis auf einem Bildschirm** (`MaskStudio.jsx`): Quellvideo mit Rahmen (was gezeigt wird) neben
   der Live-Vorschau (wo es liegt), rechts Vorlagen, Ebenen, Hintergrund. Speichert sich selbst in die Kopie im Job bzw. Clip
-  (`PUT /api/jobs/<id>/clips/<n>/mask`, Bilder `…/mask/assets`), Strg+Z macht rückgängig. „Als neue Vorlage speichern“ /
+  (`PUT /api/jobs/<id>/clips/<n>/mask`, Bilder `…/mask/assets`), Strg+Z macht rückgängig. „Als Vorlage speichern“ /
   „… aktualisieren“ legt das Layout unter „Masken“ ab (`…/mask/template`). Wird eine Vorlage unter „Masken“ geändert, übernimmt
   das Studio sie beim Öffnen von selbst, solange die Kopie nicht angepasst (`angepasst`) und kein betroffener Clip gerendert ist;
   sonst erscheint ein Hinweis mit „Übernehmen“.
-- **Direkt in der Vorschau anfassen** (pausiert): in „Untertitel“ und „Caption & Titel“ die Rahmen von Untertiteln
+- **Direkt in der Vorschau anfassen** (pausiert): in „Untertitel“ und „Caption“ die Rahmen von Untertiteln
   und Caption ziehen: Höhe, an den Ecken die Größe (`scale` im Look). Beide bleiben waagerecht mittig.
 - **Analyse** (`#/analyse`, `cadence/lernen.py`, `web/src/components/Lernen.jsx`): lernt aus den eigenen YouTube-Shorts, auch aus ohne Cadence
   hochgeladenen. Einmal am Tag (oder „Aktualisieren“) kommen Aufrufe der ersten 7 Tage und Zuschauerkurve (YouTube Data + Analytics
@@ -85,11 +84,12 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   gerechneter Sicherheit, „Vorschläge“ kommen von der KI (ab 5 Shorts, die 10 Tage alt sind), „Gelernt“ zeigt übernommene Regeln und ihre Wirkung.
   Regeln gehen über `styles.prompt_block` in Clip-Auswahl, Captions und Titel. Daten: `data/lernen/<kanal>.json`, API: `/api/lernen/…`.
   Hintergründe: `decisions/2026-12-23-analyse-selbstlernend.md`.
-- **Beschreibung für alle Videos** (Schritt „Posten & Rendern“ oder Einstellungen → Shorts-Standards, `texte.description`): ein Text für
+- **Beschreibung für alle Videos** (Bereich „Posten“ oder Einstellungen → Shorts-Standards, `texte.description`): ein Text für
   alle Shorts, auch künftige; „Nur dieser Clip“ (`description_own`) weicht ab. Aufgelöst erst beim Hochladen
   (`accounts.with_description`), die Clip-Texte der KI bleiben erhalten. TikTok hat nur Titel + Hashtags.
-- **Zeitleiste** (`Timeline.jsx`, Rechenteil `timeline.js`, spiegelt `broll.lanes/timeline`): Spuren für Caption, Socials, Untertitel, Bild & Footage
-  (Ebenen, `broll.spur`, obere verdeckt die untere) und Video. Blöcke frei ziehen, Ränder = Länge, Einrasten (Alt = aus), Strg+Mausrad = Zoom,
+- **Zeitleiste** (`Timeline.jsx`, Rechenteil `timeline.js`, spiegelt `broll.lanes/timeline`): Spuren für Caption, Texte, Zooms, Socials, Untertitel, Bild & Footage
+  (Ebenen, `broll.spur`, obere verdeckt die untere) und Video; leere Spuren bleiben weg. Die weißen Enden der Video-Spur ziehen den Clip kürzer oder länger (rastet auf Wortgrenzen ein, Klick = Schnitt-Lupe). Knöpfe „Text“ und „Zoom“ setzen eigene
+  Einträge im Feinschnitt (`grund` = „eigene“, bleiben bei neuen KI-Vorschlägen erhalten). Blöcke frei ziehen, Ränder = Länge, Einrasten (Alt = aus), Strg+Mausrad = Zoom,
   Strg+Z, Entf, Pfeiltasten. Gespeichert als `look.caption.start/seconds`, `opts.socials_start/socials_seconds` (0/ohne Wert = automatisch),
   `broll.at` (Quellzeit) bzw. `broll.vorab` (Beginn im Einstieg). Verschieben gilt immer nur für den Clip.
 - **Look pro Video, Clip kann abweichen:** Maske, Untertitel-Look, Schnitt/Tempo und Extras gelten für alle Clips
@@ -123,11 +123,11 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   (`data/jobs/<job>/mask/`) – spätere Änderungen an der Maske ändern gerenderte oder angepasste Jobs nicht still (siehe Clip-Studio). Gespeichert unter
   `data/masks/<id>/` (JSON + Bilder). Bilder werden erst in der Endmontage eingeblendet, damit sie bei
   Punch-in-Zooms ruhig stehen.
-- **B-Roll / Einblendungen** (im Clip-Studio, Schritt „B-Roll & Bild“): kurze Szenen, z. B. Gameplay zu dem, worüber gerade
+- **B-Roll / Einblendungen** (im Clip-Studio, Bereich „Extras“): kurze Szenen, z. B. Gameplay zu dem, worüber gerade
   gesprochen wird. Video von der Platte wählen (wird nicht kopiert), Startpunkt per Regler mit Vorschaubild,
   Länge, Ton (Lautstärke oder stumm), Startwort im Transkript anklicken, Platz im Short frei ziehen
   (Vorlagen: Vollbild, obere/untere Hälfte, Bild-in-Bild; Füllen/Einpassen). Die Stelle hängt an der Quellzeit
-  des Worts und bleibt bei Jump-Cuts richtig. **„KI: Stellen finden“** schlägt passende Stellen vor (Spiel,
+  des Worts und bleibt bei Jump-Cuts richtig. **„Gameplay vorschlagen“** (nur auf Klick, liest den ganzen Clip) schlägt passende Stellen vor (Spiel,
   Szene, Begründung, englischer YouTube-Suchbegriff für Gameplay ohne Kommentar) – als Vorschlag, der erst mit
   gewähltem Material und „Übernehmen“ gerendert wird. **„Auf YouTube suchen“** sucht direkt in Cadence (Suchbegriff
   der KI vorbelegt; reines Gameplay ohne Kommentar wird nach oben sortiert, Reaktionen/Reviews/Facecam markiert),
@@ -139,33 +139,43 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   Fortschritt aus ffmpeg `-progress`) nach `data/broll/` und setzt ihn ein; Kanal, Link und Originalzeit bleiben an der Einblendung
   (Content-ID-Risiko trägt der User – geladen wird nur auf Klick). Bild in der Endmontage (nach Zooms, unter Untertiteln),
   Ton nach der Stimm-Pegelung dazugemischt. Code: `cadence/broll.py`, `web/src/components/BrollPanel.jsx`.
-  **Eigene Bilder** (PNG, JPG, WebP, max. 40 MB) per „Bild hochladen“: liegen in `data/uploads/bilder/`, Handyfotos werden
-  richtig gedreht, Transparenz bleibt; Stelle, Länge und Platz wie bei Videos (`POST /api/broll/bild`).
-- **KI-Feinschnitt** (Schritt „Zuschnitt“, `cadence/feinschnitt.py`, `clip["feinschnitt"]`, mit beiden Abos): Die KI bekommt den
+  **Eigene Bilder** (PNG, JPG, WebP, max. 40 MB) per „Bild“ über der Zeitleiste: liegen in `data/uploads/bilder/`, Handyfotos werden
+  richtig gedreht, Transparenz bleibt; Stelle, Länge und Platz wie bei Videos. Der Rahmen in der Vorschau liegt genau um das Sichtbare: Ecken
+  ändern die Größe im Seitenverhältnis, Seitengriffe füllen den Rahmen und schneiden ab; „Rand abschneiden“ entfernt einfarbige Ränder (`broll.trim_image`) (`POST /api/broll/bild`).
+- **KI-Feinschnitt** (Bereich „Schnitt“, `cadence/feinschnitt.py`, `clip["feinschnitt"]`, mit beiden Abos): Die KI bekommt den
   Clip mit nummerierten Wörtern und sechs Einzelbilder, streicht zähe Satzteile. Danach setzt ein eigener Aufruf
   Einblendungen (hochzählende Zahl, Kommentar; `cadence/einblendung.py`) und Zooms im Takt von rund 3 s. Cadence misst am fertigen
-  Schnitt nach (`feinschnitt.gaps`): Strecken über 4 s füllt die KI in einer zweiten Runde, den Rest Zooms. „Einblendungen neu“
+  Schnitt nach (`feinschnitt.gaps`): Strecken über 4 s füllt die KI in einer zweiten Runde, den Rest Zooms. „Nur Texte“
   (`?nur_einblendungen=true`) lässt die Schnitte stehen.
   Ein zweiter Aufruf prüft nur die Schnitte (Sinn, Satzbau); abgelehnte bleiben abgeschaltet als Vorschlag stehen, ebenso alles, was
   den Clip unter 12 s oder 55 % kürzen würde. Die Schnittkante liegt an der leisesten Stelle zwischen den Nachbarwörtern. Jeder
   Vorschlag ist einzeln schaltbar, Texte sind in der Zeitleiste ziehbar. KI-Zooms ersetzen den festen Takt. Nach dem Rendern
-  solcher Clips sieht sich die KI den Short an (**Endkontrolle**, `clip["kontrolle"]`, Schritt „Posten & Rendern“, sonst per Klick).
+  solcher Clips sieht sich die KI den Short an (**Endkontrolle**, `clip["kontrolle"]`, Bereich „Posten“, sonst per Klick).
 - **Schnitte von Hand** (`cadence/handschnitt.py`, `clip["handschnitt"]`, `web/src/components/SchnittLupe.jsx`): Klick auf eine
   Schnittstelle in der Spur „Video“ (auch Clip-Anfang und -Ende) öffnet die Schnitt-Lupe mit Tonspur und Wörtern. Kanten ziehen
   (Umschalt = feiner) oder bildweise schieben, danach steht der Abspielkopf kurz vor der Stelle. Schere oder Taste S setzt am Abspielkopf einen
   eigenen Schnitt, Entf hebt einen auf. Gespeichert wird nur die Abweichung vom automatischen Schnitt (`rein`/`raus`, Quellzeiten).
   Auch der **Einstieg** lässt sich so stellen (Klick auf den rosa Block oder „Nachstellen“); er gilt dann genau so (`teaser.genau`).
   Der Übergang Einstieg → Clip blendet nur im Bild, der Ton beider Seiten bleibt vollständig.
+- **Auto-Modus** (Schalter unter „Neu erstellen“ oder im Menü „⋯“ eines Videos, `JobManager._run_auto`, `POST /api/jobs/<id>/auto`): Ähms raus,
+  KI-Feinschnitt mit Texten und Zooms, Untertitel-Prüfung, Rendern, Endkontrolle. Bereits Bearbeitetes bleibt, ein ausgefallener KI-Schritt wird übersprungen.
+  Freigeben und Veröffentlichen bleibt beim User, Gameplay-Footage kommt nicht von selbst dazu. Neue Videos starten mit `look.start_look`:
+  Caption als weißer Kasten, fünf Sekunden, neben Gesicht und Untertiteln.
+  „Layout“ unter „Neu erstellen“ gilt für beide Wege; ohne eigene Wahl die erste Vorlage. Bild-Ebenen der Vorlage (Banner) sind damit immer drin.
+  Liegt das Gesicht nicht im Kamera-Ausschnitt der gewählten Vorlage, rückt `look.fix_cam` ihn für dieses Video zurecht (`reframe.cam_window`).
+- **Zoom-Bewegung** (`render._zoom_moves`, `_zoom_filter`; Vorschau: `zoomAt`): „schnell“ fährt weich heran, hält und fährt zurück, „langsam“ schiebt sich
+  bis zum Ende heran und geht dann schnell zurück. Welcher Verlauf passt, wählt die KI (`verlauf` am Eintrag), umschaltbar per Klick auf den Zoom.
+  Gerechnet mit ffmpegs `perspective`, weil `scale`/`crop` beim langsamen Heranfahren zittert.
 - **Zooms** treffen nur die Facecam, wenn das Layout eine Ebene mit „Cam“, „Kamera“ oder „Gesicht“ im Namen hat, sonst das ganze Bild
   (`render.zoom_areas`). Eine feststehende Namensleiste unten in der Facecam wird erkannt und bleibt stehen (`_still_strip`).
-- **Ähms & Füllwörter** (Schritt „Zuschnitt“, `cadence/fuellwoerter.py`, `clip["fueller"]`): „Suchen & schneiden“ hört den Clip
+- **Ähms & Füllwörter** (Bereich „Schnitt“, `cadence/fuellwoerter.py`, `clip["fueller"]`): „Herausschneiden“ hört den Clip
   noch einmal mit einem Prompt voller Ähms ab, weil das normale Transkript sie meist weglässt. Ähms werden sofort geschnitten,
   Füllwörter (halt, quasi, …) und doppelte Wörter nur per Klick; jede Stelle lässt sich anhören und zurücknehmen. Wirkt auch ohne
   Jump-Cuts. Einzelne Ähms können übersehen werden, vor allem kurze und solche unter anderen Stimmen.
 - **Retention:** Caption, Bait-Hook (provokante Aussage vorneweg, weicher Übergang), Jump-Cuts (nur in
   echten Sprechpausen), Fortschrittsbalken und Socials am Ende pro Job schaltbar. Socials und
   Standard-Animation unter **Einstellungen → Shorts-Standards**.
-  Kanalnamen auch direkt im Schritt „Feinschliff“; ohne Namen wird nichts eingeblendet.
+  Kanalnamen auch direkt im Bereich „Extras“; ohne Namen wird nichts eingeblendet.
 - **Mindestwertung statt Anzahl:** Die KI bewertet Stellen nach einer festen Skala (`highlights.SCALE`, 0-100) und bekommt weder eine Wunschzahl
   noch die Grenze genannt, sonst streckt sie schwache Videos. Vorgeschlagen wird alles ab der Mindestwertung (Standard 70,
   `config.DEFAULT_MIN_SCORE`), notfalls nichts. Der Rest liegt in `reserve.json` und lässt sich in der Job-Ansicht ohne neue KI-Suche dazunehmen.
@@ -257,13 +267,13 @@ der Oberfläche lässt sich die Wahl beim Anlegen überschreiben, auf der Komman
   gewünscht, bis zu 3 Abschnitte gleichzeitig), danach wählt eine Schlussrunde aus allen Kandidaten die besten
   (`highlights._search_long`, Konstanten `LONG_VIDEO_SEC`, `PART_SEC`). Fallen Clips wegen Länge/Überschneidung
   weg, rücken die nächstbesten nach. In der Job-Ansicht zeigt „Lage der Clips im Video“, wo die Clips liegen.
-- **Caption** (Schritt „Caption & Titel“): Aufhänger-Text ab dem ersten Bild, zusätzlich zu den Untertiteln, standardmäßig an.
+- **Caption** (Bereich „Caption“, Titel unter „Posten“): Aufhänger-Text ab dem ersten Bild, zusätzlich zu den Untertiteln, standardmäßig an.
   Startwert ist der KI-Vorschlag aus der Clip-Suche (`clip.hook_text`); `*Wort*` = farbig (in der Oberfläche per Klick).
   Looks „Farbige Wörter“ (Rubik) und „Weißer Kasten“ (Inter), Größe, Position, Farben, Dauer – pro Video oder Clip
   (`look.caption`). Beginn und Dauer lassen sich in der Zeitleiste ziehen. Lange Texte schrumpfen automatisch. „KI-Ideen“ liefert je mehrere Captions und Titel
   (`POST /api/jobs/<id>/clips/<n>/texte/suggest`, gespeichert als `text_ideen`). `cadence/caption.py` zeichnet ein PNG
   (Pillow, Emojis aus Segoe UI Emoji), das Vorschau und Renderer gemeinsam nutzen. Leerer Text = keine Caption.
-- **Einstieg (Bait-Hook)** ist standardmäßig aus (kein automatischer Teaser). Im Clip-Studio (Schritt „Zuschnitt“) pro Clip:
+- **Einstieg (Bait-Hook)** ist standardmäßig aus (kein automatischer Teaser). Im Clip-Studio (Bereich „Schnitt“) pro Clip:
   „Stelle wählen“ → Satz aus dem Transkript (rund um den Clip oder ganzes Video, mit Anhören) wird als Einstieg
   vorangestellt (`teaser_manuell`).
   KI-Vorschläge bleiben als Vorschlag sichtbar. API: `GET /api/jobs/<id>/sentences`.
@@ -286,7 +296,7 @@ der Oberfläche lässt sich die Wahl beim Anlegen überschreiben, auf der Komman
 - **Schnitt/Tempo im Renderer (Shorts):** pro Stil im Baukasten (oder von „Stil analysieren“ vorgeschlagen,
   `profile.schnitt_parameter`; von Hand gesetzte Werte überschreibt die Analyse nicht):
   - **Jump-Cuts** Aus/Sanft/Normal/Stark = Mindestpause ~0,9/0,6/0,35 s. Geschnitten wird weiterhin nur in
-    gemessener Stille (`render.JUMP_LEVELS`). „Aus“ im Schritt „Feinschliff“ schaltet ganz ab.
+    gemessener Stille (`render.JUMP_LEVELS`). „Aus“ unter Schnitt → Tempo schaltet ganz ab.
   - **Punch-in-Zooms** alle N Sekunden (2–6 s), Stärke 3–20 %: Bild wechselt zwischen normal und gezoomt,
     an jedem Jump-Cut und spätestens nach N s; der Ton läuft durch (`render.zoom_plan`). Teaser und
     Clip-Anfang bleiben ungezoomt. Long-Form nutzt das noch nicht.

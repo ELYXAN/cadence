@@ -53,7 +53,9 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
         zooms, off = [], 0
         for n, zoomed in plan[i]:
             if zoomed:
-                zooms.append([round(t + off / fps, 3), round(t + (off + n) / fps, 3)])
+                z0 = t + (off - zoomed["ab"]) / fps  # Beginn der ganzen Bewegung, auch wenn sie im Stück davor anfing
+                zooms.append([round(t + off / fps, 3), round(t + (off + n) / fps, 3), {"von": round(z0, 4), "bis": round(z0 + (zoomed["n"] - 1) / fps, 4),
+                              "rein": round(zoomed["rein"] / fps, 4), "raus": round(zoomed["raus"] / fps, 4)}])
             off += n
         out_pieces.append({"src": p["src"], "start": round(p["start"], 3), "end": round(p["start"] + dur, 3),
                            "o0": round(t, 3), "o1": round(t + dur, 3), "zooms": zooms})

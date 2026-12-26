@@ -133,8 +133,24 @@ function dragBox(e, container, box, mode, onMove, opts = {}) {
         if (y < 0 || y + h > 1) return;
       }
     }
-    if (opts.snap && !ev.altKey) [x, y, w, h] = opts.snap([x, y, w, h], mode);
-    onMove([x, y, w, h].map((v) => Math.round(v * 10000) / 10000));
+    const free = [x, y, w, h];
+    if (opts.snap && !ev.altKey) [x, y, w, h] = opts.snap(free, mode);
+    if (opts.keep && mode.length === 2) {
+      // Ecke mit festem Seitenverhältnis: gegenüberliegende Ecke bleibt stehen, höchstens bis zum Bildrand
+      const west = mode.includes("w"), north = mode.includes("n");
+      const want = w !== free[2] ? w : h !== free[3] ? h * ratio : Math.abs(w - w0) > Math.abs(h * ratio - w0) ? w : h * ratio;
+      w = clamp(want, 0.04, Math.min(west ? x0 + w0 : 1 - x0, (north ? y0 + h0 : 1 - y0) * ratio));
+      h = w / ratio;
+      x = west ? x0 + w0 - w : x0;
+      y = north ? y0 + h0 - h : y0;
+    }
+    // Rundungsreste am Bildrand schließen, sonst bleibt beim Rendern ein Spalt
+    let [r, b] = [x + w, y + h];
+    if (x < 0.002) x = 0;
+    if (y < 0.002) y = 0;
+    if (r > 0.998) r = 1;
+    if (b > 0.998) b = 1;
+    onMove([x, y, r - x, b - y].map((v) => Math.round(v * 10000) / 10000), mode);
   };
   const up = () => {
     window.removeEventListener("pointermove", move);
@@ -171,11 +187,11 @@ export function snapper(lines) {
   };
 }
 
-export function Box({ box, color, label, selected, container, onSelect, onChange, onEnd, snap, aspect, dashed, children, className = "" }) {
+export function Box({ box, color, label, selected, container, onSelect, onChange, onEnd, snap, aspect, keep, dashed, children, className = "" }) {
   const start = (mode) => (e) => {
     if (e.button !== 0) return;
     onSelect();
-    dragBox(e, container.current, box, mode, onChange, { snap, aspect, onEnd });
+    dragBox(e, container.current, box, mode, onChange, { snap, aspect, keep, onEnd });
   };
   return (
     <div className={`mbox ${selected ? "sel" : ""} ${dashed ? "dashed" : ""} ${className}`} onPointerDown={start("move")}
@@ -610,7 +626,7 @@ export function LayerPanel({ mask, sel, setSel, change, srcSize, uploadBackgroun
   return (
     <>
       <div className="card">
-        <div className="mask-panel-head"><strong>Ebenen</strong><span className="muted small">oben = vorne</span></div>
+        <div className="mask-panel-head"><strong title="Oben in der Liste liegt vorne. Bilder liegen immer über den Ausschnitten.">Ebenen</strong></div>
         <div className="mask-layers">
           {[...images].reverse().map(row)}
           {[...crops].reverse().map(row)}
@@ -621,7 +637,6 @@ export function LayerPanel({ mask, sel, setSel, change, srcSize, uploadBackgroun
           )}
         </div>
         {children}
-        <p className="muted small">Bilder liegen immer über den Ausschnitten. PNG mit Transparenz eignet sich für Rahmen und Logos.</p>
       </div>
 
       {selected && (
@@ -633,8 +648,7 @@ export function LayerPanel({ mask, sel, setSel, change, srcSize, uploadBackgroun
               <button className={selected.fit === "contain" ? "active" : ""} onClick={() => setLayer(selected.id, { fit: "contain" })}>Einpassen</button>
             </div>
           </div>
-          <button className="btn sm block" onClick={() => matchAspect(selected)}><Scaling size={14} />Quelle ans Feld anpassen</button>
-          <p className="muted small">Füllen schneidet überstehende Ränder ab, Einpassen zeigt alles (Rest = Hintergrund). „Anpassen“ bringt den Quellrahmen aufs Seitenverhältnis des Felds – dann wird nichts abgeschnitten.</p>
+          <button className="btn sm block" title="Bringt den Quellrahmen aufs Seitenverhältnis des Felds, dann wird nichts abgeschnitten" onClick={() => matchAspect(selected)}><Scaling size={14} />Quelle ans Feld anpassen</button>
         </div>
       )}
 

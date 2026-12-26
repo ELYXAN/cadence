@@ -11,7 +11,7 @@ import { SocialFields } from "./ShortsSettings.jsx";
 const FLOW = [
   [UploadCloud, "Video rein", "Aufnahme vom PC, Twitch-Stream oder YouTube-Link."],
   [Sparkles, "KI sucht die besten Stellen", "Sie bewertet jede Stelle von 0 bis 100. Du legst fest, ab welcher Wertung ein Clip vorgeschlagen wird."],
-  [PanelsTopLeft, "Im Clip-Studio anpassen", "Ausschnitt, Untertitel, Caption und Bilder, alles mit Live-Vorschau."],
+  [PanelsTopLeft, "Im Clip-Studio anpassen", "Kürzen, Texte setzen, Layout wählen. Du siehst jede Änderung sofort."],
   [CalendarClock, "Freigeben und einplanen", "Cadence lädt zur gewählten Zeit auf YouTube, TikTok, Instagram und Facebook hoch."],
 ];
 const PLACES = [
@@ -104,7 +104,7 @@ export function ErsteSchritte({ jobs, posts, accounts, ki, onHide }) {
       <div className="first-steps-list">
         {items.map(([label, ok, href], n) => (
           <a key={label} href={href} className={`first-step ${ok ? "done" : n === next ? "next" : ""}`}>
-            <span className="step-num">{ok ? <Check size={12} /> : n + 1}</span>{label}
+            <span className="step-num">{ok && <Check size={12} />}</span>{label}
           </a>
         ))}
       </div>
@@ -112,7 +112,7 @@ export function ErsteSchritte({ jobs, posts, accounts, ki, onHide }) {
   );
 }
 
-const TIP_KEY = "cadence.studioTipp";
+const TIP_KEY = "cadence.studioTipp2";
 /** Kurzer Hinweis beim ersten Besuch im Clip-Studio. */
 export function StudioTipp() {
   const [open, setOpen] = useState(() => { try { return !localStorage.getItem(TIP_KEY); } catch { return false; } });
@@ -122,10 +122,9 @@ export function StudioTipp() {
     <div className="studio-tip" role="note">
       <strong>So geht’s im Clip-Studio</strong>
       <ol>
-        <li>Links den Clip wählen.</li>
-        <li>Rechts die Schritte durchgehen. Die Vorschau zeigt jede Änderung sofort.</li>
-        <li>In der Zeitleiste unten Blöcke ziehen, um Zeiten zu ändern.</li>
-        <li>Im letzten Schritt rendern und freigeben.</li>
+        <li>Unten in der Zeitleiste liegt alles, was im Short passiert. Anklicken öffnet es, Ziehen verschiebt es.</li>
+        <li>An den weißen Enden der Video-Spur ziehst du den Clip kürzer oder länger.</li>
+        <li>Zufrieden? Oben rechts rendern und freigeben.</li>
       </ol>
       <button className="btn sm primary" onClick={close}>Alles klar</button>
     </div>

@@ -143,7 +143,7 @@ def snap_to_words(clip: dict, words: list[dict], duration: float) -> dict:
 LONG_VIDEO_SEC = 30 * 60   # ab dieser Länge wird in Abschnitten gesucht
 PART_SEC = 20 * 60         # Länge eines Abschnitts
 PART_OVERLAP = 90          # Überlappung, damit Clips an Abschnittsgrenzen nicht verloren gehen
-PARALLEL = 3               # gleichzeitige KI-Aufrufe
+PARALLEL = 4               # gleichzeitige KI-Aufrufe
 
 RATE_SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["bewertungen"],
@@ -182,7 +182,7 @@ def _limit(seconds: float) -> int:
     return max(3, min(12, round(seconds / 120)))
 
 
-def _search_long(transcript, audio, duration, ask, backend, model, style_rules, log) -> list[dict]:
+def _search_long(transcript, audio, duration, ask, backend, model, style_rules, log, report=None) -> list[dict]:
     """Jeden Abschnitt vollständig durchsuchen, dann alle Kandidaten mit demselben Maßstab bewerten."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -191,6 +191,10 @@ def _search_long(transcript, audio, duration, ask, backend, model, style_rules, 
     ranges = [(max(0.0, i * step - PART_OVERLAP), min(duration, (i + 1) * step + PART_OVERLAP)) for i in range(n_parts)]
     log(f"Langes Video ({duration / 60:.0f} min): suche in {n_parts} Abschnitten …")
 
+    done = []
+    if report:
+        report(0, n_parts + 1)
+
     def one(i_rng):
         i, (a, b) = i_rng
         tr, aud = _slice(transcript, audio, a, b)
@@ -198,6 +202,9 @@ def _search_long(transcript, audio, duration, ask, backend, model, style_rules, 
                 f"Suche nur in DIESEM Abschnitt; Zeiten bleiben die Zeiten des ganzen Videos.)\n")
         found = ask(tr, aud, b - a, note)
         log(f"  Abschnitt {i + 1}/{n_parts} (Min. {a / 60:.0f}–{b / 60:.0f}): {len(found)} Kandidaten")
+        done.append(i)
+        if report:
+            report(len(done), n_parts + 1)
         return [c for c in found if a - 5 <= float(c.get("start", -1)) <= b + 5]
 
     with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
@@ -236,10 +243,10 @@ def _score(c: dict) -> int:
 
 def find_highlights(transcript: dict, backend: str = "claude", min_score: int = config.DEFAULT_MIN_SCORE,
                     content_type: str = "Podcast / Interview", model: str | None = None, log=print,
-                    audio: dict | None = None, gaming: bool = False, style: dict | None = None) -> tuple[list[dict], list[dict]]:
+                    audio: dict | None = None, gaming: bool = False, style: dict | None = None, step=None) -> tuple[list[dict], list[dict]]:
     """Gibt (Vorschläge ab min_score, brauchbare Stellen darunter) zurück, beide nach Wertung sortiert.
 
-    Die KI kennt min_score nicht, sonst würde sie Wertungen knapp darüber vergeben."""
+    Die KI kennt min_score nicht, sonst würde sie Wertungen knapp darüber vergeben. step(erledigt, gesamt) meldet jede fertige KI-Abfrage."""
     min_s, max_s = styles.clip_length(style) or (config.MIN_CLIP_SEC, config.MAX_CLIP_SEC)
     style_rules = styles.prompt_block(style, "shorts")
     if style:
@@ -262,7 +269,7 @@ def find_highlights(transcript: dict, backend: str = "claude", min_score: int = 
         log(f"Suche die besten Stellen mit {llm.NAMES.get(llm.resolve(backend), backend)} …")
         ordered = ask(transcript, audio, duration)
     else:
-        ordered = _search_long(transcript, audio, duration, ask, backend, model, style_rules, log)
+        ordered = _search_long(transcript, audio, duration, ask, backend, model, style_rules, log, step)
 
     ordered = sorted(({**c, "score": _score(c)} for c in ordered), key=_score, reverse=True)
 

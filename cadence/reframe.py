@@ -165,8 +165,8 @@ def _skin_ratio(bgr: np.ndarray) -> float:
     return float(mask.mean() / 255)
 
 
-def detect_facecam(path: str, start: float, end: float, info: VideoInfo, log=print) -> Box | None:
-    """Sucht die Facecam: Gesichtstreffer an einer festen Stelle, an der sich das Bild bewegt.
+def find_face(path: str, start: float, end: float, info: VideoInfo) -> tuple[float, float, float] | None:
+    """Sucht das Gesicht in der Facecam, liefert Mitte x, y und Breite in Pixeln der Quelle: Gesichtstreffer an einer festen Stelle, an der sich das Bild bewegt.
 
     Statische Overlay-Grafiken, die der Detektor fälschlich für Gesichter hält, fallen über das
     Bewegungskriterium heraus.
@@ -208,11 +208,49 @@ def detect_facecam(path: str, start: float, end: float, info: VideoInfo, log=pri
         return None
 
     x, y, w, _ = (v * scale for v in best)
-    cx, cy = x + w / 2, y + w / 2
+    return x + w / 2, y + w / 2, w
+
+
+def cam_window(path: str, at: float, face: tuple[float, float, float], info: VideoInfo) -> tuple[float, float, float, float]:
+    """Kamerafenster rund um das Gesicht (links, oben, rechts, unten in Pixeln): gerade Kanten, die auf ganzer Länge durchgehen, wie sie ein Overlay-Rahmen
+    hat. Wo keine zu finden ist, gilt der Bildrand."""
+    frames = [read_frames(path, at + k * 6, at + k * 6 + 1, info) for k in range(5)]
+    scale = frames[0][1] if frames else 1.0
+    still = np.median(np.stack([f[0] for f, _ in frames if f]), axis=0)  # Bewegtes verschwindet, der Rahmen bleibt
+    cx, cy, w = (v / scale for v in face)
+    H, W = still.shape[:2]
+
+    def edge(img, mid: float, across: float, step: int) -> float:
+        """Nächste durchgehende Kante ab dem Gesicht in Richtung step (img: Zeilen quer zur Suchrichtung)."""
+        n = img.shape[1]
+        band = img[max(0, int(across - w * 0.7)):int(across + w * 0.7)].astype(np.float32)
+        diff = np.abs(band[:, 2:] - band[:, :-2]).max(axis=2)
+        score = np.percentile(diff, 25, axis=0)  # an drei Vierteln der Höhe muss die Kante zu sehen sein
+        k = int(mid + step * w * 0.55)
+        while 1 <= k < n - 1:
+            if score[k - 1] > 22:
+                return float(k + (-2 if step > 0 else 2))
+            k += step
+        return float(n if step > 0 else 0)
+
+    turned = still.swapaxes(0, 1)
+    return (edge(still, cx, cy, -1) * scale, edge(turned, cy, cx, -1) * scale, min(edge(still, cx, cy, 1), W) * scale, min(edge(turned, cy, cx, 1), H) * scale)
+
+
+def detect_facecam(path: str, start: float, end: float, info: VideoInfo, log=print) -> Box | None:
+    """Facecam-Ausschnitt rund um das gefundene Gesicht."""
+    face = find_face(path, start, end, info)
+    if not face:
+        return None
+    cx, cy, w = face
     box_h = min(w * 2.8, info.height)
     box_w = min(box_h * OUT_W / GAMING_CAM_H, info.width)
     bx = min(max(cx - box_w / 2, 0), info.width - box_w)
     by = min(max(cy - box_h / 2, 0), info.height - box_h)
+    x0, y0, x1, y1 = cam_window(path, start, face, info)  # nicht über das Kamerafenster hinaus ins Overlay
+    x0, y0, x1, y1 = max(bx, x0), max(by, y0), min(bx + box_w, x1), min(by + box_h, y1)
+    if x1 - x0 > 1.3 * w and y1 - y0 > 1.1 * w:
+        bx, by, box_w, box_h = x0, y0, x1 - x0, y1 - y0
     return _even(bx), _even(by), _even(box_w), _even(box_h)
 
 
@@ -272,13 +310,15 @@ def _px(box, w: int, h: int) -> tuple[int, int, int, int]:
 def _image_overlays(mask: dict, cur: str, out: str | None) -> tuple[list[str], str]:
     """Bild-Ebenen (PNG/Logos) über cur legen. Sie liegen immer über den Ausschnitten und werden ins Zielfeld
     eingepasst (Seitenverhältnis bleibt). Fehlende Dateien werden übersprungen."""
+    from . import broll
+
     parts = []
     imgs = [(l, _mask_file(mask, l.get("file"))) for l in mask.get("layers", []) if l.get("type") == "image"]
     imgs = [(l, f) for l, f in imgs if f]
     for j, (l, f) in enumerate(imgs):
         dx, dy, dw, dh = _px(l["dst"], OUT_W, OUT_H)
         nxt = out if (out and j == len(imgs) - 1) else f"mq{j}"
-        parts.append(f"movie={_filter_path(f)},scale={dw}:{dh}:force_original_aspect_ratio=decrease,format=rgba[mi{j}]")
+        parts.append(f"movie={_filter_path(f)},{broll._contain(str(f), dw, dh)},format=rgba[mi{j}]")
         parts.append(f"[{cur}][mi{j}]overlay=x={dx}+({dw}-w)/2:y={dy}+({dh}-h)/2[{nxt}]")
         cur = nxt
     return parts, cur

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AudioLines, Loader2, Play, RefreshCw, Scissors, Undo2 } from "lucide-react";
 import { api, sourceUrl } from "../api.js";
 import { toast } from "../toast.js";
+import { Block, Fold } from "./Panel.jsx";
 
 // Ähms, Füllwörter und doppelte Wörter herausschneiden (Backend: cadence/fuellwoerter.py). Klick auf einen Fund schaltet den Schnitt um.
 
@@ -56,15 +57,11 @@ export default function Fuellwoerter({ job, clip, locked, onSaved }) {
   const sec = on.reduce((s, i) => s + i.end - i.start, 0);
   const wider = data && (clip.start < data.start - 0.5 || clip.end > data.end + 0.5);
   return (
-    <div className="look-box fueller">
-      <div className="row-between">
-        <strong className="small">Ähms & Füllwörter</strong>
-        <button className="btn sm" disabled={busy || locked} onClick={find}>{busy ? <Loader2 size={13} className="spin" /> : data ? <RefreshCw size={13} /> : <AudioLines size={13} />}{busy ? "Hört ab …" : data ? "Neu suchen" : "Suchen & schneiden"}</button>
-      </div>
-      {!data && <p className="muted small">Hört den Clip ab und schneidet Ähms heraus. Füllwörter und doppelte Wörter bekommst du zur Auswahl.</p>}
-      {data && <span className="muted small">{on.length ? `${on.length} ${on.length === 1 ? "Stelle" : "Stellen"} raus, ${sec.toFixed(1).replace(".", ",")} s kürzer.` : items.length ? "Zurzeit wird nichts herausgeschnitten." : "Nichts gefunden."}</span>}
+    <Block title="Ähms und Füllwörter" action={<button className={`btn sm ${data ? "ghost" : ""}`} disabled={busy || locked} onClick={find} title="Hört den Clip ab, schneidet Ähms heraus und zeigt Füllwörter zur Auswahl">
+      {busy ? <Loader2 size={13} className="spin" /> : data ? <RefreshCw size={13} /> : <AudioLines size={13} />}{busy ? "Hört ab …" : data ? "Neu" : "Herausschneiden"}</button>}>
+      {data && <p className="small">{on.length ? `${on.length} ${on.length === 1 ? "Stelle" : "Stellen"} raus · ${sec.toFixed(1).replace(".", ",")} s gekürzt` : items.length ? "Nichts herausgeschnitten." : "Keine gefunden."}</p>}
       {wider && <span className="small warn-text">Der Clip ist jetzt länger als der abgehörte Teil. Such bitte neu.</span>}
-      {GROUPS.map(([art, label, hint]) => {
+      {items.length > 0 && <Fold label="Stellen einzeln" count={items.length}>{GROUPS.map(([art, label, hint]) => {
         const list = items.filter((i) => i.art === art);
         if (!list.length) return null;
         const all = list.every((i) => i.aktiv);
@@ -83,8 +80,8 @@ export default function Fuellwoerter({ job, clip, locked, onSaved }) {
             ))}
           </div>
         );
-      })}
+      })}</Fold>}
       {items.length > 0 && <video ref={audio} src={sourceUrl(job.id)} preload="metadata" hidden />}
-    </div>
+    </Block>
   );
 }

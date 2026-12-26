@@ -190,8 +190,10 @@ def clip_fps(video: str | Path) -> int:
     return 60 if reframe.video_info(str(video)).fps >= 49 else 30
 
 
-def zoom_plan(pieces: list[dict], every: float, fps: int = 30, spans: list | None = None) -> list[list[tuple[int, bool]]]:
-    """Punch-in-Zooms: pro Stück eine Liste (Frames, gezoomt?) – nur Bild, der Ton bleibt durchgehend.
+def zoom_plan(pieces: list[dict], every: float, fps: int = 30, spans: list | None = None) -> list[list[tuple[int, dict | None]]]:
+    """Zooms: pro Stück eine Liste (Frames, Zoom oder None) – nur Bild, der Ton bleibt durchgehend.
+    Zoom = {"ab": Bild, bei dem dieser Abschnitt im Zoom einsetzt, "n": Bilder des ganzen Zooms, "rein", "raus": Bilder der Blenden}. Läuft ein
+    Zoom über einen Schnitt, geht die Bewegung dort einfach weiter.
 
     Gewechselt wird an jedem Jump-Cut (kaschiert den Schnitt) und spätestens alle `every` Sekunden.
     Der Teaser (Cold Open) und der Anfang des Clips bleiben ungezoomt.
@@ -199,38 +201,65 @@ def zoom_plan(pieces: list[dict], every: float, fps: int = 30, spans: list | Non
     """
     if spans:
         from .feinschnitt import zoom_chunks
-        return [zoom_chunks(p, max(1, round((p["end"] - p["start"]) * fps)), fps, spans) for p in pieces]
-    plan, zoomed, since, first_main = [], False, 0, True
+        return _zoom_moves([zoom_chunks(p, max(1, round((p["end"] - p["start"]) * fps)), fps, spans) for p in pieces], fps)
+    plan, zoomed, since, first_main, nr = [], False, 0, True, 0
     step, min_chunk = max(1, round(every * fps)), round(ZOOM_MIN_CHUNK * fps)
     for p in pieces:
         frames = max(1, round((p["end"] - p["start"]) * fps))
         if p["src"] != "main" or every <= 0:
-            plan.append([(frames, False)])
+            plan.append([(frames, None)])
             continue
         if not first_main and since >= min_chunk:
-            zoomed, since = not zoomed, 0  # Wechsel auf dem Jump-Cut
+            zoomed, since, nr = not zoomed, 0, nr + 1  # Wechsel auf dem Jump-Cut
         first_main = False
         chunks, left = [], frames
         while left > 0:
             n = min(left, max(1, step - since))
             if left - n < min_chunk:  # kurzer Rest → an diese Einstellung anhängen
                 n = left
-            chunks.append((n, zoomed))
+            chunks.append((n, (nr, "langsam" if nr % 4 == 3 else "schnell") if zoomed else None))  # jeder zweite Zoom fährt langsam heran
             left -= n
             since += n
             if left > 0:
-                zoomed, since = not zoomed, 0
+                zoomed, since, nr = not zoomed, 0, nr + 1
         plan.append(chunks)
-    return plan
+    return _zoom_moves(plan, fps)
 
 
-def _zoom_times(plan: list[list[tuple[int, bool]]], fps: int) -> list[float]:
-    """Mitte jeder gezoomten Einstellung im Short."""
-    out, t = [], 0
+ZOOM_REIN, ZOOM_RAUS = 0.4, 0.3  # Sekunden für weiches Heran- und Zurückfahren
+
+
+def _zoom_moves(plan: list[list[tuple[int, tuple | None]]], fps: int) -> list[list[tuple[int, dict | None]]]:
+    """(Nummer, Verlauf) je Abschnitt → Bewegung mit Blenden; derselbe Zoom über mehrere Abschnitte ist eine Bewegung."""
+    total: dict = {}
     for chunks in plan:
         for n, z in chunks:
             if z:
-                out.append(round((t + n / 2) / fps, 2))
+                total[z] = total.get(z, 0) + n
+    out, done = [], {}
+    for chunks in plan:
+        row = []
+        for n, z in chunks:
+            if not z:
+                row.append((n, None))
+                continue
+            full = total[z]
+            back = max(1, min(round(ZOOM_RAUS * fps), round(full * 0.35)))
+            rise = max(1, full - back if z[1] == "langsam" else min(round(ZOOM_REIN * fps), round(full * 0.4)))
+            row.append((n, {"ab": done.get(z, 0), "n": full, "rein": rise, "raus": back}))
+            done[z] = done.get(z, 0) + n
+        out.append(row)
+    return out
+
+
+def _zoom_times(plan: list[list[tuple[int, dict | None]]], fps: int) -> list[float]:
+    """Zeitpunkte im Short, an denen die Zooms ganz nah sind (für die Endkontrolle)."""
+    out, t = [], 0
+    for chunks in plan:
+        for n, z in chunks:
+            peak = z and z["n"] - z["raus"] - 1
+            if z and z["ab"] <= peak < z["ab"] + n:
+                out.append(round((t + peak - z["ab"]) / fps, 2))
             t += n
     return out[:4]
 
@@ -285,18 +314,23 @@ def zoom_areas(layout: str, mask: dict | None, video: str | Path | None = None, 
     return [a for a in areas if a[2] * a[3] < 0.9 * config.OUT_W * config.OUT_H]
 
 
-def _zoom_filter(strength: int, layout: str, areas: list[list[int]]) -> str:
-    z = 1 + strength / 100
+def _zoom_filter(strength: int, layout: str, areas: list[list[int]], z: dict) -> str:
+    """Bewegter Zoom für einen Abschnitt (z aus zoom_plan). `perspective` rechnet auf Bruchteile von Pixeln genau; mit scale/crop würde das Bild beim
+    langsamen Heranfahren zittern. Dieselbe Kurve zeichnet die Vorschau (web: LivePreview.jsx, zoomAt)."""
+    f = f"(on-1+{z['ab']})"  # on zählt ab 1
+    a, b = f"clip({f}/{z['rein']},0,1)", f"clip(({z['n']}-1-{f})/{z['raus']},0,1)"
+    k = f"({a}*{a}*(3-2*{a})*{b}*{b}*(3-2*{b}))"
+    cut = f"(1-1/(1+{strength / 100:.4f}*{k}))"  # Anteil, der an den Rändern wegfällt
+
+    def move(px: float, py: float) -> str:
+        left, right, top, bottom = f"W*{cut}*{px}", f"W-W*{cut}*{1 - px:.3f}", f"H*{cut}*{py}", f"H-H*{cut}*{1 - py:.3f}"
+        pts = {"x0": left, "y0": top, "x1": right, "y1": top, "x2": left, "y2": bottom, "x3": right, "y3": bottom}
+        return "perspective=" + ":".join(f"{n}='{e}'" for n, e in pts.items()) + ":interpolation=cubic:sense=source:eval=frame"
+
     if areas:  # nur die Facecam: Feld ausschneiden, vergrößern, an dieselbe Stelle zurücklegen
-        parts = []
-        for k, (x, y, w, h) in enumerate(areas):
-            zw, zh = round(w * z / 2) * 2, round(h * z / 2) * 2
-            cx, cy = (int((big - small) * a / 2) * 2 for big, small, a in ((zw, w, CAM_ANCHOR[0]), (zh, h, CAM_ANCHOR[1])))
-            parts.append(f"split[za{k}][zb{k}];[zb{k}]crop={w}:{h}:{x}:{y},scale={zw}:{zh}:flags=lanczos,crop={w}:{h}:{cx}:{cy}[zc{k}];[za{k}][zc{k}]overlay={x}:{y}")
-        return ",".join(parts)
-    w, h = round(config.OUT_W * z / 2) * 2, round(config.OUT_H * z / 2) * 2
-    y_rel = 0.5 if layout in ("gaming", "fit", "mask") else 0.38  # Gesicht sitzt eher im oberen Drittel
-    return f"scale={w}:{h}:flags=lanczos,crop={config.OUT_W}:{config.OUT_H}:{(w - config.OUT_W) // 2}:{int((h - config.OUT_H) * y_rel)}"
+        return ",".join(f"split[za{n}][zb{n}];[zb{n}]crop={w}:{h}:{x}:{y},{move(*CAM_ANCHOR)}[zc{n}];[za{n}][zc{n}]overlay={x}:{y}"
+                        for n, (x, y, w, h) in enumerate(areas))
+    return move(0.5, 0.5 if layout in ("gaming", "fit", "mask") else 0.38)  # Gesicht sitzt eher im oberen Drittel
 
 
 def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layout: str = "face",
@@ -345,7 +379,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     xfade_at = None
     pmap = []  # (Quell-Start, Quell-Ende, Short-Start) der Clip-Stücke – für B-Roll an Textstellen
     plan = zoom_plan(pieces, float(cut.get("zoom_alle") or 0), FPS, feinschnitt.zooms(clip))
-    zoom_vf = _zoom_filter(feinschnitt.strength(clip, cut.get("zoom_staerke")), used_layout, zoom_areas(used_layout, mask, video, start))
+    zoom_args = (feinschnitt.strength(clip, cut.get("zoom_staerke")), used_layout, zoom_areas(used_layout, mask, video, start))
     blend = 0  # Bilder der Überblendung Einstieg → Clip; ist die erste Einstellung zu kurz dafür, gibt es einen harten Schnitt
     if len(pieces) > 1 and pieces[0]["src"] == "teaser" and min(plan[0][0][0], plan[1][0][0]) > XFADE * 2 * FPS:
         blend = round(XFADE * FPS)
@@ -357,7 +391,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
         for j, (n, zoomed) in enumerate(plan[i]):
             seg = work / f"s{i:03d}_{j:02d}.mp4"
             _ffmpeg(["-ss", f"{p['start'] - base_start + off / FPS:.3f}", "-i", base.name, "-frames:v", str(n + (blend if i == 0 else 0)), "-an",
-                     *(["-vf", zoom_vf] if zoomed else []), *enc_hq, "-pix_fmt", "yuv420p", seg.name], cwd=work, timeout=120)
+                     *(["-vf", _zoom_filter(*zoom_args, zoomed)] if zoomed else []), *enc_hq, "-pix_fmt", "yuv420p", seg.name], cwd=work, timeout=120)
             seg_files.append(seg)
             off += n
         a = read_audio(video, p["start"], p["start"] + dur, track=audio_track)
@@ -470,7 +504,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     shutil.rmtree(work, ignore_errors=True)
     clip["rendered_duration"] = round(total_out, 2)
     clip["cuts"] = sum(1 for p in pieces if p["src"] == "main") - 1
-    clip["zooms"] = sum(1 for chunks in plan for _, z in chunks if z)
+    clip["zooms"] = sum(1 for chunks in plan for _, z in chunks if z and not z["ab"])
     clip["broll_count"] = len(broll_entries)
     # Stellen, die sich die KI nach dem Rendern ansieht (feinschnitt.check): Einblendungen und Zooms
     clip["kontrollzeiten"] = [round((x["t0"] + x["t1"]) / 2, 2) for x in texts] + _zoom_times(plan, FPS)

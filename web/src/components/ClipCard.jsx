@@ -1,87 +1,51 @@
 import { useState } from "react";
-import { Check, Clapperboard, PanelsTopLeft, RotateCcw, Send, Undo2, X } from "lucide-react";
-import { fileUrl, formatTime } from "../api.js";
+import { CalendarPlus, Check, Clapperboard, Pencil, RotateCcw, TriangleAlert, Undo2, X } from "lucide-react";
+import { fileUrl } from "../api.js";
+import { Menu } from "./Panel.jsx";
 import { thumbUrl } from "./Sidebar.jsx";
-import { ClipBadge, EnergyMeter, PlatformIcon } from "./Status.jsx";
+import { PlatformIcon } from "./Status.jsx";
 
-// Kompakte Karte im Raster: Vorschau, Kennzahlen, schnelles Freigeben/Verwerfen. Alles Weitere im Clip-Studio (onOpen).
-export default function ClipCard({ job, clip, posts = [], onOpen, onPublish, onStatus }) {
+// Karte im Raster: Bild, Titel, ein nächster Schritt. Klick aufs Bild spielt den fertigen Short ab oder öffnet das Clip-Studio.
+export default function ClipCard({ job, clip, posts = [], locked, onOpen, onPublish, onStatus }) {
   const [playing, setPlaying] = useState(false);
-  const approved = clip.status === "freigegeben";
-  const rejected = clip.status === "verworfen";
-  const duration = Math.round(clip.end - clip.start);
-  const activePosts = posts.filter((p) => p.status !== "abgebrochen");
+  const [noImage, setNoImage] = useState(false);
+  const approved = clip.status === "freigegeben", rejected = clip.status === "verworfen", ready = clip.datei && !clip.veraendert;
+  const notes = clip.kontrolle?.rendered_at === clip.rendered_at ? clip.kontrolle?.punkte || [] : [];
+  const active = posts.filter((p) => p.status !== "abgebrochen");
   const resetTo = clip.datei ? "gerendert" : "vorgeschlagen";
+  const src = `${thumbUrl(job.id, clip.id)}&v=${clip.rendered_at || `h${Math.round(clip.start)}`}`;
 
   return (
     <article className={`clip-card ${approved ? "approved" : ""} ${rejected ? "rejected" : ""}`}>
       <div className="clip-media">
-        {clip.datei ? (
-          playing ? (
-            <video
-              key={`${clip.datei}-${clip.rendered_at || ""}`}
-              src={fileUrl(job.id, clip.datei, `?v=${clip.rendered_at || 0}`)}
-              controls
-              autoPlay
-              playsInline
-            />
-          ) : (
-            <button className="poster" onClick={() => setPlaying(true)} aria-label="Abspielen">
-              <img src={`${thumbUrl(job.id, clip.id)}&v=${clip.rendered_at || 0}`} alt="" loading="lazy" />
-              <span className="play-btn"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M8 5.5v13l10.5-6.5z" /></svg></span>
-            </button>
-          )
+        {playing ? (
+          <video key={`${clip.datei}-${clip.rendered_at || ""}`} src={fileUrl(job.id, clip.datei, `?v=${clip.rendered_at || 0}`)} controls autoPlay playsInline />
         ) : (
-          <button className="clip-placeholder" onClick={() => onOpen()}>
-            <span className="clip-placeholder-inner"><Clapperboard size={22} /><strong>Im Studio öffnen</strong><span>noch nicht gerendert – Live-Vorschau ansehen</span></span>
+          <button className={`poster ${clip.datei ? "" : "raw"}`} onClick={() => (clip.datei ? setPlaying(true) : onOpen())} aria-label={clip.datei ? "Abspielen" : "Im Clip-Studio öffnen"}>
+            {noImage ? <Clapperboard size={24} /> : <img src={src} alt="" loading="lazy" onError={() => setNoImage(true)} />}
+            {clip.datei && <span className="play-btn"><svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M8 5.5v13l10.5-6.5z" /></svg></span>}
           </button>
         )}
-        {!playing && (
-          <>
-            <span className="clip-score" title="Viral-Potenzial laut KI">{clip.score ?? "–"}</span>
-            <span className="clip-duration">{duration} s</span>
-            <span className="clip-status"><ClipBadge status={clip.status} /></span>
-          </>
-        )}
+        {!playing && <>
+          <span className="clip-score" title={["Wertung der KI von 0 bis 100", clip.reason].filter(Boolean).join("\n\n")}>{clip.score ?? "–"}</span>
+          <span className="clip-duration">{Math.round(clip.end - clip.start)} s</span>
+          {approved && <span className="clip-ok"><Check size={13} />Freigegeben</span>}
+        </>}
       </div>
-
-      <div className="clip-info">
-        <button className="clip-title" onClick={() => onOpen()} title="Im Clip-Studio öffnen">{clip.title}</button>
-        {clip.hook && <p className="clip-hook">„{clip.hook}“</p>}
-        <div className="clip-meta">
-          <span>{formatTime(clip.start)}</span>
-          <EnergyMeter ton={clip.ton} compact />
-          {clip.veraendert && <span className="warn-text">Schnitt geändert</span>}
-          {activePosts.length > 0 && (
-            <span className="clip-platforms">
-              {activePosts.map((p) => <PlatformIcon key={p.id} platform={p.platform} size={18} />)}
-            </span>
-          )}
-        </div>
-      </div>
-
+      <button className="clip-title" onClick={() => onOpen()}>{clip.title}</button>
+      {ready && !approved && notes.length > 0 && <span className="clip-note warn-text small" title={notes.map((p) => p.problem).join("\n")}><TriangleAlert size={12} />{notes.length === 1 ? "1 Hinweis der KI" : `${notes.length} Hinweise der KI`}</span>}
       <div className="clip-actions">
-        {rejected ? (
-          <button className="btn sm grow" onClick={() => onStatus(resetTo, "Clip wiederhergestellt")}><Undo2 size={15} />Wiederherstellen</button>
-        ) : approved ? (
-          <>
-            <button className="btn primary sm grow" onClick={onPublish}><Send size={15} />Veröffentlichen</button>
-            <button className="icon-btn" title="Freigabe zurücknehmen" onClick={() => onStatus(resetTo, "Freigabe zurückgenommen")}><RotateCcw size={15} /></button>
-          </>
-        ) : (
-          <>
-            <button
-              className="btn approve sm grow"
-              disabled={!clip.datei || clip.veraendert}
-              title={!clip.datei ? "Erst rendern" : clip.veraendert ? "Schnitt geändert – erst neu rendern" : ""}
-              onClick={() => onStatus("freigegeben", "Clip freigegeben")}
-            >
-              <Check size={15} />Freigeben
-            </button>
-            <button className="icon-btn" title="Verwerfen" onClick={() => onStatus("verworfen", "Clip verworfen")}><X size={15} /></button>
-          </>
-        )}
-        <button className="btn sm" title="Im Clip-Studio öffnen: Zuschnitt, Layout, Untertitel, B-Roll, Feinschliff, Rendern" onClick={() => onOpen()}><PanelsTopLeft size={15} />Öffnen</button>
+        {rejected ? <button className="btn sm grow" onClick={() => onStatus(resetTo, "Clip wiederhergestellt")}><Undo2 size={14} />Wiederherstellen</button>
+          : approved && active.length > 0 ? <a className="clip-platforms grow" href="#/plan" title="Eingeplant, zur Planung">{active.map((p) => <PlatformIcon key={p.id} platform={p.platform} size={20} />)}</a>
+            : approved ? <button className="btn primary sm grow" onClick={onPublish}><CalendarPlus size={14} />Einplanen</button>
+              : ready ? <button className="btn approve sm grow" onClick={() => onStatus("freigegeben", "Clip freigegeben")}><Check size={14} />Freigeben</button>
+                : <button className="btn sm grow" onClick={() => onOpen()}><Pencil size={14} />Bearbeiten</button>}
+        {!rejected && !approved && <button className="icon-btn" disabled={locked} title="Verwerfen" onClick={() => onStatus("verworfen", "Clip verworfen")}><X size={15} /></button>}
+        {!rejected && (approved || ready) && <Menu items={[
+          { label: "Im Clip-Studio öffnen", icon: Pencil, onClick: () => onOpen() },
+          approved && active.length > 0 && { label: "Weitere Plattform einplanen", icon: CalendarPlus, onClick: onPublish },
+          approved && { label: "Freigabe zurücknehmen", icon: RotateCcw, onClick: () => onStatus(resetTo, "Freigabe zurückgenommen") },
+        ]} />}
       </div>
     </article>
   );
