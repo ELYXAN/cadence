@@ -22,6 +22,10 @@ Turn long videos into ready-to-post Shorts. Cadence runs locally on your PC: it 
 
 Nothing is published until you approve it.
 
+![The analytics dashboard in Cadence: news, key figures with trend, AI summary, most viewed videos and traffic sources](docs/images/analytics.png)
+
+<sub>The analytics dashboard with a made-up channel and sample numbers. Thumbnails: stills from <a href="https://mango.blender.org">Tears of Steel</a>, (CC) Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, cropped.</sub>
+
 ## Install on Windows
 
 1. Download the latest `.msi` from [Releases](https://github.com/ELYXAN/cadence/releases/latest) and run it. No admin rights needed.
