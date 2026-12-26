@@ -263,6 +263,7 @@ def publish(video_path: str, clip: dict, settings: dict, progress=None) -> dict:
             "brand_content_toggle": False,
             "brand_organic_toggle": False,
             "is_aigc": bool(settings.get("is_aigc", False)),
+            "video_cover_timestamp_ms": int(clip.get("cover_at", 1.0) * 1000),   # Vorschaubild mit der Caption
         }
         init = _post("/post/publish/video/init/", {"post_info": post_info, "source_info": _source_info(video_path)})
 

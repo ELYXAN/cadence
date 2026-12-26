@@ -311,6 +311,7 @@ def _publish_facebook(page: dict, video_path: str, clip: dict, settings: dict, s
             "is_ai_generated": bool(settings.get("is_ai_generated"))})
     except _NoAnswer:
         pass  # evtl. trotzdem veröffentlicht: nicht als Fehler melden (sonst Doppel-Post), sondern Status abfragen
+    _facebook_cover(video_id, token, video_path, clip)
     for _ in range(POLL_COUNT):
         try:
             state = check_facebook(video_id, token)
@@ -322,6 +323,25 @@ def _publish_facebook(page: dict, video_path: str, clip: dict, settings: dict, s
             return result
         time.sleep(POLL_SECONDS)
     return {**result, "pending": True}
+
+
+def _facebook_cover(video_id: str, token: str, video_path: str, clip: dict) -> None:
+    """Vorschaubild mit der Caption. Klappt es nicht, bleibt das von Facebook gewählte; der Post ist da schon draußen."""
+    try:
+        jpeg = cover_image(video_path, clip.get("cover_at", 1.0))
+        _read(requests.post(f"{GRAPH}/{video_id}/thumbnails", headers={"Authorization": f"Bearer {token}"}, data={"is_preferred": "true"},
+                            files={"source": ("cover.jpg", jpeg, "image/jpeg")}, timeout=60))
+    except (MetaError, requests.RequestException, OSError, subprocess.SubprocessError) as exc:
+        print(f"Vorschaubild bei Facebook nicht gesetzt: {type(exc).__name__ if isinstance(exc, requests.RequestException) else exc}")
+
+
+def cover_image(video: str, at: float) -> bytes:
+    """Bild aus dem fertigen Short als JPEG."""
+    out = subprocess.run([config.ffmpeg_bin(), "-hide_banner", "-nostdin", "-loglevel", "error", "-ss", f"{at:.2f}", "-i", video, "-frames:v", "1",
+                          "-q:v", "2", "-f", "image2pipe", "-c:v", "mjpeg", "-"], capture_output=True, stdin=subprocess.DEVNULL, timeout=60).stdout
+    if not out:
+        raise OSError("Bild konnte nicht aus dem Video geholt werden")
+    return out
 
 
 def check_facebook(video_id: str, token: str | None = None) -> str | None:
@@ -338,7 +358,7 @@ def check_facebook(video_id: str, token: str | None = None) -> str | None:
 def _publish_instagram(page: dict, video_path: str, clip: dict, settings: dict, step) -> dict:
     token, ig = page["access_token"], page["instagram"]
     box = _call("POST", f"/{ig['id']}/media", token, body={
-        "media_type": "REELS", "upload_type": "resumable", "caption": build_text(clip),
+        "media_type": "REELS", "upload_type": "resumable", "caption": build_text(clip), "thumb_offset": int(clip.get("cover_at", 1.0) * 1000),
         "share_to_feed": bool(settings.get("share_to_feed", True)), "is_ai_generated": bool(settings.get("is_ai_generated"))})
     cid = box.get("id")
     if not cid:

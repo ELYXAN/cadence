@@ -87,6 +87,10 @@ zuletzt geöffneter Clip, sonst der nächste offene).
 - **Texte je Plattform** (`cadence/texte.py`): die Beschreibung der KI (je Short eine eigene), angehakte Kanäle (Einstellungen → Shorts-Standards, `texte.links`, Adressen aus `shorts.socials` oder `texte.links_url`) und
   Hashtags, je nach Plattform. Vorschau (`GET …/clips/{id}/texte`) und Upload nutzen dieselben Funktionen. Die zuletzt gewählten Plattformen stehen in `schedule.platforms`.
 - **Herunterladen:** Knopf an jeder Clip-Karte und im Clip-Studio, alle fertigen Shorts eines Videos als ZIP im Kopf der Video-Seite.
+- **Unter jeder Beschreibung:** fester Satz (`texte.schluss`), dann Kanal-Links, dann die ersten drei Hashtags (`texte.HASHTAGS`). **YouTube-Tags** sind etwas anderes: feste aus `texte.tags` plus `clip.tags` der KI, höchstens 500 Zeichen.
+- **Ganze Folge** (`cadence/folge.py`, je Video `folge.json`): über die Video-ID eines YouTube-Downloads oder den Titel auf dem verbundenen Kanal gefunden, änderbar unter „Posten“. Der Link steht unter jeder Beschreibung. Den Knopf im Short („Ähnliches Video“) bietet die YouTube-Schnittstelle nicht an: Die Planung listet offene Shorts (`details.folge.offen`) und öffnet sie in YouTube Studio.
+- **Vorschaubild:** ein Bild mit sichtbarer Caption (`clip.cover_at`, setzt der Renderer). TikTok und Instagram bekommen den Zeitpunkt, Facebook das Bild direkt nach dem Post, YouTube erst nach der Verarbeitung (`posts._covers`, Stand in `details.cover`).
+- **Untertitel von Hand** (`cadence/untertitel.py`, `clip.untertitel`, Zeiten im Original): in der Zeitleiste Kanten ziehen (Nachbarzeile gibt nach), Lücke anklicken = Text eintragen, Entf = Zeile weg. Vorschau und Renderer nutzen dieselbe Funktion.
 - **Zeitleiste** (`Timeline.jsx`, Rechenteil `timeline.js`, spiegelt `broll.lanes/timeline`): Spuren für Caption, Texte, Zooms, Socials, Untertitel, Bild & Footage
   (Ebenen, `broll.spur`, obere verdeckt die untere) und Video; leere Spuren bleiben weg. Die weißen Enden der Video-Spur ziehen den Clip kürzer oder länger (rastet auf Wortgrenzen ein, Klick = Schnitt-Lupe). Knöpfe „Text“ und „Zoom“ setzen eigene
   Einträge im Feinschnitt (`grund` = „eigene“, bleiben bei neuen KI-Vorschlägen erhalten). Blöcke frei ziehen, Ränder = Länge, Einrasten (Alt = aus), Strg+Mausrad = Zoom,
@@ -186,7 +190,7 @@ zuletzt geöffneter Clip, sonst der nächste offene).
 - **Live-Log** (Seitenleiste unten, `cadence/livelog.py`, `LiveLog.jsx`): Leiste am unteren Rand mit allem, was der Server ausgibt, dazu KI-Abfragen mit
   Dauer, Downloads, Posts und Fehler der Oberfläche. „Nur Probleme“ filtert, „Kopieren“ zum Weiterschicken. Nur im Speicher (letzte 2000 Einträge).
   Schalter „Show Debug Logs“: Anfragen, gestartete Programme (ffmpeg) samt Fehlerausgabe, Bibliotheken, Browser-Fehler (`web/src/browserlog.js`), ohne Zugangsdaten (`livelog.redact`).
-- **Video hochladen:** ziehen oder auswählen; Cadence speichert eine Kopie in `data/uploads`. Dieselbe Datei wird wiedererkannt und nicht doppelt kopiert.
+- **Video hochladen:** ziehen oder auswählen; Cadence speichert eine Kopie in `data/uploads`. Dieselbe Datei wird wiedererkannt und nicht doppelt kopiert. Das Kopieren läuft weiter, wenn man die Seite wechselt (`web/src/uploads.js`), der Stand steht in der Seitenleiste.
 - **Job-Ansicht:** Fortschritt live, Protokoll, alle Clips mit Vorschau. Titel, Beschreibung und
   Hashtags lassen sich direkt bearbeiten (Speichern beim Verlassen des Felds). Start und Ende
   verschieben, danach „Neu rendern“. Mit „Original“ siehst du die Stelle im Originalvideo.
@@ -422,6 +426,8 @@ Alles landet in `data\jobs\<videoname>\`:
 | `feinschnitt.py` | KI-Feinschnitt (Schnitte nach Inhalt, Einblendungen und Zooms im Takt) und Endkontrolle des fertigen Shorts |
 | `handschnitt.py` | Schnitte von Hand nachstellen, Tonspur für die Schnitt-Lupe |
 | `subtitles.py` | Untertitel (Animationen jump/pop/bounce/typewriter/karaoke/minimal), Schlüsselwörter, Socials-Badges |
+| `untertitel.py` | Untertitelzeilen von Hand: ergänzt, verschoben, verlängert oder entfernt |
+| `folge.py` | Ganze Folge zu einem Video finden oder wählen |
 | `render.py` | Bild (ffmpeg, NVENC), Ton (eigene Pegelung), Bait-Hook mit Überblendung, Jump-Cuts in gemessener Stille (Stärke aus dem Stil), Punch-in-Zooms, Fortschrittsbalken, Socials |
 | `pipeline.py` | Gesamtablauf und Export |
 | `jobs.py` | Job-Verwaltung und Warteschlange für die Weboberfläche |

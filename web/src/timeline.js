@@ -3,6 +3,7 @@
 
 export const MIN = { broll: 0.5, caption: 0.5, socials: 1, text: 0.5, zoom: 0.4 };
 export const r2 = (x) => Math.round(x * 100) / 100;
+export const r3 = (x) => Math.round(x * 1000) / 1000;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const isImage = (p) => /\.(png|jpe?g|webp)$/i.test(p || "");
 const mains = (pieces) => (pieces || []).filter((p) => p.src === "main");
@@ -148,3 +149,34 @@ export const cutId = (c) => c.rand || r2((c.a + c.b) / 2);
 /** Gewählter Schnitt: nach dem Verschieben liegt seine Mitte etwas anders. */
 export const findCut = (cuts, id) => (cuts || []).find((c) => c.rand === id)
   || (typeof id === "number" ? (cuts || []).filter((c) => !c.rand && id >= c.a - 0.25 && id <= c.b + 0.25).sort((p, q) => Math.abs(cutId(p) - id) - Math.abs(cutId(q) - id))[0] : null) || null;
+
+/** Untertitel für die Zeitleiste: Zeilen (eine von Hand gesetzte ist ein Block, auch wenn sie in mehreren Einblendungen läuft) und die Lücken dazwischen. */
+export function subBlocks(shown, total, pieces) {
+  const main = pieces?.find((p) => p.src === "main")?.o0 || 0; // Grenze zwischen Einstieg und Clip, darüber geht keine Zeile
+  const lines = [];
+  for (const l of shown || []) {
+    const zeile = l.words[0]?.zeile, last = lines[lines.length - 1], teaser = !!l.words[0]?.teaser;
+    if (zeile && last?.zeile === zeile && last.teaser === teaser) { last.t1 = l.t1; last.words = [...last.words, ...l.words]; } else lines.push({ t0: l.t0, t1: l.t1, words: l.words, zeile, teaser });
+  }
+  const gaps = [];
+  lines.forEach((l, i) => {
+    l.text = l.words.map((w) => w.word.trim()).join(" ");
+    l.key = l.zeile || `w${l.words[0]?.src}`;
+    l.id = `${l.key}${l.teaser ? "t" : ""}`;
+    const a = lines[i - 1], b = lines[i + 1];
+    l.left = a?.teaser === l.teaser ? a : null; // Nachbarn, die beim Ziehen Platz machen
+    l.right = b?.teaser === l.teaser ? b : null;
+    l.prev = Math.min(l.t0, l.left ? l.left.t1 : l.teaser ? 0 : main);
+    l.next = Math.max(l.t1, l.right ? l.right.t0 : l.teaser ? main : total);
+    if (!l.left && l.t0 - l.prev >= 0.4) gaps.push([l.prev, l.t0]);
+    if (l.next - l.t1 >= 0.4) gaps.push([l.t1, l.next]);
+  });
+  if (!lines.length && total) gaps.push([main, total]);
+  return { lines, gaps };
+}
+
+/** Zeitspanne im Short → Quellzeiten, auch im Einstieg (untertitel.py rechnet zurück). */
+export function sourceSpan(t0, t1, pieces) {
+  const at = (t) => { const p = (pieces || []).filter((x) => x.o0 <= t + 0.001).pop() || pieces[0]; return Math.min(p.end, p.start + Math.max(0, t - p.o0)); };
+  return { start: r3(at(t0)), end: r3(at(t1 - 0.01) + 0.01) };
+}

@@ -11,7 +11,7 @@ const quality = (h) => (h >= 2160 ? "4K" : h ? `${h}p` : null);
 
 /** Das gewählte Video groß mit Standbild, Titel und Eckdaten. Eine abgelegte Datei zeigt der Browser sofort selbst (beim Darüberfahren läuft sie stumm);
  *  kennt er das Format nicht (MKV, FLV), kommt das Bild von Cadence, sobald die Datei übernommen ist. */
-export default function VideoPreview({ file, name, path, progress, waiting, error, over, compact, onRemove }) {
+export default function VideoPreview({ file, name, path, progress, rest, waiting, error, over, compact, onRemove }) {
   const [url, setUrl] = useState(null);
   const [local, setLocal] = useState(null); // Eckdaten aus dem Browser
   const [info, setInfo] = useState(null); // Eckdaten von Cadence
@@ -59,7 +59,7 @@ export default function VideoPreview({ file, name, path, progress, waiting, erro
         <strong title={name}>{name.replace(/\.[a-z0-9]{2,4}$/i, "")}</strong>
         <div className="vp-facts">
           {facts.map((f) => <span key={f}>{f}</span>)}
-          {error ? <span className="vp-state bad"><TriangleAlert size={14} />{error}</span> : waiting ? <span className="vp-state">Wartet</span> : loading ? <span className="vp-state">Wird übernommen, {Math.round(progress * 100)} %</span> : path && <span className="vp-state ok"><CheckCircle2 size={14} />Bereit</span>}
+          {error ? <span className="vp-state bad"><TriangleAlert size={14} />{error}</span> : waiting ? <span className="vp-state">Wartet</span> : loading ? <span className="vp-state">Wird in Cadence kopiert, {Math.round(progress * 100)} %{rest > 1 && `, noch ${rest < 60 ? `${Math.ceil(rest)} s` : `${Math.ceil(rest / 60)} Min.`}`}</span> : path && <span className="vp-state ok"><CheckCircle2 size={14} />Bereit</span>}
         </div>
       </div>
       {onRemove && <button type="button" className="icon-btn vp-remove" title="Entfernen" onClick={onRemove}><X size={15} /></button>}

@@ -15,7 +15,7 @@ CLIP_SCHEMA = {
                 "type": "object",
                 "additionalProperties": False,
                 "required": ["start", "end", "score", "title", "hook", "reason",
-                             "description", "hashtags", "hook_text", "teaser_start", "teaser_end", "emphasis"],
+                             "description", "hashtags", "tags", "hook_text", "teaser_start", "teaser_end", "emphasis"],
                 "properties": {
                     "start": {"type": "number", "description": "Startzeit in Sekunden"},
                     "end": {"type": "number", "description": "Endzeit in Sekunden"},
@@ -24,7 +24,8 @@ CLIP_SCHEMA = {
                     "hook": {"type": "string", "description": "Der erste Satz, der sofort fesselt"},
                     "reason": {"type": "string", "description": "Warum diese Stelle funktioniert"},
                     "description": {"type": "string", "description": "Beschreibung unter dem Short, 1-3 Sätze: worum es genau in dieser Stelle geht, gern mit einer Frage an die Zuschauer. Keine Links, Kanalnamen oder Hashtags, die kommen automatisch dazu"},
-                    "hashtags": {"type": "array", "items": {"type": "string"}},
+                    "hashtags": {"type": "array", "items": {"type": "string"}, "description": "Genau 3, das wichtigste zuerst: das Spiel oder Thema dieser Stelle, nichts Allgemeines wie #gaming oder #fyp"},
+                    "tags": {"type": "array", "items": {"type": "string"}, "description": "10-15 Suchbegriffe für das Tag-Feld von YouTube, ohne #: Spielname, Reihe, Konsole, Thema, übliche Schreibweisen, auch kurze Wortgruppen. Zusammen höchstens 350 Zeichen"},
                     "hook_text": {"type": "string", "description": "Caption: großer Aufhänger-Text im Bild ab dem ersten Frame, 4-10 Wörter, Ragebait-Potenzial, durch den Clip gedeckt, 1-2 Schlüsselwörter mit *Sternchen*"},
                     "teaser_start": {"type": "number", "description": "Bait-Hook: Start einer provokanten/kontroversen gesprochenen Aussage (ganzer Satz, 1,5-6 s, im Clip oder thematisch passend aus dem restlichen Video), die VOR dem Clip gezeigt wird; -1 wenn keine passt"},
                     "teaser_end": {"type": "number", "description": "Ende des Teasers; -1 wenn keiner"},
@@ -61,7 +62,7 @@ Regeln:
 - Er endet an einem natürlichen Punkt (Pointe, Fazit, Satzende), nicht mitten im Gedanken.
 - Bevorzugt: starke Meinungen, Emotionen, Humor, konkrete Tipps, überraschende Fakten, Storys mit Auflösung.
 - Clips dürfen sich nicht überschneiden. Start und Ende an Segmentgrenzen aus dem Transkript ausrichten.
-- Sortiere nach score absteigend. Titel, Beschreibung und Hashtags auf Deutsch; 3-6 Hashtags mit '#'.
+- Sortiere nach score absteigend. Titel, Beschreibung und Hashtags auf Deutsch; 3 Hashtags mit '#', dazu Tags ohne '#'.
 
 Retention – Zuschauer entscheiden in 1-2 Sekunden, ob sie weiterwischen:
 - Der allererste gesprochene Satz ist der Hook. Kein „Hallo“, kein „Also“, kein Kontext-Aufbau, keine Füllwörter
@@ -285,7 +286,7 @@ def find_highlights(transcript: dict, backend: str = "claude", min_score: int = 
         if any(c["start"] < o["end"] and o["start"] < c["end"] for o in clips):
             log(f"  verworfen (überschneidet sich): {c.get('title')}")
             continue
-        c["hashtags"] = [h if h.startswith("#") else f"#{h}" for h in c.get("hashtags", [])]
+        c["hashtags"] = [h if h.startswith("#") else f"#{h}" for h in c.get("hashtags", [])][:3]
         c["status"] = "vorgeschlagen"
         if rules:
             c["regeln"] = rules  # für die Erfolgskontrolle (lernen.rule_result)

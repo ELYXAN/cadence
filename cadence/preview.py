@@ -10,7 +10,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from . import broll, caption, config, einblendung, feinschnitt, fuellwoerter, handschnitt, look, render, subtitles
+from . import broll, caption, config, einblendung, feinschnitt, fuellwoerter, handschnitt, look, render, subtitles, untertitel
 
 
 @lru_cache(maxsize=24)
@@ -68,6 +68,7 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
                                   "loud": bool(w.get("loud"))})
         t += dur
     total = t
+    out_words = untertitel.apply(out_words, clip, out_pieces)
     _emphasis(out_words, clip)
 
     soc, outro, soc_box = None, 0.0, None

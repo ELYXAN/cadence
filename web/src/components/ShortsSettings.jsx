@@ -109,24 +109,34 @@ function Beschreibung({ data, onReload }) {
       <div className="account-head">
         <AlignLeft size={20} />
         <div>
-          <h2>Kanäle in der Beschreibung</h2>
-          <p className="muted small">Die KI schreibt für jeden Short eine eigene Beschreibung. Angehakte Kanäle stehen darunter.</p>
+          <h2>Beschreibung unter jedem Short</h2>
+          <p className="muted small">Die KI schreibt für jeden Short einen eigenen Text. Darunter kommen dein fester Satz, die angehakten Kanäle und die drei wichtigsten Hashtags.</p>
         </div>
       </div>
+      <label className="field"><span>Fester Satz</span>
+        <textarea rows={2} defaultValue={t.schluss} onBlur={(e) => e.target.value !== t.schluss && save({ schluss: e.target.value })} /></label>
       <div className="link-list">
-        {["twitch", "youtube", "tiktok", "instagram", "facebook", "x", "kick", "spotify", "applepodcasts"].map((id) => {
-          const label = PLATFORMS.find(([k]) => k === id)[1], where = data.link_adressen[id];
+        {["twitch", "discord", "youtube", "tiktok", "instagram", "facebook", "x", "kick", "spotify", "applepodcasts"].map((id) => {
+          const label = id === "discord" ? "Discord" : PLATFORMS.find(([k]) => k === id)[1], where = data.link_adressen[id];
           return (
             <div key={id} className="link-row">
               <label><input type="checkbox" checked={links.includes(id)} onChange={(e) => toggle(id, e.target.checked)} /><SocialIcon id={id} />{label}</label>
-              <input key={where} aria-label={`Adresse ${label}`} defaultValue={where} placeholder={links.includes(id) ? "Adresse fehlt, erscheint so nicht" : "Adresse"}
-                onBlur={(e) => e.target.value.trim() !== where && save({ links_url: { ...t.links_url, [id]: e.target.value.trim() } })} />
+              <input key={where} aria-label={`Adresse ${label}`} defaultValue={where} placeholder={id === "discord" ? "Einladungslink, z. B. https://discord.gg/…" : links.includes(id) ? "Adresse fehlt, erscheint so nicht" : "Adresse"}
+                onBlur={(e) => {
+                  const v = e.target.value.trim();
+                  if (v === where) return;
+                  const next = v && !where && !links.includes(id) ? [...links, id] : links; // neu eingetragen: gleich anhaken
+                  setLinks(next);
+                  save({ links: next, links_url: { ...t.links_url, [id]: v } });
+                }} />
             </div>
           );
         })}
       </div>
-      <label className="field"><span>Zeile darüber</span>
+      <label className="field"><span>Zeile über den Kanälen</span>
         <input defaultValue={t.links_titel} onBlur={(e) => e.target.value !== t.links_titel && save({ links_titel: e.target.value })} /></label>
+      <label className="field"><span>Feste YouTube-Tags <em>– mit Komma getrennt, die KI ergänzt passende je Short</em></span>
+        <input defaultValue={t.tags} onBlur={(e) => e.target.value !== t.tags && save({ tags: e.target.value })} /></label>
     </section>
   );
 }

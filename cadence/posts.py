@@ -19,7 +19,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import accounts, config, meta, texte, tiktok, youtube
+from . import accounts, config, folge, meta, texte, tiktok, youtube
 
 POSTS_FILE = config.DATA_DIR / "posts.json"
 PLATFORMS = ("youtube", "tiktok", "instagram", "facebook")
@@ -93,6 +93,18 @@ class PostManager:
                     self._save(posts)
                     return p
         raise PostError(f"Post {post_id} nicht gefunden")
+
+    def _details(self, post_id: str, **fields) -> dict:
+        """Einzelne Angaben in details ändern, ohne zwischenzeitliche Änderungen zu überschreiben."""
+        with self.lock:
+            return self._update(post_id, details={**(self._get(post_id).get("details") or {}), **fields})
+
+    def linked(self, post_id: str, done: bool) -> dict:
+        """Ganze Folge in YouTube Studio verknüpft (oder doch noch nicht)."""
+        episode = (self._get(post_id).get("details") or {}).get("folge")
+        if not episode:
+            raise PostError("Zu diesem Post gehört keine ganze Folge.")
+        return self._details(post_id, folge={**episode, "offen": not done})
 
     def _recover(self) -> None:
         with self.lock:
@@ -282,6 +294,7 @@ class PostManager:
                     self._run(post)
                     continue
                 self.refresh_remote_status()
+                self._covers()
             except Exception:
                 traceback.print_exc()
             self.wake.wait(30)
@@ -300,10 +313,13 @@ class PostManager:
             self._update(pid, status=UPLOADING, progress=0.0, error=None, title=clip.get("title"))
             progress = lambda f: self._update(pid, progress=round(float(f), 2))  # noqa: E731
             settings = accounts.load_settings()
-            clip = texte.for_platform(clip, post["platform"], settings)
+            clip = texte.for_platform(clip, post["platform"], settings, episode := folge.find(job))
             if post["platform"] == "youtube":
                 res = youtube.upload(str(video), clip, settings["youtube"], parse_when(post["scheduled_at"]), progress)
                 status = SCHEDULED_REMOTE if res["scheduled_on_platform"] else PUBLISHED
+                if episode:   # Knopf im Short: geht nur von Hand in YouTube Studio
+                    res["folge"] = {"id": episode["id"], "title": episode["title"], "offen": True}
+                res["cover"] = "offen"   # Vorschaubild erst nach der Verarbeitung, siehe _covers
             elif post["platform"] in META:
                 res = meta.publish(post["platform"], str(video), clip, settings[post["platform"]], progress)
                 status = PROCESSING if res.get("pending") else PUBLISHED
@@ -329,6 +345,26 @@ class PostManager:
             self._update(pid, status=FAILED, error=f"{type(exc).__name__}: {exc}")
         finally:
             self.current = None
+
+    def _covers(self) -> None:
+        """Vorschaubild mit der Caption bei YouTube nachreichen, sobald der Short dort verarbeitet ist."""
+        for p in self._load():
+            info = p.get("details") or {}
+            if p["platform"] != "youtube" or info.get("cover") != "offen" or p["status"] == CANCELLED or not p.get("remote_id"):
+                continue
+            try:
+                clip, job = self._clip(p["job_id"], p["clip_id"])
+                if now_utc() - parse_when(p["uploaded_at"]) > timedelta(days=2):
+                    raise PostError("YouTube ist mit der Verarbeitung nicht fertig geworden")
+                if not youtube.set_cover(p["remote_id"], lambda: meta.cover_image(str(job / clip["datei"]), clip.get("cover_at", 1.0))):
+                    continue
+                state = "gesetzt"
+            except youtube.NeedsLogin:
+                continue
+            except Exception as exc:  # Der Short ist oben, nur das Bild fehlt (z. B. Kanal nicht per Telefon bestätigt)
+                state = f"nicht gesetzt: {exc}"
+                print(f"Vorschaubild bei YouTube {state}")
+            self._details(p["id"], cover=state)
 
     def refresh_remote_status(self) -> None:
         """YouTube-Termine in der Vergangenheit als veröffentlicht markieren; laufende Verarbeitung nachfragen."""

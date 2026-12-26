@@ -338,7 +338,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
                 opts: dict | None = None, mask: dict | None = None) -> Path:
     import numpy as np
 
-    from . import feinschnitt, fuellwoerter, handschnitt
+    from . import feinschnitt, fuellwoerter, handschnitt, untertitel
 
     opts = {**DEFAULT_OPTS, **(opts or {})}
     words = feinschnitt.words_for(clip, fuellwoerter.words_for(clip, words))
@@ -374,6 +374,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
 
     # 2) Stücke schneiden (bildgenau) + Ton zusammensetzen + Wortzeiten auf die neue Zeitachse legen
     seg_files, audio, out_words, t = [], np.zeros((0, 2), np.float32), [], 0.0
+    timeline = []
     fade = int(AUDIO_SR * 0.012)
     ramp = np.linspace(0, 1, max(fade, 1), dtype=np.float32)[:, None]
     xfade_at = None
@@ -406,12 +407,14 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
         audio = np.concatenate([audio, a])
         if p["src"] == "main":
             pmap.append((p["start"], p["start"] + dur, t))
+        timeline.append({"src": p["src"], "start": p["start"], "end": p["start"] + dur, "o0": t})
         for w in words:
             if w["start"] >= p["start"] - 0.02 and w["end"] <= p["start"] + dur + 0.05:
-                out_words.append({**w, "start": w["start"] - p["start"] + t, "end": w["end"] - p["start"] + t,
+                out_words.append({**w, "src": w["start"], "start": w["start"] - p["start"] + t, "end": w["end"] - p["start"] + t,
                                   "teaser": p["src"] == "teaser"})
         t += dur
     total = t
+    out_words = untertitel.apply(out_words, clip, timeline)
     if xfade_at is not None:
         # die ersten beiden Stücke per xfade verbinden, Rest normal anhängen
         _ffmpeg(["-i", seg_files[0].name, "-i", seg_files[1].name, "-filter_complex",
@@ -503,6 +506,8 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
             f.replace(out_dir / f"{stem}.ass")
     shutil.rmtree(work, ignore_errors=True)
     clip["rendered_duration"] = round(total_out, 2)
+    # Vorschaubild (Übersicht, Plattformen): ein Bild, auf dem die Caption steht
+    clip["cover_at"] = round(cap["from"] + min(1.0, (cap["until"] - cap["from"]) / 2), 2) if cap else round(min(2.0, total / 3), 2)
     clip["cuts"] = sum(1 for p in pieces if p["src"] == "main") - 1
     clip["zooms"] = sum(1 for chunks in plan for _, z in chunks if z and not z["ab"])
     clip["broll_count"] = len(broll_entries)

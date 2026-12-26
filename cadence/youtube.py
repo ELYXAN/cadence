@@ -11,6 +11,7 @@ Oberfläche einfach erneut auf „Verbinden“ klicken.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -179,12 +180,10 @@ def _client(creds=None):
 # ---------------------------------------------------------------- Upload
 
 def build_metadata(clip: dict, settings: dict) -> dict:
-    tags = [h.lstrip("#") for h in clip.get("hashtags", []) if h.strip("#")]
+    tags = list(clip.get("tags") or [])   # Suchbegriffe, nicht dasselbe wie die Hashtags in der Beschreibung
     title = (clip.get("title") or "Short").replace("<", "").replace(">", "").strip()
-    if "#shorts" not in title.lower() and len(title) + 8 <= TITLE_MAX:
-        title = f"{title} #shorts"
     description = f"{clip.get('description', '')}\n\n{' '.join(clip.get('hashtags', []))}".strip()
-    while tags and len(" ".join(f'"{t}"' if " " in t else t for t in tags)) > TAGS_MAX_TOTAL:
+    while tags and len(",".join(f'"{t}"' if " " in t else t for t in tags)) > TAGS_MAX_TOTAL:
         tags.pop()
     return {
         "snippet": {
@@ -247,6 +246,58 @@ def upload(video_path: str, clip: dict, settings: dict, publish_at: datetime | N
         "scheduled_on_platform": scheduled,
         "privacy": body["status"]["privacyStatus"],
     }
+
+
+def long_videos(shorter_than: int, pages: int = 20) -> list[dict]:
+    """Videos des Kanals, die länger als `shorter_than` Sekunden und öffentlich oder nicht gelistet sind: [{id, title, published}], neueste zuerst."""
+    from googleapiclient.errors import HttpError
+
+    yt, out, page = _client(), [], None
+    try:
+        channel = yt.channels().list(part="contentDetails", mine=True).execute().get("items", [])
+        if not channel:
+            return []
+        uploads = channel[0]["contentDetails"]["relatedPlaylists"]["uploads"]
+        for _ in range(pages):
+            res = yt.playlistItems().list(part="contentDetails", playlistId=uploads, maxResults=50, pageToken=page).execute()
+            ids = [i["contentDetails"]["videoId"] for i in res.get("items", [])]
+            if ids:
+                for v in yt.videos().list(part="snippet,contentDetails,status", id=",".join(ids), maxResults=50).execute().get("items", []):
+                    if v["status"].get("privacyStatus") != "private" and _seconds(v["contentDetails"].get("duration")) > shorter_than:
+                        out.append({"id": v["id"], "title": v["snippet"]["title"], "published": v["snippet"].get("publishedAt")})
+            page = res.get("nextPageToken")
+            if not page:
+                break
+    except HttpError as exc:
+        raise YouTubeError(_http_error_text(exc))
+    return out
+
+
+def _seconds(duration: str | None) -> int:
+    """„PT1H23M5S“ → 4985"""
+    m = re.fullmatch(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", duration or "")
+    d, h, mi, s = (int(x or 0) for x in m.groups()) if m else (0, 0, 0, 0)
+    return ((d * 24 + h) * 60 + mi) * 60 + s
+
+
+def set_cover(video_id: str, jpeg) -> bool:
+    """Vorschaubild setzen, jpeg() liefert es. YouTube übernimmt es bei Shorts erst nach der Verarbeitung; False = noch nicht so weit."""
+    import io
+
+    from googleapiclient.errors import HttpError
+    from googleapiclient.http import MediaIoBaseUpload
+
+    yt = _client()
+    try:
+        items = yt.videos().list(part="processingDetails", id=video_id).execute().get("items", [])
+        if not items:
+            raise YouTubeError("Das Video wurde auf YouTube nicht gefunden.")
+        if (items[0].get("processingDetails") or {}).get("processingStatus") != "succeeded":
+            return False
+        yt.thumbnails().set(videoId=video_id, media_body=MediaIoBaseUpload(io.BytesIO(jpeg()), mimetype="image/jpeg")).execute()
+        return True
+    except HttpError as exc:
+        raise YouTubeError(_http_error_text(exc))
 
 
 # ---------------------------------------------------------------- Termin ändern / zurücknehmen

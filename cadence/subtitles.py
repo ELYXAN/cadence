@@ -110,7 +110,9 @@ def merge_fragments(words: list[dict]) -> list[dict]:
     zwei Wörter, damit lange Zusammensetzungen umbrechen können. Gleich in LivePreview.jsx (mergeFragments)."""
     merged: list[dict] = []
     for w in words:
-        if merged and _CONTINUATION.match(w["word"]):
+        if merged and w.get("zeile") != merged[-1].get("zeile"):   # von Hand gesetzte Zeilen bleiben für sich (untertitel.py)
+            merged.append(dict(w))
+        elif merged and _CONTINUATION.match(w["word"]):
             prev = merged[-1]
             frag = w["word"][1:] if w["word"][0] == "%" and prev["word"].endswith("%") else w["word"]  # „20“ von Hand zu „25%“ geändert
             merged[-1] = dict(prev, word=prev["word"] + frag, end=max(prev["end"], w["end"]))
@@ -127,7 +129,7 @@ def chunk_words(words: list[dict], max_words: int = MAX_WORDS) -> list[list[dict
     chunks, cur = [], []
     for w in words:
         if cur and (len(cur) >= max_words or w["start"] - cur[-1]["end"] > MAX_GAP
-                    or cur[-1]["word"].endswith((".", "!", "?")) or w.get("teaser") != cur[-1].get("teaser")):
+                    or cur[-1]["word"].endswith((".", "!", "?")) or w.get("teaser") != cur[-1].get("teaser") or w.get("zeile") != cur[-1].get("zeile")):
             chunks.append(cur)
             cur = []
         cur.append(w)

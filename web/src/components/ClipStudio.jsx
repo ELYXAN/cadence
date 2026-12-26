@@ -6,7 +6,7 @@ import {
 import { StudioTipp } from "./Einstieg.jsx";
 import { api, clipDownload, fileUrl, mediaUrl, sourceUrl } from "../api.js";
 import { go } from "../router.js";
-import { anchorAt, applyChange, entries, findCut, moveCut, placeAt, r2, spanAt, zoomBlocks } from "../timeline.js";
+import { anchorAt, applyChange, entries, findCut, moveCut, placeAt, r2, r3, sourceSpan, spanAt, zoomBlocks } from "../timeline.js";
 import { toast } from "../toast.js";
 import BrollPanel from "./BrollPanel.jsx";
 import Fuellwoerter from "./Fuellwoerter.jsx";
@@ -47,7 +47,7 @@ const FONTS = ["Montserrat Black", "Montserrat ExtraBold", "Anton", "Inter Black
 const isOpen = (c) => c.status === "gerendert" || c.status === "vorgeschlagen";
 
 const fields = (c) => ({
-  emphasis: (c.emphasis || []).join(", "), title: c.title || "", description: c.description || "", hashtags: (c.hashtags || []).join(" "),
+  emphasis: (c.emphasis || []).join(", "), title: c.title || "", description: c.description || "", hashtags: (c.hashtags || []).join(" "), tags: (c.tags || []).join(", "),
 });
 
 /** Felder eines Clips mit Autospeichern beim Verlassen; tippt man gerade, überschreiben Serverdaten nichts. */
@@ -149,7 +149,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
 
   // Vorschau-Daten neu holen, sobald sich etwas Sichtbares ändert (Schnitt, Texte, Look, Maske, Korrekturen)
   const sig = JSON.stringify([clip.start, clip.end, clip.teaser, clip.teaser_aus, clip.teaser_manuell, clip.hook_text,
-    clip.broll, clip.fueller, clip.feinschnitt, clip.handschnitt, clip.emphasis, clip.look, job.look, job.mask, job.style_id, corrV]);
+    clip.broll, clip.fueller, clip.feinschnitt, clip.handschnitt, clip.untertitel, clip.emphasis, clip.look, job.look, job.mask, job.style_id, corrV]);
   const pending = useRef(0); // laufende Speichervorgänge: solange gilt der Stand auf dem Bildschirm
   const edits = useRef(0); // zählt Änderungen: eine Vorschau, die vor der letzten angefragt wurde, ist veraltet
   const [rev, setRev] = useState(0);
@@ -333,6 +333,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
   const removeElement = (x) => {
     if (x.kind === "cut") { const c = findCut(pv.cuts, x.id); if (c?.rand === "einstieg") return removeTeaser(); return c && c.b - c.a >= 0.02 ? restoreCut(c) : undefined; }
     setSel(null);
+    if (x.kind === "sub") return x.line && saveLines([[x.line, { text: "" }]], "Untertitel entfernt. Strg+Z holt ihn zurück.");
     if (x.kind === "broll") return saveBroll(brollRef.current.filter((b) => b.id !== x.id), "Entfernt. Strg+Z holt es zurück.");
     if (x.kind === "text") {
       setPv((d) => ({ ...d, texts: d.texts.filter((o) => o.id !== x.id) }));
@@ -421,6 +422,24 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
     }
   };
 
+  const subRef = useRef(clip.untertitel || []);
+  useEffect(() => { if (!pending.current) subRef.current = clip.untertitel || []; }, [clip.untertitel, rev]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Untertitelzeile von Hand: neue Zeit und/oder neuer Text. Eine erkannte Zeile wird dabei zur eigenen und ersetzt ihre Wörter (untertitel.py). */
+  const lineItem = (list, l, { text = l.text, t0 = l.t0, t1 = l.t1 }) => {
+    const old = l.zeile && list.find((i) => i.id === l.zeile), last = l.words[l.words.length - 1];
+    const moved = t0 !== l.t0 || t1 !== l.t1;
+    const item = { id: old?.id || Math.random().toString(36).slice(2, 10), text, ...(old && !moved ? { start: old.start, end: old.end } : sourceSpan(t0, t1, pv.pieces)),
+      statt: old ? old.statt : l.words.length ? [l.words[0].src, r3(last.src + Math.max(0.05, last.end - last.start) - 0.005)] : null };
+    return [...list.filter((i) => i !== old), ...(text || item.statt ? [item] : [])];
+  };
+  /** changes: [[Zeile, {text?, t0?, t1?}], …], zusammen ein Schritt für Strg+Z. */
+  const saveLines = (changes, ok) => {
+    const before = subRef.current, next = changes.reduce((list, [l, c]) => lineItem(list, l, c), before);
+    const put = (items) => { subRef.current = items; return enqueue(() => api.updateClip(job.id, clip.id, { untertitel: items })); };
+    remember(() => put(before), () => put(next));
+    return put(next).then((good) => { if (good && ok) toast(ok); return good; });
+  };
+
   const approved = clip.status === "freigegeben";
   const rejected = clip.status === "verworfen";
   const resetTo = clip.datei ? "gerendert" : "vorgeschlagen";
@@ -494,7 +513,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
                 <video key={`${clip.datei}-${clip.rendered_at || ""}`} src={fileUrl(job.id, clip.datei, `?v=${clip.rendered_at || 0}`)} controls playsInline preload="metadata" />
               </div>
             ) : pv ? (
-              <LivePreview jobId={job.id} clip={clip} onCut={saveCut} onSplit={splitAt} onTrim={saveTrim} limit={job.duration || undefined} data={pv} sourceUrl={sourceUrl(job.id)} mediaUrl={mediaUrl} onEditLine={running ? undefined : editLine}
+              <LivePreview jobId={job.id} clip={clip} onCut={saveCut} onSplit={splitAt} onTrim={saveTrim} limit={job.duration || undefined} data={pv} sourceUrl={sourceUrl(job.id)} mediaUrl={mediaUrl} onEditLine={running ? undefined : editLine} onLine={running ? undefined : saveLines}
                 edit={running ? null : step === "layout" ? "mask" : step === "untertitel" || step === "caption" ? "text" : null}
                 md={md} source={source} onTextFrame={(part, patch) => saveLook(part === "caption" ? capScope : subScope, part, patch)}
                 dock={dock} sel={sel} setSel={setSel} locked={running} busy={pvBusy} initialTime={timeRef.current} timeRef={timeRef}
@@ -558,8 +577,10 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
                   <Ideas job={job} clip={clip} kind="titel" current={f.draft.title} before={() => f.saveField("title")} reload={reload} onPick={(v) => f.save({ title: v.replaceAll("*", "") })} />
                   <label className="field"><span>Beschreibung</span>
                     <textarea rows={5} value={f.draft.description} onChange={(e) => f.edit("description", e.target.value)} onBlur={() => f.saveField("description")} /></label>
-                  <label className="field"><span>Hashtags</span>
+                  <label className="field"><span>Hashtags <em>– die ersten drei werden gepostet</em></span>
                     <input value={f.draft.hashtags} onChange={(e) => f.edit("hashtags", e.target.value)} onBlur={() => f.saveField("hashtags")} placeholder="#tag #tag" /></label>
+                  <label className="field"><span>YouTube-Tags <em>– Suchbegriffe, mit Komma getrennt</em></span>
+                    <textarea rows={3} value={f.draft.tags} onChange={(e) => f.edit("tags", e.target.value)} onBlur={() => f.saveField("tags")} placeholder="Platintrophäe, PlayStation, …" /></label>
                 </Block>
                 <Block title="So wird es gepostet"><PostTexte job={job} clip={clip} /></Block>
                 <Endkontrolle job={job} clip={clip} locked={running} goto={openStep} reload={reload} />

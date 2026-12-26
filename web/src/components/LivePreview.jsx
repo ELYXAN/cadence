@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Check, Film, ImagePlus, Loader2, Minus, Pause, Play, Plus, Redo2, Scissors, SkipBack, StepBack, StepForward, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn } from "lucide-react";
 import { api } from "../api.js";
 import { mix, place, state } from "../subMotion.js";
-import { applyChange, cutId, findCut } from "../timeline.js";
+import { applyChange, cutId, findCut, subBlocks } from "../timeline.js";
 import SchnittLupe from "./SchnittLupe.jsx";
 import { Box, cropColor, snapper } from "./Masks.jsx";
 import Timeline, { clock } from "./Timeline.jsx";
@@ -67,7 +67,8 @@ const HYPHEN = /^-(?=\p{L})/u; // „-Karten“ nach „Pokémon“: Bindestrich
 function mergeFragments(words) {
   const out = [];
   for (const w of words) {
-    if (out.length && CONT.test(w.word.trim())) {
+    if (out.length && w.zeile !== out[out.length - 1].zeile) out.push({ ...w }); // von Hand gesetzte Zeilen bleiben für sich (untertitel.py)
+    else if (out.length && CONT.test(w.word.trim())) {
       const p = out[out.length - 1];
       const frag = w.word.trim().startsWith("%") && p.word.endsWith("%") ? w.word.trim().slice(1) : w.word;
       out[out.length - 1] = { ...p, word: p.word + frag, raw: `${p.raw || p.word} ${w.word}`, end: Math.max(p.end, w.end) };
@@ -84,7 +85,7 @@ function chunkWords(words, max) {
   let cur = [];
   for (const w of mergeFragments(words)) {
     const last = cur[cur.length - 1];
-    if (cur.length && (cur.length >= max || w.start - last.end > 0.6 || /[.!?]$/.test(last.word.trim()) || !!w.teaser !== !!last.teaser)) {
+    if (cur.length && (cur.length >= max || w.start - last.end > 0.6 || /[.!?]$/.test(last.word.trim()) || !!w.teaser !== !!last.teaser || w.zeile !== last.zeile)) {
       chunks.push(cur);
       cur = [];
     }
@@ -203,7 +204,7 @@ function drawOverlay(ctx, x, time, { rein, raus, zaehlen }, imgs) {
 
 /** `dock`: Element unter der Vorschau, in dem Bedienleiste und Zeitleiste liegen. `sel`: gewähltes Element {kind, id}.
  *  `onChange(change)`: Ergebnis eines Ziehens (siehe timeline.js applyChange, dazu kind "box"). `timeRef.current` = aktuelle Zeit. */
-export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialTime = 0, timeRef, dock, sel, setSel, locked, busy, clip, onCut, onSplit, onTrim, limit, onAddText, onAddZoom, onChange, onOpen, onRemove, onAddImage, onAddFootage, onUndo, onRedo, canUndo, canRedo, onEditLine, edit, md, source, onTextFrame, children }) {
+export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialTime = 0, timeRef, dock, sel, setSel, locked, busy, clip, onCut, onSplit, onTrim, limit, onAddText, onAddZoom, onChange, onOpen, onRemove, onAddImage, onAddFootage, onUndo, onRedo, canUndo, canRedo, onEditLine, onLine, edit, md, source, onTextFrame, children }) {
   const canvas = useRef(null);
   const videos = useRef([]);
   const frame = useRef(null); // letztes fertig geladenes Quellbild
@@ -541,6 +542,8 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
 
   // Untertitel direkt im Bild bearbeiten: Klick auf die eingeblendete Zeile hält an und macht sie zum Textfeld
   const [line, setLine] = useState(null);
+  const blocks = useMemo(() => subBlocks(subs?.lines, total, pieces), [subs, total, pieces]);
+  const blockAt = (now) => blocks.lines.find((l) => now >= l.t0 && now < l.t1);
   const lineAt = (e) => {
     const r = canvas.current.getBoundingClientRect();
     const y = ((e.clientY - r.top) / r.height) * H;
@@ -548,7 +551,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
     if (!onEditLine || !subs || now >= total || Math.abs(y - (look.subtitles?.y ?? 0.7) * H) > subs.size * 0.9) return null;
     return lineWords(now);
   };
-  const lineWords = (now) => subs?.lines.find((l) => now >= l.t0 && now < l.t1)?.words || null;
+  const lineWords = (now) => blockAt(now) || null;
   // Was liegt unter der Maus? Vollflächige Einblendungen zählen nicht, sonst ließe sich nicht mehr per Klick abspielen
   const itemAt = (e) => {
     if (locked || edit === "mask" || !setSel) return null;
@@ -577,6 +580,8 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
   };
   const step = (d) => { if (playing) pause(); seek(st.current.t + d); };
 
+  const removeSel = () => onRemove?.(sel.kind === "sub" ? { ...sel, line: blocks.lines.find((l) => l.id === sel.id) } : sel);
+
   const cb = useRef({});
   cb.current = {
     select: (x) => setSel?.(x),
@@ -586,7 +591,9 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
     open: (b) => { if (b.t0 != null && (st.current.t < b.t0 || st.current.t >= b.t1)) seek(b.t0 + Math.min(0.25, (b.t1 - b.t0) / 2)); onOpen?.(b); },
     openCut: (c) => { if (!c) return; pause(); seek(c.rand === "ende" ? Math.max(0, total - 0.05) : c.o); setSel?.({ kind: "cut", id: cutId(c) }); },
     show: (b) => { if (st.current.t < b.t0 || st.current.t >= b.t1) seek(b.t0 + Math.min(0.4, (b.t1 - b.t0) / 2)); },
-    editLine: (l) => { if (!onEditLine) return; pause(); seek(l.t0 + 0.02); setLine(l.words); },
+    editLine: (l) => { if (!onEditLine) return; pause(); seek(l.t0 + 0.02); setLine(l); },
+    addLine: (a, b) => { if (locked || !onLine) return; pause(); seek(a + 0.02); setSel?.(null); setLine({ neu: true, t0: a, t1: b, words: [], text: "" }); },
+    moveLine: (changes) => onLine(changes),
     trimInfo: (side) => { // Wörter rund um den Rand, auch die außerhalb des Clips
       pause();
       const at = side === "start" ? clip.start : clip.end;
@@ -623,7 +630,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
       if (k === "arrowleft" || k === "arrowright") return run(() => step((k === "arrowleft" ? -1 : 1) * (e.shiftKey ? 1 : 1 / 30)));
       if (k === "arrowup" || k === "arrowdown") return run(() => jump(k === "arrowup" ? -1 : 1));
       if (k === "home" || k === "end") return run(() => seek(k === "home" ? 0 : dur));
-      if ((k === "delete" || k === "backspace") && sel && !locked) return run(() => onRemove?.(sel));
+      if ((k === "delete" || k === "backspace") && sel && !locked) return run(removeSel);
       if (k === "s" && !locked) return run(() => { pause(); onSplit?.(st.current.t); });
       if (k === "escape" && sel) return run(() => setSel(null));
       if (k === "+" || k === "-") return run(() => zoomer.current?.(k === "+" ? 1.4 : 1 / 1.4));
@@ -674,7 +681,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
         <button className="icon-btn" disabled={locked || t >= total} onClick={() => { pause(); onSplit?.(st.current.t); }} title="Hier schneiden (S)"><Scissors size={15} /></button>
         <button className="icon-btn" disabled={!canUndo || locked} onClick={onUndo} title="Rückgängig (Strg+Z)"><Undo2 size={15} /></button>
         <button className="icon-btn" disabled={!canRedo || locked} onClick={onRedo} title="Wiederholen (Strg+Umschalt+Z)"><Redo2 size={15} /></button>
-        <button className="icon-btn" disabled={!sel || locked} onClick={() => onRemove?.(sel)} title="Gewähltes Element entfernen (Entf)"><Trash2 size={15} /></button>
+        <button className="icon-btn" disabled={!sel || locked} onClick={() => removeSel()} title="Gewähltes Element entfernen (Entf)"><Trash2 size={15} /></button>
       </div>
       <div className="tl-group">
         <button className="icon-btn tl-opt" onClick={() => zoomer.current?.(1 / 1.4)} title="Zeitleiste verkleinern (−)"><Minus size={15} /></button>
@@ -732,7 +739,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
           return <TextFrame label="Text" fixed container={stage} rect={{ cy: (y + x.h / 2) / 1920, w: x.w / 1080, h: x.h / 1920 }}
             onChange={(dy) => setOv((o) => ({ ...o, txt: { id: x.id, dy } }))} onEnd={(dy) => onChange?.({ kind: "textY", id: x.id, y: clamp01(x.y / 1920 + dy, 0.02, 0.92) })} />;
         })()}
-        {line && <LineEditor words={line} all={data.words} y={look.subtitles?.y ?? 0.7} onClose={() => setLine(null)} onSave={onEditLine} />}
+        {line && <LineEditor line={line} all={data.words} onLine={onLine} y={look.subtitles?.y ?? 0.7} onClose={() => setLine(null)} onSave={onEditLine} />}
         {!ready && <div className="lp-wait">Video lädt …</div>}
         {!playing && ready && !line && !sel && edit !== "mask" && <span className="lp-bigplay"><Play size={26} fill="currentColor" /></span>}
         {Array.from({ length: SLOTS }, (_, i) => (
@@ -748,7 +755,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
         <div className={`tl-dock ${over ? "drop" : ""}`} {...drop}>
           {bar}
           {cut && <SchnittLupe key={sel.id === cut.rand ? sel.id : "schnitt"} jobId={jobId} clip={clip} cut={cut} fps={data.fps || 30} locked={locked} onCue={(x, run) => { pause(); seek(x); if (run) play(); }} onSave={onCut} onRestore={() => onRemove?.(sel)} onClose={() => setSel(null)} />}
-          <Timeline data={view} dur={dur} lines={subs?.lines} sel={sel} locked={locked} cb={cb} head={head} zoomer={zoomer} />
+          <Timeline data={view} dur={dur} subs={blocks} sel={sel} locked={locked} cb={cb} head={head} zoomer={zoomer} />
         </div>, dock)}
       {children}
     </div>
@@ -838,24 +845,31 @@ function lineChanges(words, text) {
 }
 
 /** Textfeld über der eingeblendeten Untertitelzeile. */
-function LineEditor({ words, all, y, onClose, onSave }) {
-  const before = words.map((w) => w.word.trim()).join(" ");
+function LineEditor({ line, all, y, onClose, onSave, onLine }) {
+  const { words } = line, own = line.neu || line.zeile;
+  const before = line.text;
   const [text, setText] = useState(before);
   const [everywhere, setEverywhere] = useState(false);
   const [busy, setBusy] = useState(false);
-  const changes = lineChanges(words, text);
+  const changes = own ? [] : lineChanges(words, text);
+  const count = text.trim().split(/\s+/).filter(Boolean).length, more = count - before.split(/\s+/).filter(Boolean).length;
   const single = changes.length === 1 && changes[0].richtig && !changes[0].falsch.includes(" ") ? changes[0] : null;
   const others = single ? new Set(all.filter((w) => bare(w.word).toLowerCase() === single.falsch.toLowerCase()).map((w) => w.src)).size - 1 : 0;
   const save = async () => {
-    if (!changes.length) return onClose();
+    if (line.neu ? !count : text.trim() === before) return onClose();
+    // Neue Wörter bekommen eigene Zeit aus der Lücke daneben, statt sich die vorhandene zu teilen
+    const need = Math.max(0, more) * 0.4, t = text.trim();
+    const after = !line.neu && need ? Math.min(need, line.next - line.t1) : 0, front = !line.neu && need && t.endsWith(before) ? Math.min(need, line.t0 - line.prev) : 0;
+    const grow = front > 0.15 ? { t0: line.t0 - front, t1: line.t1 } : after > 0.15 ? { t0: line.t0, t1: line.t1 + after } : null;
     setBusy(true);
-    const ok = await onSave(single && everywhere ? [{ ...single, stelle: null }] : changes);
+    const ok = line.neu ? await onLine([[line, { text: t, t0: line.t0, t1: Math.min(line.t1, line.t0 + Math.max(0.8, count * 0.4)) }]])
+      : own || (grow && t) ? await onLine([[line, { text: t, ...grow }]]) : await onSave(single && everywhere ? [{ ...single, stelle: null }] : changes);
     if (ok) onClose(); else setBusy(false);
   };
   return (
     <div className="lp-edit" style={y > 0.75 ? { bottom: `${(1 - y) * 100 - 4}%` } : { top: `${y * 100 - 4}%` }}>
       <div className="lp-edit-row">
-        <input autoFocus aria-label="Untertitel ändern" value={text} disabled={busy} onChange={(e) => setText(e.target.value)}
+        <input autoFocus aria-label={line.neu ? "Neuer Untertitel" : "Untertitel ändern"} placeholder={line.neu ? "Fehlender Text" : undefined} value={text} disabled={busy} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") save(); if (e.key === "Escape") onClose(); }} />
         <button className="icon-btn sm" disabled={busy} onClick={save} title="Speichern (Enter)"><Check size={14} /></button>
         <button className="icon-btn sm" disabled={busy} onClick={onClose} title="Abbrechen (Esc)"><X size={14} /></button>

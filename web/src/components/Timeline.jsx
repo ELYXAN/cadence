@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AtSign, Clapperboard, Film, Image as ImageIcon, MessageSquareText, Scissors, Subtitles, Type, ZoomIn } from "lucide-react";
+import { AtSign, Clapperboard, Film, Image as ImageIcon, MessageSquareText, Plus, Scissors, Subtitles, Type, ZoomIn } from "lucide-react";
 import { cutId, dragTimes, findCut, freeLane, trimEdge } from "../timeline.js";
 import { mediaUrl } from "../api.js";
 import { frameUrl } from "./Masks.jsx";
@@ -20,7 +20,7 @@ const sec = (s) => `${s.toFixed(1).replace(".", ",")} s`;
 const short = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const nameOf = (b) => b.szene || b.spiel || b.quelle_titel || (b.file || "").split(/[\\/]/).pop();
 
-function Timeline({ data, dur, lines, sel, locked, cb, head, zoomer }) {
+function Timeline({ data, dur, subs, sel, locked, cb, head, zoomer }) {
   const box = useRef(null), body = useRef(null), playhead = useRef(null);
   const [vw, setVw] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -243,7 +243,7 @@ function Timeline({ data, dur, lines, sel, locked, cb, head, zoomer }) {
         {data.zooms?.length > 0 && row("one c-zoom", ZoomIn, "Zooms", data.zooms.map((x) => block({ kind: "zoom", id: x.id, t0: x.t0, t1: x.t1 }, "zoom", x.langsam ? "Langsamer Zoom" : "Zoom")))}
         {(socials || data.look?.opts?.socials) && row("one c-soc", AtSign, "Socials", socials ? block({ kind: "socials", mode: socials.mode, t0: socials.s0, t1: Math.min(socials.s1, dur) }, "soc", socials.mode === "outro" ? "Abspann" : "Socials")
           : <button className="tl-empty" onPointerDown={(e) => e.stopPropagation()} onClick={() => cb.current.open({ kind: "socials" })}><span className="warn-text">Kanalnamen fehlen, hier eintragen</span></button>)}
-        {row("subs c-sub", Subtitles, "Untertitel", <Subs lines={lines} pps={pps} cb={cb} />)}
+        {row("subs c-sub", Subtitles, "Untertitel", <Subs subs={subs} pps={pps} cb={cb} sel={sel} locked={locked} track={track} body={body} />)}
         {lanesN > 0 && Array.from({ length: lanesN + 1 }, (_, i) => lanesN - i).map((n) => (
           <div key={`f${n}`} className={`tl-row foot c-foot ${n === lanesN ? "free" : ""}`} style={{ height: LANE }}>
             <div className="tl-label">{n === lanesN ? <span className="muted">+ Ebene</span> : n === 0 ? <><Film size={13} /><span>Bild & Footage</span></> : <span className="muted">Ebene {n + 1}</span>}</div>
@@ -288,12 +288,59 @@ function Timeline({ data, dur, lines, sel, locked, cb, head, zoomer }) {
   );
 }
 
-/** Untertitelzeilen: Klick springt hin (wie überall in der Leiste), Doppelklick öffnet das Textfeld im Bild. */
-const Subs = memo(function Subs({ lines, pps, cb }) {
-  return (lines || []).map((l, i) => {
-    const text = l.words.map((w) => w.word.trim()).join(" "), w = (l.t1 - l.t0) * pps;
-    return <div key={i} className="tl-sub" style={{ left: l.t0 * pps, width: Math.max(2, w - 2) }} title={`${text} (Doppelklick: ändern)`} onDoubleClick={() => cb.current.editLine(l)}>{w > 34 && text}</div>;
-  });
+/** Untertitelzeilen: Kanten ziehen macht sie länger oder kürzer, Doppelklick öffnet das Textfeld im Bild, Lücken lassen sich füllen. */
+const Subs = memo(function Subs({ subs, pps, cb, sel, locked, track, body }) {
+  const [drag, setDrag] = useState(null); // {id, t: {id: [t0, t1]}}, samt Nachbarn; bleibt stehen, bis die neuen Daten da sind
+  useEffect(() => setDrag(null), [subs]);
+  const down = (l, mode) => (e) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    cb.current.select({ kind: "sub", id: l.id });
+    if (locked) return;
+    const left = body.current.getBoundingClientRect().left, x0 = e.clientX - left, len = l.t1 - l.t0, min = Math.min(len, 0.3);
+    let now = null;
+    const onMove = (ev) => {
+      const d = (ev.clientX - body.current.getBoundingClientRect().left - x0) / pps;
+      if (!now && Math.abs(d * pps) < 4) return;
+      let { t0, t1 } = l;
+      const { left: a, right: b } = l; // Nachbarzeilen geben nach, bis sie nur noch 0,3 s haben
+      if (mode === "l") t0 = Math.min(l.t1 - min, Math.max(a ? Math.min(l.prev, a.t0 + 0.3) : l.prev, l.t0 + d));
+      else if (mode === "r") t1 = Math.max(l.t0 + min, Math.min(b ? Math.max(l.next, b.t1 - 0.3) : l.next, l.t1 + d));
+      else { t0 = Math.min(l.next - len, Math.max(l.prev, l.t0 + d)); t1 = t0 + len; }
+      now = [[l, { t0, t1 }]];
+      if (a && t0 < a.t1 - 0.001) now.push([a, { t1: t0 }]);
+      if (b && t1 > b.t0 + 0.001) now.push([b, { t0: t1 }]);
+      setDrag({ id: l.id, on: true, t: Object.fromEntries(now.map(([x, c]) => [x.id, { t0: x.t0, t1: x.t1, ...c }])) });
+      cb.current.scrub(mode === "r" ? t1 - 0.02 : t0, "move");
+    };
+    cb.current.scrub(l.t0 + 0.02, "start");
+    track(e, { onMove, onEnd: async (ok) => {
+      cb.current.scrub(null, "end");
+      if (!ok || !now) return setDrag(null);
+      setDrag((x) => ({ ...x, on: false }));
+      if (!(await cb.current.moveLine(now))) setDrag(null);
+    } });
+  };
+  return <>
+    {!locked && subs.gaps.map(([a, b]) => (
+      <button key={`g${a}`} className="tl-sub-gap" style={{ left: a * pps, width: (b - a) * pps - 2 }} title="Hier steht kein Untertitel. Klicken, um Text einzutragen."
+        onPointerDown={(e) => e.stopPropagation()} onClick={(e) => {
+          const x = e.detail && b - a > 3 ? a + (e.clientX - e.currentTarget.getBoundingClientRect().left) / pps : a; // lange Lücke: an der geklickten Stelle
+          cb.current.addLine(Math.min(x, b - 0.6 > a ? b - 0.6 : a), b);
+        }}>{(b - a) * pps > 16 && <Plus size={11} />}</button>
+    ))}
+    {subs.lines.map((l) => {
+      const d = drag?.t[l.id] || l, w = (d.t1 - d.t0) * pps, on = sel?.kind === "sub" && sel.id === l.id;
+      return (
+        <div key={l.id + l.t0} className={`tl-sub ${on ? "sel" : ""} ${l.zeile ? "own" : ""} ${w < 26 ? "tight" : ""}`} style={{ left: d.t0 * pps, width: Math.max(2, w - 2) }}
+          title={drag ? undefined : `${l.text} (Kanten ziehen: länger oder kürzer, Doppelklick: Text ändern)`} onPointerDown={down(l, "m")} onDoubleClick={() => cb.current.editLine(l)}>
+          {w > 34 && <span>{l.text}</span>}
+          {!locked && <><i className="l" onPointerDown={down(l, "l")} /><i className="r" onPointerDown={down(l, "r")} /></>}
+          {drag?.on && drag.id === l.id && <span className="tl-tip">{sec(d.t1 - d.t0)}</span>}
+        </div>
+      );
+    })}
+  </>;
 });
 
 export default memo(Timeline);

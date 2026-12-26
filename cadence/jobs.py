@@ -22,7 +22,7 @@ from .render import slug
 from .transcribe import transcribe
 
 RUNNING = {"wartet", "transkribiert", "sucht clips", "rendert"}
-EDITABLE_CLIP_FIELDS = {"title", "description", "hashtags", "start", "end", "status", "hook", "hook_text",
+EDITABLE_CLIP_FIELDS = {"untertitel", "tags", "title", "description", "hashtags", "start", "end", "status", "hook", "hook_text",
                         "emphasis", "teaser", "teaser_aus", "teaser_manuell", "broll", "fueller", "feinschnitt", "handschnitt"}
 CLIP_STATES = {"vorgeschlagen", "gerendert", "freigegeben", "verworfen"}
 
@@ -697,6 +697,16 @@ class JobManager:
                     patch[key] = round(float(patch[key]), 2)
                     if patch[key] != clip.get(key):
                         clip["veraendert"] = True
+            if isinstance(patch.get("tags"), str):
+                patch["tags"] = [t for t in (x.strip().lstrip("#") for x in patch["tags"].split(",")) if t]
+            if "untertitel" in patch:
+                from . import untertitel
+                try:
+                    patch["untertitel"] = untertitel.clean(patch["untertitel"])
+                except (KeyError, TypeError, ValueError):
+                    raise JobError("Ungültige Untertitelzeile")
+                if patch["untertitel"] != (clip.get("untertitel") or []):
+                    clip["veraendert"] = True
             if "hook_text" in patch:
                 from . import caption
                 patch["hook_text"] = caption.clean_text(patch["hook_text"])

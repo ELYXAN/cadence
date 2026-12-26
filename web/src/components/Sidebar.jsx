@@ -1,6 +1,7 @@
 import { ArrowUpCircle, CalendarClock, ChartLine, CircleHelp, Clapperboard, FlaskConical, LayoutDashboard, Library, Palette, PanelsTopLeft, Plus, Settings, SquareDashed, Terminal } from "lucide-react";
 import { go } from "../router.js";
 import { STILE } from "../umfang.js";
+import { summary, useUploads } from "../uploads.js";
 import Logo from "./Logo.jsx";
 import { isRunning } from "./Status.jsx";
 
@@ -33,6 +34,19 @@ function NavItem({ item, route, badge }) {
   );
 }
 
+/** Videos auf „Neu erstellen“, während man woanders ist: wie weit sie sind und dass sie noch warten. */
+function UploadState() {
+  const { open, ready, share } = summary(useUploads());
+  if (!open && !ready) return null;
+  const videos = (n) => (n === 1 ? "1 Video" : `${n} Videos`);
+  return (
+    <a className="side-upload" href="#/neu" title="Zu „Neu erstellen“">
+      <span>{open ? `${videos(open)} wird kopiert`.replace("Videos wird", "Videos werden") : `${videos(ready)} bereit zum Starten`}{open > 0 && <b>{Math.round(share * 100)} %</b>}</span>
+      {open > 0 && <i><i style={{ width: `${share * 100}%` }} /></i>}
+    </a>
+  );
+}
+
 export default function Sidebar({ jobs, route, update, patch, logOpen, onLog }) {
   const running = jobs.filter((j) => isRunning(j.status)).length;
   const open = jobs.reduce((n, j) => n + (isRunning(j.status) ? 0 : j.open_count || 0), 0);
@@ -49,6 +63,7 @@ export default function Sidebar({ jobs, route, update, patch, logOpen, onLog }) 
       <button className={`btn block side-cta ${route.view === "new" ? "active" : ""}`} onClick={() => go("/neu")}>
         <Plus size={15} /> Neu erstellen
       </button>
+      {route.view !== "new" && <UploadState />}
 
       <nav className="nav">
         {MAIN.map((item) => (

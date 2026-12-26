@@ -64,7 +64,9 @@ DEFAULT_SETTINGS = {
         "kanal": "",                  # Kanal für den VOD-Import (leer = Twitch-Name aus den Socials)
     },
     "texte": {
-        "links": ["twitch", "youtube", "tiktok", "instagram"],   # diese Socials stehen in jeder Beschreibung (texte.py)
+        "links": ["twitch", "discord", "youtube", "tiktok", "instagram", "facebook", "x", "kick", "spotify", "applepodcasts"],   # diese Socials stehen in jeder Beschreibung (texte.py)
+        "schluss": "Ausschnitt aus dem Podcast Die Trophy Hour: Auf YouTube, Spotify und überall, wo es Podcasts gibt.",   # unter jeder Beschreibung
+        "tags": "Die Trophy Hour, kilodawe, Platintrophäe",   # feste YouTube-Tags für jeden Short
         "links_titel": "Mehr von mir:",
         "links_url": {},              # eigene Adresse statt der aus dem Namen gebauten, z. B. für den Podcast
     },

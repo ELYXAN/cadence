@@ -177,11 +177,11 @@ def render_clips(job: Path, video: Path, clips: list[dict], transcript: dict, la
         for f in fresh:
             if f["id"] == c["id"]:
                 f.update(datei=c["datei"], rendered_at=int(time.time()),
-                         rendered_duration=c.get("rendered_duration"), cuts=c.get("cuts"), kontrollzeiten=c.get("kontrollzeiten") or [])
+                         rendered_duration=c.get("rendered_duration"), cuts=c.get("cuts"), cover_at=c.get("cover_at"), kontrollzeiten=c.get("kontrollzeiten") or [])
                 f.pop("kontrolle", None)  # galt dem alten Video
                 if f.get("status") != "freigegeben":
                     f["status"] = "gerendert"
-                if all(f.get(k) == c.get(k) for k in ("start", "end", "hook_text", "broll", "fueller", "feinschnitt", "handschnitt", "emphasis")):
+                if all(f.get(k) == c.get(k) for k in ("start", "end", "hook_text", "broll", "fueller", "feinschnitt", "handschnitt", "untertitel", "emphasis")):
                     f.pop("veraendert", None)
                 export_metadata(f, mp4)
         save_clips(job, fresh)

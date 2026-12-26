@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { CalendarPlus, ChevronLeft, ChevronRight, Clock, ExternalLink, GripVertical, Send, Trash2, Undo2, X } from "lucide-react";
+import { FolgeOffen } from "./Folge.jsx";
 import { api, toLocalInput } from "../api.js";
 import { thumbUrl } from "./Sidebar.jsx";
 import { DatePicker, DateTimePicker, TimePicker } from "./Pickers.jsx";
@@ -311,6 +312,7 @@ function PostDialog({ post, accounts, startConfirm, jobName, act, onClose }) {
               {" · "}{PLATFORM_NAME[post.platform]}
             </div>
             {post.error && <div className="error-text small">{post.error}</div>}
+            <FolgeOffen post={post} act={act} />
             {movable && !confirm && (
               <div className="field">
                 <span>Termin</span>

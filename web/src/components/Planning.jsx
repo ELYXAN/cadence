@@ -3,6 +3,7 @@ import { CalendarDays, CalendarPlus, Clock, ExternalLink, List, Send, Sparkles, 
 import { api, toLocalInput } from "../api.js";
 import { toast } from "../toast.js";
 import { PLATFORM_IDS, PLATFORM_NAME, PostBadge, PlatformIcon } from "./Status.jsx";
+import { FolgenListe } from "./Folge.jsx";
 import ContentCalendar from "./Calendar.jsx";
 import { DatePicker, DateTimePicker } from "./Pickers.jsx";
 
@@ -162,6 +163,8 @@ export default function Planning({ jobs }) {
           {notConnected.length > 0 && <span className="warn-text"> Noch nicht verbunden: {notConnected.map((p) => PLATFORM_NAME[p]).join(", ")}. Die Termine werden angelegt, schlagen aber fehl, bis du sie unter „Einstellungen“ verbindest.</span>}
         </div>
       </section>}
+
+      <FolgenListe posts={posts} act={act} />
 
       {view === "kalender" && (
         <ContentCalendar posts={posts} unplanned={unplanned} jobName={jobName} accounts={accounts} defaultTime={defaultTime} act={act} />

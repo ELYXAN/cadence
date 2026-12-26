@@ -16,7 +16,7 @@ from pathlib import Path
 
 from glob import escape as glob_escape
 
-from . import config, twitch
+from . import config, folge, twitch
 from .render import slug
 
 DOWNLOAD_DIR = config.DATA_DIR / "uploads"
@@ -262,6 +262,7 @@ class DownloadManager:
             old = DOWNLOAD_DIR / f"{slug(meta['title'] or meta['id'], 60)}-{meta['id']}.mp4"
             for done in () if vid else (target, old):
                 if done.exists():
+                    folge.remember(done, meta["id"], meta["title"])
                     item.update(status="fertig", progress=1.0, path=str(done))
                     return
             for rest in DOWNLOAD_DIR.glob(f"{glob_escape(name)}.*"):   # Reste eines abgebrochenen Downloads
@@ -294,6 +295,8 @@ class DownloadManager:
                 item.update(status="zusammenführen", progress=0.97)
                 _start_at_zero(found)
                 twitch.remember(vid, found)
+            else:
+                folge.remember(found, meta["id"], meta["title"])
             item.update(status="fertig", progress=1.0, path=str(found))
             print(f"Download fertig: {found.name}")
         except Exception as e:

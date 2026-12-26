@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.requests import ClientDisconnect
 
-from . import __version__, accounts, config, lernen, livelog, meta, tiktok, youtube
+from . import __version__, accounts, config, folge, lernen, livelog, meta, tiktok, youtube
 from . import llm as llm_mod
 from .jobs import JobError, JobManager
 from .posts import PostError, PostManager
@@ -429,7 +429,39 @@ def clip_texts(job_id: str, clip_id: int):
     """Titel und Beschreibung je Plattform, genau wie sie gepostet werden."""
     from . import texte
 
-    return texte.preview(_clip_of(job_id, clip_id)[1])
+    d, clip = _clip_of(job_id, clip_id)
+    return texte.preview(clip, folge=folge.for_job(d, search=False))
+
+
+class FolgeIn(BaseModel):
+    link: str | None = None
+    aus: bool = False
+
+
+@app.get("/api/jobs/{job_id}/folge")
+def job_folge(job_id: str):
+    """Ganze Folge zum Video; beim ersten Mal auf dem Kanal gesucht."""
+    try:
+        d = jobs().job_dir(job_id)
+    except JobError as exc:
+        raise _err(exc)
+    return {"folge": folge.find(d), "aus": bool((accounts.read_json(d / folge.FILE) or {}).get("aus")), "verbunden": youtube.status()["connected"]}
+
+
+@app.put("/api/jobs/{job_id}/folge")
+def set_folge(job_id: str, body: FolgeIn):
+    try:
+        return folge.choose(jobs().job_dir(job_id), body.link, body.aus)
+    except (JobError, ValueError) as exc:
+        raise _err(exc)
+
+
+@app.get("/api/youtube/folgen")
+def youtube_folgen():
+    try:
+        return folge.episodes()
+    except youtube.YouTubeError as exc:
+        raise HTTPException(400, str(exc))
 
 
 def _clip_of(job_id: str, clip_id: int) -> tuple[Path, dict]:
@@ -498,7 +530,7 @@ def job_thumb(job_id: str, clip: int | None = None):
         if not c:
             raise HTTPException(404, "Clip nicht gefunden")
         if c.get("datei") and (d / c["datei"]).exists():
-            src, at, width, mask = d / c["datei"], min(2.0, (c["end"] - c["start"]) / 3), 360, None
+            src, at, width, mask = d / c["datei"], c.get("cover_at", 1.0), 360, None
             target = d / "clips" / f"thumb_{clip}.jpg"
         else:  # noch nicht gerendert: Bild aus dem Original
             import hashlib
@@ -1214,6 +1246,18 @@ def cancel_post(post_id: str):
 def retry_post(post_id: str, now: bool = False):
     try:
         return posts().retry(post_id, now=now)
+    except PostError as exc:
+        raise HTTPException(400, str(exc))
+
+
+class LinkedIn(BaseModel):
+    fertig: bool = True
+
+
+@app.post("/api/posts/{post_id}/verknuepft")
+def linked_post(post_id: str, body: LinkedIn):
+    try:
+        return posts().linked(post_id, body.fertig)
     except PostError as exc:
         raise HTTPException(400, str(exc))
 

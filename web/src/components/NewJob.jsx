@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Film, Plus, Rocket, Radio, Smartphone, UploadCloud, Link2 } from "lucide-react";
-import { api, uploadFile } from "../api.js";
+import { api } from "../api.js";
+import { addFiles as queueFiles, addPath, isPending, remove as dropItems, useUploads } from "../uploads.js";
 import VideoPreview from "./VideoPreview.jsx";
 import YouTubeDownload from "./YouTubeDownload.jsx";
 import { Toggle } from "./Panel.jsx";
@@ -15,8 +16,6 @@ const KINDS = [
   { id: "shorts", icon: Smartphone, title: "Shorts aus einem langen Video", text: "Video hochladen, Twitch-Stream oder YouTube-Link. Cadence transkribiert, findet die besten Stellen und schneidet Hochformat-Clips." },
   { id: "long", icon: Film, title: "Long-Form-Video", text: "Von der Idee zum fertig geschnittenen YouTube-Video: Skript schreiben lassen, selbst aufnehmen oder die KI-Stimme sprechen lassen." },
 ];
-
-const baseName = (path) => path.split(/[\\/]/).pop();
 
 export default function NewJob({ config, query, onCreated }) {
   const kind = LONGFORM && query?.art === "long" ? "long" : "shorts";
@@ -41,13 +40,12 @@ export default function NewJob({ config, query, onCreated }) {
 }
 
 const WHISPER = { "large-v3-turbo": "Schnell und genau (empfohlen)", "large-v3": "Am genauesten, dauert länger", medium: "Weniger genau, für schwächere PCs", small: "Am schnellsten, ungenau" };
-const shown = ({ file, name, path, progress, error }) => ({ file, name, path, progress: progress ?? null, error, waiting: !path && !error && progress == null });
+const shown = ({ file, name, path, progress, rest, error }) => ({ file, name, path, progress: progress ?? null, rest, error, waiting: !path && !error && progress == null });
 
 function ShortsForm({ config, onCreated }) {
   const d = config.defaults;
   const [source, setSource] = useSessionState("newjob:source", "upload");
-  const [saved, setSaved] = useSessionState("newjob:videos", []); // fertig übernommene Dateien, überstehen einen Seitenwechsel
-  const [items, setItems] = useState(() => saved.map((path) => ({ id: path, path, name: baseName(path) })));
+  const items = useUploads(); // läuft weiter, auch wenn man die Seite verlässt
   const [minScore, setMinScore] = useState(() => savedMinScore(d.min_score));
   const [whisper, setWhisper] = useState(d.whisper);
   const [error, setError] = useState(null);
@@ -70,8 +68,7 @@ function ShortsForm({ config, onCreated }) {
   const [ask, setAsk] = useState(() => localStorage.getItem("cadence.autoFragen") !== "0");
   const pickAsk = (on) => { setAsk(on); localStorage.setItem("cadence.autoFragen", on ? "1" : "0"); };
 
-  const ready = items.filter((i) => i.path), pending = items.some((i) => !i.path && !i.error);
-  useEffect(() => { setSaved(items.filter((i) => i.path).map((i) => i.path)); }, [items]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ready = items.filter((i) => i.path), pending = items.some(isPending);
   const video = items.length === 1 ? items[0].path || "" : ""; // Spurwahl nur bei einem Video, sonst erkennt Cadence sie selbst
 
   // Tonspuren der gewählten Datei abfragen (OBS-Aufnahmen haben oft mehrere)
@@ -85,28 +82,8 @@ function ShortsForm({ config, onCreated }) {
   }, [video]);
   const trackValue = (v) => (v === "auto" || v === "mix" ? v : v === "standard" ? null : Number(v));
 
-  // Nacheinander übernehmen, gleichzeitig würde die Festplatte nur hin- und herspringen
-  const chain = useRef(Promise.resolve());
-  const patch = (id, data) => setItems((list) => list.map((i) => (i.id === id ? { ...i, ...data } : i)));
-  const addFiles = (files) => {
-    setError(null);
-    const known = new Set(items.map((i) => i.key));
-    const fresh = [...files].map((file) => ({ id: crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`, key: `${file.name}|${file.size}`, file, name: file.name, stop: new AbortController() }))
-      .filter((i) => !known.has(i.key) && known.add(i.key));
-    setItems((list) => [...list, ...fresh]);
-    for (const i of fresh) {
-      chain.current = chain.current.then(async () => {
-        if (i.stop.signal.aborted) return;
-        patch(i.id, { progress: 0 });
-        try {
-          const { path } = await uploadFile(i.file, (progress) => patch(i.id, { progress }), i.stop.signal);
-          patch(i.id, { path, progress: null });
-        } catch (e) { patch(i.id, { error: e.message, progress: null }); }
-      });
-    }
-  };
-  const addPath = (path) => setItems((list) => (list.some((i) => i.path === path) ? list : [...list, { id: path, path, name: baseName(path) }]));
-  const remove = (i) => { i.stop?.abort(); setItems((list) => list.filter((x) => x.id !== i.id)); };
+  const addFiles = (files) => { setError(null); queueFiles(files); };
+  const remove = (i) => dropItems([i.id]);
 
   // Überall auf der Seite ablegen: Neben dem Feld losgelassen, würde der Browser sonst das Video öffnen und die App verlassen
   const drop = useRef(null);
@@ -136,11 +113,12 @@ function ShortsForm({ config, onCreated }) {
           render_track: path !== video ? "auto" : tracks.length > 1 ? trackValue(renderTrack) : null,
         })]);
       }
+      dropItems(items.map((i) => i.id));
       clearSessionState("newjob:");
       onCreated(made.map(([, job]) => job));
     } catch (e) {
       const done = made.map(([path]) => path); // schon gestartete nicht noch einmal anlegen
-      setItems((list) => list.filter((i) => !done.includes(i.path)));
+      dropItems(items.filter((i) => done.includes(i.path)).map((i) => i.id));
       setError(done.length ? `${done.length} von ${paths.length} Videos gestartet. ${e.message}` : e.message);
     } finally {
       setBusy(false);
