@@ -2,6 +2,10 @@
 
 Turn long videos into ready-to-post Shorts. Cadence runs locally on your PC: it transcribes a video, lets an AI pick the best moments, edits them into vertical clips and publishes them to your channels.
 
+![The Clip Studio in Cadence: clip list, live preview of a vertical Short with caption and colored subtitles, editing tools and timeline](docs/images/clip-studio.png)
+
+<sub>The Clip Studio with a demo project. Footage: <a href="https://mango.blender.org">Tears of Steel</a>, (CC) Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, cropped, with captions added.</sub>
+
 > The user interface, AI prompts and speech recognition are currently **German only**.
 
 ## Features
