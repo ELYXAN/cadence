@@ -71,21 +71,13 @@ def save_reserve(job: Path, clips: list[dict]) -> None:
 
 def export_metadata(clip: dict, mp4: Path) -> Path:
     """Texte je Plattform neben das Video legen (für Export und späteren Upload)."""
-    from . import accounts, meta as meta_api
+    from . import texte
 
-    clip = accounts.with_description(clip)
-    tags = " ".join(clip.get("hashtags", []))
     meta = {
         "datei": mp4.name,
         "start": clip["start"], "ende": clip["end"], "score": clip.get("score"),
         "begruendung": clip.get("reason"),
-        "youtube": {
-            "titel": f"{clip['title'][:90]} #shorts",
-            "beschreibung": f"{clip.get('description', '')}\n\n{tags}".strip(),
-        },
-        "instagram": {"text": meta_api.build_text(clip)},
-        "facebook": {"text": meta_api.build_text(clip)},
-        "tiktok": {"text": f"{clip['title']} {tags}".strip()[:2200]},
+        **texte.preview(clip),
     }
     path = mp4.with_suffix(".json")
     path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")

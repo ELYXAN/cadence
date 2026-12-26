@@ -9,7 +9,7 @@ import { Block, Fold } from "./Panel.jsx";
 // Bearbeitet wird in der Zeitleiste; was dort gewählt ist, zeigt `Auswahl` in der Werkzeugleiste.
 
 const ICON = { schnitt: Scissors, text: Type, zoom: ZoomIn };
-const STILE = [["zahl", "Zahl"], ["text", "Kommentar"]];
+const STILE = [["zahl", "Zahl"], ["text", "Text"]];
 const VERLAUF = [["schnell", "Kurz ran", "Fährt weich heran, bleibt kurz und fährt weich zurück"], ["langsam", "Langsam ran", "Schiebt sich bis zum Ende immer näher heran und geht dann schnell zurück"]];
 const de = (x) => x.toFixed(1).replace(".", ",");
 const count = (n, one, many) => (n ? `${n} ${n === 1 ? one : many}` : null);

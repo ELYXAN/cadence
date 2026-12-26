@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { CalendarPlus, Check, Clapperboard, Pencil, RotateCcw, TriangleAlert, Undo2, X } from "lucide-react";
-import { fileUrl } from "../api.js";
+import { CalendarPlus, Check, Clapperboard, Download, Pencil, RotateCcw, TriangleAlert, Undo2, X } from "lucide-react";
+import { clipDownload, fileUrl } from "../api.js";
 import { Menu } from "./Panel.jsx";
 import { thumbUrl } from "./Sidebar.jsx";
 import { PlatformIcon } from "./Status.jsx";
@@ -41,10 +41,12 @@ export default function ClipCard({ job, clip, posts = [], locked, onOpen, onPubl
               : ready ? <button className="btn approve sm grow" onClick={() => onStatus("freigegeben", "Clip freigegeben")}><Check size={14} />Freigeben</button>
                 : <button className="btn sm grow" onClick={() => onOpen()}><Pencil size={14} />Bearbeiten</button>}
         {!rejected && !approved && <button className="icon-btn" disabled={locked} title="Verwerfen" onClick={() => onStatus("verworfen", "Clip verworfen")}><X size={15} /></button>}
-        {!rejected && (approved || ready) && <Menu items={[
-          { label: "Im Clip-Studio öffnen", icon: Pencil, onClick: () => onOpen() },
-          approved && active.length > 0 && { label: "Weitere Plattform einplanen", icon: CalendarPlus, onClick: onPublish },
-          approved && { label: "Freigabe zurücknehmen", icon: RotateCcw, onClick: () => onStatus(resetTo, "Freigabe zurückgenommen") },
+        {ready && !rejected && <a className="icon-btn" title="Short herunterladen" href={clipDownload(job.id, clip.id)}><Download size={15} /></a>}
+        {ready && !rejected && !approved && <button className="icon-btn" title="Bearbeiten" onClick={() => onOpen()}><Pencil size={15} /></button>}
+        {approved && <Menu items={[
+          { label: "Bearbeiten", icon: Pencil, onClick: () => onOpen() },
+          active.length > 0 && { label: "Weitere Plattform einplanen", icon: CalendarPlus, onClick: onPublish },
+          { label: "Freigabe zurücknehmen", icon: RotateCcw, onClick: () => onStatus(resetTo, "Freigabe zurückgenommen") },
         ]} />}
       </div>
     </article>

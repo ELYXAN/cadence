@@ -102,12 +102,26 @@ def _add_dll_dirs() -> None:
     os.environ["PATH"] = os.pathsep.join(path)
 
 
+def _cached(model_name: str) -> bool:
+    """Liegt das Whisper-Modell schon auf dem PC? Im Zweifel ja, es geht nur um einen Hinweis."""
+    try:
+        from faster_whisper.utils import _MODELS
+        from huggingface_hub import try_to_load_from_cache
+
+        return Path(model_name).exists() or isinstance(try_to_load_from_cache(_MODELS.get(model_name, model_name), "model.bin"), str)
+    except Exception:
+        return True
+
+
 def whisper(model_name: str, log=lambda *_: None):
     """Whisper-Modell öffnen: auf der Karte, sonst auf dem Prozessor. Gibt (Modell, "cuda" oder "cpu") zurück."""
     use = libs_ready()
     if use and sys.platform == "win32":
         _add_dll_dirs()
     from faster_whisper import WhisperModel  # erst importieren, wenn die Bibliotheken auffindbar sind
+
+    if not _cached(model_name):
+        log("Dieses Modell der Spracherkennung wird jetzt einmalig aus dem Internet geladen, das kann ein paar Minuten dauern …")
 
     if use:
         try:

@@ -4,19 +4,19 @@ import {
   RefreshCw, RotateCcw, Scissors, Send, Sparkles, SlidersHorizontal, Type, Undo2, X,
 } from "lucide-react";
 import { StudioTipp } from "./Einstieg.jsx";
-import { api, fileUrl, mediaUrl, sourceUrl } from "../api.js";
+import { api, clipDownload, fileUrl, mediaUrl, sourceUrl } from "../api.js";
 import { go } from "../router.js";
 import { anchorAt, applyChange, entries, findCut, moveCut, placeAt, r2, spanAt, zoomBlocks } from "../timeline.js";
 import { toast } from "../toast.js";
 import BrollPanel from "./BrollPanel.jsx";
 import Fuellwoerter from "./Fuellwoerter.jsx";
 import KiFeinschnitt, { Auswahl, Endkontrolle, Slider } from "./KiFeinschnitt.jsx";
-import DescriptionField from "./DescriptionField.jsx";
 import CaptionStep, { Ideas } from "./CaptionStep.jsx";
 import { CorrectionPanel, HookControls } from "./ClipTools.jsx";
 import LivePreview from "./LivePreview.jsx";
 import Scope, { Block, ClipCount, Menu, Toggle } from "./Panel.jsx";
 import { LayoutStep, SourceStage, useMaskDraft } from "./MaskStudio.jsx";
+import { PostTexte } from "./PostTexte.jsx";
 import PublishDialog from "./PublishDialog.jsx";
 import { ANIMATIONS, SocialFields } from "./ShortsSettings.jsx";
 import SourcePreview from "./SourcePreview.jsx";
@@ -458,10 +458,10 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
         </div>}
         <Menu items={[
           { label: "Stelle im Original ansehen", icon: Eye, onClick: () => setPreview(true) },
-          clip.datei && { label: "Fertiges Video herunterladen", icon: Download, href: fileUrl(job.id, clip.datei, "?download=true") },
           ready && !running && !rejected && { label: "Noch einmal rendern", icon: RefreshCw, onClick: render },
           approved && { label: "Freigabe zurücknehmen", icon: RotateCcw, onClick: () => setStatus(resetTo, "Freigabe zurückgenommen") },
         ]} />
+        {clip.datei && <a className="icon-btn" title={`Short herunterladen${clip.veraendert ? " (alter Stand)" : ""}`} href={clipDownload(job.id, clip.id)}><Download size={16} /></a>}
         {!rejected && !approved && <button className="btn ghost" onClick={() => setStatus("verworfen", "Clip verworfen", true)}><X size={15} />Verwerfen</button>}
         {main}
         {running && <Progress value={job.progress} slim />}
@@ -556,10 +556,12 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
                   <label className="field"><span>Titel</span>
                     <input className="title-field" maxLength={100} value={f.draft.title} onChange={(e) => f.edit("title", e.target.value)} onBlur={() => f.saveField("title")} /></label>
                   <Ideas job={job} clip={clip} kind="titel" current={f.draft.title} before={() => f.saveField("title")} reload={reload} onPick={(v) => f.save({ title: v.replaceAll("*", "") })} />
-                  <DescriptionField clip={clip} f={f} />
+                  <label className="field"><span>Beschreibung</span>
+                    <textarea rows={5} value={f.draft.description} onChange={(e) => f.edit("description", e.target.value)} onBlur={() => f.saveField("description")} /></label>
                   <label className="field"><span>Hashtags</span>
                     <input value={f.draft.hashtags} onChange={(e) => f.edit("hashtags", e.target.value)} onBlur={() => f.saveField("hashtags")} placeholder="#tag #tag" /></label>
                 </Block>
+                <Block title="So wird es gepostet"><PostTexte job={job} clip={clip} /></Block>
                 <Endkontrolle job={job} clip={clip} locked={running} goto={openStep} reload={reload} />
                 {clipPosts.length > 0 && <Block title="Eingeplant">
                   <div className="post-chips">

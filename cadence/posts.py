@@ -19,7 +19,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import accounts, config, meta, tiktok, youtube
+from . import accounts, config, meta, texte, tiktok, youtube
 
 POSTS_FILE = config.DATA_DIR / "posts.json"
 PLATFORMS = ("youtube", "tiktok", "instagram", "facebook")
@@ -300,7 +300,7 @@ class PostManager:
             self._update(pid, status=UPLOADING, progress=0.0, error=None, title=clip.get("title"))
             progress = lambda f: self._update(pid, progress=round(float(f), 2))  # noqa: E731
             settings = accounts.load_settings()
-            clip = accounts.with_description(clip, settings)
+            clip = texte.for_platform(clip, post["platform"], settings)
             if post["platform"] == "youtube":
                 res = youtube.upload(str(video), clip, settings["youtube"], parse_when(post["scheduled_at"]), progress)
                 status = SCHEDULED_REMOTE if res["scheduled_on_platform"] else PUBLISHED

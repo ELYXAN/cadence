@@ -84,9 +84,9 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   gerechneter Sicherheit, „Vorschläge“ kommen von der KI (ab 5 Shorts, die 10 Tage alt sind), „Gelernt“ zeigt übernommene Regeln und ihre Wirkung.
   Regeln gehen über `styles.prompt_block` in Clip-Auswahl, Captions und Titel. Daten: `data/lernen/<kanal>.json`, API: `/api/lernen/…`.
   Hintergründe: `decisions/2026-12-23-analyse-selbstlernend.md`.
-- **Beschreibung für alle Videos** (Bereich „Posten“ oder Einstellungen → Shorts-Standards, `texte.description`): ein Text für
-  alle Shorts, auch künftige; „Nur dieser Clip“ (`description_own`) weicht ab. Aufgelöst erst beim Hochladen
-  (`accounts.with_description`), die Clip-Texte der KI bleiben erhalten. TikTok hat nur Titel + Hashtags.
+- **Texte je Plattform** (`cadence/texte.py`): die Beschreibung der KI (je Short eine eigene), angehakte Kanäle (Einstellungen → Shorts-Standards, `texte.links`, Adressen aus `shorts.socials` oder `texte.links_url`) und
+  Hashtags, je nach Plattform. Vorschau (`GET …/clips/{id}/texte`) und Upload nutzen dieselben Funktionen. Die zuletzt gewählten Plattformen stehen in `schedule.platforms`.
+- **Herunterladen:** Knopf an jeder Clip-Karte und im Clip-Studio, alle fertigen Shorts eines Videos als ZIP im Kopf der Video-Seite.
 - **Zeitleiste** (`Timeline.jsx`, Rechenteil `timeline.js`, spiegelt `broll.lanes/timeline`): Spuren für Caption, Texte, Zooms, Socials, Untertitel, Bild & Footage
   (Ebenen, `broll.spur`, obere verdeckt die untere) und Video; leere Spuren bleiben weg. Die weißen Enden der Video-Spur ziehen den Clip kürzer oder länger (rastet auf Wortgrenzen ein, Klick = Schnitt-Lupe). Knöpfe „Text“ und „Zoom“ setzen eigene
   Einträge im Feinschnitt (`grund` = „eigene“, bleiben bei neuen KI-Vorschlägen erhalten). Blöcke frei ziehen, Ränder = Länge, Einrasten (Alt = aus), Strg+Mausrad = Zoom,
@@ -143,10 +143,10 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   richtig gedreht, Transparenz bleibt; Stelle, Länge und Platz wie bei Videos. Der Rahmen in der Vorschau liegt genau um das Sichtbare: Ecken
   ändern die Größe im Seitenverhältnis, Seitengriffe füllen den Rahmen und schneiden ab; „Rand abschneiden“ entfernt einfarbige Ränder (`broll.trim_image`) (`POST /api/broll/bild`).
 - **KI-Feinschnitt** (Bereich „Schnitt“, `cadence/feinschnitt.py`, `clip["feinschnitt"]`, mit beiden Abos): Die KI bekommt den
-  Clip mit nummerierten Wörtern und sechs Einzelbilder, streicht zähe Satzteile. Danach setzt ein eigener Aufruf
-  Einblendungen (hochzählende Zahl, Kommentar; `cadence/einblendung.py`) und Zooms im Takt von rund 3 s. Cadence misst am fertigen
-  Schnitt nach (`feinschnitt.gaps`): Strecken über 4 s füllt die KI in einer zweiten Runde, den Rest Zooms. „Nur Texte“
-  (`?nur_einblendungen=true`) lässt die Schnitte stehen.
+  Clip mit nummerierten Wörtern und sechs Einzelbilder, streicht zähe Satzteile. Danach setzt ein eigener Aufruf Zooms und,
+  nur wenn es passt, **Einblendungen** (`cadence/einblendung.py`): eine wichtige genannte Zahl oder eine sachliche Erklärung, keine Sprüche, höchstens eine je 12 s.
+  Jede muss durch eine zweite, strenge KI-Prüfung (`feinschnitt._passend`, ab 8 von 10 Punkten), sonst kommt keine. Cadence misst am fertigen
+  Schnitt nach (`feinschnitt.gaps`): Strecken über 5 s bekommen einen Zoom. „Nur Texte“ (`?nur_einblendungen=true`) lässt die Schnitte stehen.
   Ein zweiter Aufruf prüft nur die Schnitte (Sinn, Satzbau); abgelehnte bleiben abgeschaltet als Vorschlag stehen, ebenso alles, was
   den Clip unter 12 s oder 55 % kürzen würde. Die Schnittkante liegt an der leisesten Stelle zwischen den Nachbarwörtern. Jeder
   Vorschlag ist einzeln schaltbar, Texte sind in der Zeitleiste ziehbar. KI-Zooms ersetzen den festen Takt. Nach dem Rendern
@@ -159,6 +159,8 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   Der Übergang Einstieg → Clip blendet nur im Bild, der Ton beider Seiten bleibt vollständig.
 - **Auto-Modus** (Schalter unter „Neu erstellen“ oder im Menü „⋯“ eines Videos, `JobManager._run_auto`, `POST /api/jobs/<id>/auto`): Ähms raus,
   KI-Feinschnitt mit Texten und Zooms, Untertitel-Prüfung, Rendern, Endkontrolle. Bereits Bearbeitetes bleibt, ein ausgefallener KI-Schritt wird übersprungen.
+  Vorher zeigt die Video-Seite die gefundenen Stellen im Original (`ClipPick.jsx`, `JobManager.choose`, Feld `auswahl`); geschnitten wird nur, was gewählt ist.
+  Abschaltbar unter „Neu erstellen“ (`freigabe`). Dort lassen sich auch mehrere Videos auf einmal ablegen; sie laufen nacheinander, Schneiden und Rendern hat Vorrang.
   Freigeben und Veröffentlichen bleibt beim User, Gameplay-Footage kommt nicht von selbst dazu. Neue Videos starten mit `look.start_look`:
   Caption als weißer Kasten, fünf Sekunden, neben Gesicht und Untertiteln.
   „Layout“ unter „Neu erstellen“ gilt für beide Wege; ohne eigene Wahl die erste Vorlage. Bild-Ebenen der Vorlage (Banner) sind damit immer drin.
@@ -183,7 +185,7 @@ zuletzt geöffneter Clip, sonst der nächste offene).
   Dazu „Erste Schritte“ auf der Übersicht und ein einmaliger Hinweis im Clip-Studio. Stand in den Einstellungen unter `app`.
 - **Live-Log** (Seitenleiste unten, `cadence/livelog.py`, `LiveLog.jsx`): Leiste am unteren Rand mit allem, was der Server ausgibt, dazu KI-Abfragen mit
   Dauer, Downloads, Posts und Fehler der Oberfläche. „Nur Probleme“ filtert, „Kopieren“ zum Weiterschicken. Nur im Speicher (letzte 2000 Einträge).
-  Schalter „Details“: Anfragen, gestartete Programme (ffmpeg) samt Fehlerausgabe, Bibliotheken, Browser-Fehler (`web/src/browserlog.js`), ohne Zugangsdaten (`livelog.redact`).
+  Schalter „Show Debug Logs“: Anfragen, gestartete Programme (ffmpeg) samt Fehlerausgabe, Bibliotheken, Browser-Fehler (`web/src/browserlog.js`), ohne Zugangsdaten (`livelog.redact`).
 - **Video hochladen:** ziehen oder auswählen; Cadence speichert eine Kopie in `data/uploads`. Dieselbe Datei wird wiedererkannt und nicht doppelt kopiert.
 - **Job-Ansicht:** Fortschritt live, Protokoll, alle Clips mit Vorschau. Titel, Beschreibung und
   Hashtags lassen sich direkt bearbeiten (Speichern beim Verlassen des Felds). Start und Ende

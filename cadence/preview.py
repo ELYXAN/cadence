@@ -97,7 +97,7 @@ def build(job_dir: Path, meta: dict, clip: dict, words: list[dict]) -> dict:
     mask = eff["mask"]
     fill, fein = fuellwoerter.cuts(clip), feinschnitt.cuts(clip)
     band = sub_y if sub_y is not None else subtitles._y_for(eff["layout"], sub.get("position", "mitte"), config.OUT_H) / config.OUT_H
-    texts = feinschnitt.texts(clip, pmap, total, caption.build(clip, eff["caption"], total), eff["caption"], band, soc_box, render.zoom_areas(eff["layout"], mask))
+    texts = feinschnitt.texts(clip, pmap, total, caption.build(clip, eff["caption"], total), band, soc_box, render.zoom_areas(eff["layout"], mask))
     main = [p for p in pieces if p["src"] == "main"]
     res = {
         "source": {"start": start, "end": end},

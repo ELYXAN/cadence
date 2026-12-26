@@ -470,7 +470,7 @@ def render_clip(video: Path, clip: dict, words: list[dict], out_dir: Path, layou
     cap = caption.build(clip, opts.get("caption_cfg"), total)
     sub_y = float(((mask or {}).get("subtitles") or {}).get("y", 0.7)) if used_layout == "mask" \
         else subtitles._y_for(used_layout, (sub_style or {}).get("position", "mitte"), config.OUT_H) / config.OUT_H
-    texts = feinschnitt.texts(clip, pmap, total, cap, opts.get("caption_cfg"), sub_y, soc_box, zoom_areas(used_layout, mask))
+    texts = feinschnitt.texts(clip, pmap, total, cap, sub_y, soc_box, zoom_areas(used_layout, mask))
     for k, x in enumerate(texts):
         imgs, pts = einblendung.frames(list(x["imgs"]), FPS, x["t1"] - x["t0"])
         for n, im in enumerate(imgs):

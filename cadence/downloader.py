@@ -25,6 +25,12 @@ QUALITIES = {"1080": 1080, "1440": 1440, "best": None}
 URL_RE = re.compile(r"^https?://(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/", re.I)
 
 
+def video_name(stem: str) -> str:
+    """Anzeigename ohne angehängte YouTube-ID: „Mein Video (fnwdR1Ks9_M)“ → „Mein Video“. Normale Wörter in Klammern bleiben."""
+    m = re.search(r"\s*\(([\w-]{11})\)$", stem or "")
+    return stem[:m.start()] if m and m.start() and re.search(r"\d|[_-]|[a-z][A-Z]", m[1]) and not m[1].isdigit() else stem
+
+
 class DownloadError(Exception):
     pass
 
@@ -258,6 +264,9 @@ class DownloadManager:
                 if done.exists():
                     item.update(status="fertig", progress=1.0, path=str(done))
                     return
+            for rest in DOWNLOAD_DIR.glob(f"{glob_escape(name)}.*"):   # Reste eines abgebrochenen Downloads
+                if rest.suffix in (".part", ".ytdl") or re.search(r"\.f\d+$", rest.stem):
+                    rest.unlink(missing_ok=True)
             if not vid and any(DOWNLOAD_DIR.glob(f"{glob_escape(name)}.*")):  # gleicher Titel, anderes Video
                 name = f"{name} ({meta['id']})"
                 target = DOWNLOAD_DIR / f"{name}.mp4"

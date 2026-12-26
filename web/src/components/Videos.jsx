@@ -78,7 +78,7 @@ export default function Videos({ jobs, query }) {
                     <span className="video-row-end">
                       {isRunning(j.status) || ["fehler", "unterbrochen"].includes(j.status) ? <JobBadge status={j.status} /> : <>
                         {j.approved_count > 0 && <span className="ok-text small">{j.approved_count} freigegeben</span>}
-                        <span className="small">{open > 0 ? `${open} offen` : j.clip_count ? "" : <span className="muted">Keine Clips</span>}</span>
+                        {j.auswahl && open > 0 ? <span className="accent-text small">Stellen auswählen</span> : <span className="small">{open > 0 ? `${open} offen` : j.clip_count ? "" : <span className="muted">Keine Clips</span>}</span>}
                       </>}
                       <ChevronRight size={16} className="muted" />
                     </span>

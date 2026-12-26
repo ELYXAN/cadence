@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { FileText, Palette, PanelsTopLeft, Play, RefreshCw, RotateCcw, Sparkles, Trash2, Wand2 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Download, FileText, Palette, PanelsTopLeft, Play, RefreshCw, RotateCcw, Sparkles, Trash2, Wand2 } from "lucide-react";
 import { STILE } from "../umfang.js";
 import StyleSwitch, { useStyles, styleLabel } from "./StyleSwitch.jsx";
-import { api, sourceUrl } from "../api.js";
+import { api, jobDownload, sourceUrl } from "../api.js";
 import { go } from "../router.js";
 import { toast } from "../toast.js";
 import ClipCard from "./ClipCard.jsx";
 import { studioUrl } from "./ClipStudio.jsx";
+import ClipPick from "./ClipPick.jsx";
 import JobHero from "./JobHero.jsx";
 import LogText from "./LogText.jsx";
 import PublishDialog from "./PublishDialog.jsx";
@@ -61,26 +62,32 @@ export default function JobView({ jobId, onChange }) {
   const styleData = useStyles();
   const [styleOpen, setStyleOpen] = useState(false);
   const clips = job?.clips || [];
-  const counts = useMemo(() => Object.fromEntries(FILTERS.map((f) => [f.id, clips.filter(f.match).length])), [clips]);
+  // Verworfenes steht nur unter „Verworfen“, außer es gibt nichts anderes
+  const filtered = (id) => { const kept = clips.filter((c) => c.status !== "verworfen"); return id === "alle" ? (kept.length ? kept : clips) : clips.filter(FILTERS.find((f) => f.id === id).match); };
+  const counts = Object.fromEntries(FILTERS.map((f) => [f.id, filtered(f.id).length]));
 
   if (error && !job) return <div className="page"><div className="banner error">{error}</div></div>;
   if (!job) return <div className="page"><div className="skeleton hero-skeleton" /></div>;
 
   const changed = clips.filter((c) => c.veraendert && c.status !== "verworfen").map((c) => c.id);
+  const finished = clips.filter((c) => c.datei && c.status !== "verworfen").length;
   const canAct = !running;
+  const toPick = canAct && job.auswahl ? clips.filter((c) => c.status === "vorgeschlagen" && !c.datei) : [];
+  const picking = toPick.length > 0;
+  const others = picking ? clips.filter((c) => !toPick.includes(c)) : clips;
   const open = clips.filter(FILTERS[1].match);
   const unfinished = clips.filter((c) => !["verworfen", "freigegeben"].includes(c.status) && (!c.datei || c.veraendert)).map((c) => c.id);
-  const tabs = FILTERS.filter((f) => f.id === "alle" || (counts[f.id] > 0 && counts[f.id] < clips.length));
+  const tabs = FILTERS.filter((f) => f.id === "alle" || (counts[f.id] > 0 && (f.id === "verworfen" ? counts[f.id] < clips.length : counts[f.id] < counts.alle)));
   const failed = job.status === "fehler" || job.status === "unterbrochen";
   const shownFilter = tabs.some((f) => f.id === filter) ? filter : "alle";
-  const visible = clips.filter(FILTERS.find((f) => f.id === shownFilter).match);
+  const visible = filtered(shownFilter);
 
   return (
     <div className="page">
       <JobHero job={job}>
         <Menu items={[
           { label: "Originalvideo ansehen", icon: Play, href: sourceUrl(job.id), external: true },
-          canAct && unfinished.length > 0 && { label: unfinished.length === 1 ? "Clip automatisch fertigstellen" : `${unfinished.length} Clips automatisch fertigstellen`, icon: Sparkles, onClick: () => act(() => api.automate(job.id, unfinished), { ok: "Auto-Modus läuft" }) },
+          canAct && !picking && unfinished.length > 0 && { label: unfinished.length === 1 ? "Clip automatisch fertigstellen" : `${unfinished.length} Clips automatisch fertigstellen`, icon: Sparkles, onClick: () => act(() => api.automate(job.id, unfinished), { ok: "Auto-Modus läuft" }) },
           canAct && changed.length > 0 && { label: changed.length === 1 ? "Geänderten Clip neu rendern" : `${changed.length} geänderte Clips neu rendern`, icon: RefreshCw, onClick: () => act(() => api.render(job.id, changed), { ok: "Rendern gestartet" }) },
           canAct && job.status !== "unbekannt" && { label: "Neue Vorschläge holen", icon: Wand2, onClick: () => act(() => api.resuggest(job.id), { confirm: "Alle bisherigen Clips verwerfen und die KI neue Vorschläge machen lassen?", ok: "Neue Vorschläge werden erstellt" }) },
           (STILE || !["", "keiner", "standard"].includes(job.style_id || "")) && { label: `Stil: ${styleLabel(job.style_id, styleData, "shorts")}`, icon: Palette, disabled: running && job.status !== "wartet", onClick: () => setStyleOpen(true) },
@@ -88,8 +95,9 @@ export default function JobView({ jobId, onChange }) {
           { label: "Video und Clips löschen", icon: Trash2, danger: true, disabled: running && job.queue_position === 0,
             onClick: () => act(async () => { await api.deleteJob(job.id); go("/videos"); }, { confirm: `„${job.name}“ mit allen gerenderten Clips löschen? Das Originalvideo bleibt erhalten.`, ok: "Gelöscht" }) },
         ]} />
+        {finished > 0 && <a className="btn" href={jobDownload(job.id)} title="Alle fertigen Shorts als ZIP-Datei"><Download size={16} />{finished === 1 ? "Short herunterladen" : `Alle ${finished} herunterladen`}</a>}
         {failed ? <button className="btn primary" onClick={() => act(() => api.restart(job.id), { ok: "Geht weiter" })}><RotateCcw size={16} />Fortsetzen</button>
-          : clips.length > 0 && <button className="btn primary" onClick={() => go(studioUrl(job.id, (open[0] || clips[0]).id))}><PanelsTopLeft size={16} />{open.length > 0 && !unfinished.length ? (open.length > 1 ? `${open.length} Shorts ansehen` : "Short ansehen") : open.length > 1 ? `${open.length} Clips bearbeiten` : open.length ? "Clip bearbeiten" : "Clip-Studio öffnen"}</button>}
+          : !picking && clips.length > 0 && <button className="btn primary" onClick={() => go(studioUrl(job.id, (open[0] || clips[0]).id))}><PanelsTopLeft size={16} />{open.length > 0 && !unfinished.length ? (open.length > 1 ? `${open.length} Shorts ansehen` : "Short ansehen") : open.length > 1 ? `${open.length} Clips bearbeiten` : open.length ? "Clip bearbeiten" : "Clip-Studio öffnen"}</button>}
       </JobHero>
       {styleOpen && (
         <StyleSwitch
@@ -113,13 +121,14 @@ export default function JobView({ jobId, onChange }) {
 
       {showLog && <pre className="log">{job.log.length ? job.log.map((l, i) => <div key={i}><LogText text={l} /></div>) : "Noch keine Einträge."}</pre>}
 
-      {clips.length > 0 ? (
+      {picking && <ClipPick job={job} clips={toPick} onDone={(ids) => act(() => api.chooseClips(job.id, ids), { ok: ids.length ? "Die KI schneidet jetzt" : "Alle Stellen verworfen" })} />}
+      {picking && !others.length ? <Reserve job={job} act={act} /> : clips.length > 0 ? (
         <>
           {tabs.length > 1 && <div className="segmented job-filter">
             {tabs.map((f) => <button key={f.id} className={shownFilter === f.id ? "active" : ""} onClick={() => setFilter(f.id)}>{f.label} <span className="count">{counts[f.id]}</span></button>)}
           </div>}
           <div className="clip-grid">
-            {visible.map((c) => (
+            {visible.filter((c) => !toPick.includes(c)).map((c) => (
               <ClipCard
                 key={c.id}
                 job={job}

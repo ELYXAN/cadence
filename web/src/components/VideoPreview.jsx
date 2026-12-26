@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Clapperboard, RefreshCw } from "lucide-react";
+import { CheckCircle2, Clapperboard, TriangleAlert, X } from "lucide-react";
 import { api, formatSize } from "../api.js";
 import { frameUrl } from "./Masks.jsx";
 
@@ -11,7 +11,7 @@ const quality = (h) => (h >= 2160 ? "4K" : h ? `${h}p` : null);
 
 /** Das gewählte Video groß mit Standbild, Titel und Eckdaten. Eine abgelegte Datei zeigt der Browser sofort selbst (beim Darüberfahren läuft sie stumm);
  *  kennt er das Format nicht (MKV, FLV), kommt das Bild von Cadence, sobald die Datei übernommen ist. */
-export default function VideoPreview({ file, name, path, progress, over, onChange }) {
+export default function VideoPreview({ file, name, path, progress, waiting, error, over, compact, onRemove }) {
   const [url, setUrl] = useState(null);
   const [local, setLocal] = useState(null); // Eckdaten aus dem Browser
   const [info, setInfo] = useState(null); // Eckdaten von Cadence
@@ -46,21 +46,23 @@ export default function VideoPreview({ file, name, path, progress, over, onChang
   };
 
   return (
-    <div className={`vp ${shown ? "shown" : ""} ${over ? "over" : ""}`} onMouseEnter={() => play(true)} onMouseLeave={() => play(false)}>
-      {!shown && <Clapperboard className="vp-empty" size={34} strokeWidth={1.4} />}
+    <div className={`vp ${shown ? "shown" : ""} ${over ? "over" : ""} ${compact ? "compact" : ""}`} onMouseEnter={() => play(true)} onMouseLeave={() => play(false)}>
+      <div className="vp-pic">
+      {!shown && <Clapperboard className="vp-empty" size={compact ? 20 : 34} strokeWidth={1.4} />}
       {url ? (
         <video ref={video} src={url} muted playsInline loop preload="metadata"
           onLoadedMetadata={(e) => { const v = e.currentTarget; if (v.videoWidth) { setLocal({ duration: v.duration, h: v.videoHeight }); v.currentTime = still(v.duration); } else setUrl(null); }}
           onSeeked={() => setShown(true)} onError={() => setUrl(null)} />
       ) : info && <img src={frameUrl(path, still(info.duration))} alt="" onLoad={() => setShown(true)} />}
+      </div>
       <div className="vp-info">
         <strong title={name}>{name.replace(/\.[a-z0-9]{2,4}$/i, "")}</strong>
         <div className="vp-facts">
           {facts.map((f) => <span key={f}>{f}</span>)}
-          {loading ? <span className="vp-state">Wird übernommen, {Math.round(progress * 100)} %</span> : path && <span className="vp-state ok"><CheckCircle2 size={14} />Bereit</span>}
+          {error ? <span className="vp-state bad"><TriangleAlert size={14} />{error}</span> : waiting ? <span className="vp-state">Wartet</span> : loading ? <span className="vp-state">Wird übernommen, {Math.round(progress * 100)} %</span> : path && <span className="vp-state ok"><CheckCircle2 size={14} />Bereit</span>}
         </div>
       </div>
-      {!loading && onChange && <button className="btn sm vp-change" onClick={onChange}><RefreshCw size={13} />Anderes Video</button>}
+      {onRemove && <button type="button" className="icon-btn vp-remove" title="Entfernen" onClick={onRemove}><X size={15} /></button>}
       {loading && <div className="vp-bar"><i style={{ width: `${progress * 100}%` }} /></div>}
     </div>
   );

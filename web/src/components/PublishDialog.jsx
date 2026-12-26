@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
-import { CalendarClock, Send, X, Zap } from "lucide-react";
-import { api, toLocalInput } from "../api.js";
-import { postDescription } from "./DescriptionField.jsx";
+import { CalendarClock, Download, Send, X, Zap } from "lucide-react";
+import { api, clipDownload, toLocalInput } from "../api.js";
+import { PostTexte } from "./PostTexte.jsx";
 import { PLATFORM_IDS, PLATFORMS, PlatformIcon } from "./Status.jsx";
-import { Fold } from "./Panel.jsx";
 import { DateTimePicker } from "./Pickers.jsx";
 
 function nextSlot() {
@@ -24,7 +23,7 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
   useEffect(() => {
     api.accounts().then((a) => {
       setAccounts(a);
-      setPlatforms(Object.fromEntries(PLATFORM_IDS.map((p) => [p, !!a[p]?.connected])));
+      setPlatforms(Object.fromEntries(PLATFORM_IDS.map((p) => [p, !!a[p]?.connected && (a.settings.schedule.platforms?.includes(p) ?? true)])));
     }).catch((e) => setError(e.message));
     const onKey = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
@@ -34,11 +33,18 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
   const taken = new Set(existing.filter((p) => !["abgebrochen", "fehler", "verpasst"].includes(p.status)).map((p) => p.platform));
   const chosen = PLATFORM_IDS.filter((p) => platforms[p] && !taken.has(p));
 
+  const set = accounts?.settings;
+  const hinweise = [
+    chosen.includes("youtube") && set.youtube.privacy !== "public" && `YouTube: ${set.youtube.privacy === "private" ? "privat" : "nicht gelistet"}.`,
+    chosen.includes("tiktok") && (set.tiktok.mode === "inbox" ? "TikTok: kommt als Entwurf ins Postfach, den Text dort einfügen." : set.tiktok.privacy === "SELF_ONLY" && "TikTok: nur für dich sichtbar."),
+  ].filter(Boolean);
+
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
       await api.createPost({ job_id: job.id, clip_id: clip.id, platforms: chosen, scheduled_at: mode === "now" ? null : when });
+      api.saveSettings({ schedule: { platforms: PLATFORM_IDS.filter((p) => platforms[p]) } }).catch(() => {}); // Auswahl fürs nächste Mal
       onDone();
     } catch (e) {
       setError(e.message);
@@ -47,24 +53,15 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
     }
   };
 
-  const ytTitle = (() => {
-    const t = clip.title || "";
-    return t.toLowerCase().includes("#shorts") || t.length + 8 > 100 ? t.slice(0, 100) : `${t} #shorts`;
-  })();
-  const description = postDescription(clip, accounts?.settings);
-  const ytText = [description, (clip.hashtags || []).join(" ")].map((t) => (t || "").trim()).filter(Boolean).join("\n\n");
-  // wie meta.build_text (Titel, Beschreibung, Hashtags)
-  const metaText = [clip.title, description, (clip.hashtags || []).slice(0, 30).join(" ")].map((t) => (t || "").trim()).filter(Boolean).join("\n\n");
-  const ttCaption = `${clip.title} ${(clip.hashtags || []).join(" ")}`.trim();
-
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal publish" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
-            <strong>Veröffentlichen</strong>
+            <strong>Wo soll der Short erscheinen?</strong>
             <div className="muted small">{clip.title}</div>
           </div>
+          <a className="btn sm ghost push" href={clipDownload(job.id, clip.id)}><Download size={14} />Herunterladen</a>
           <button className="icon-btn" onClick={onClose} title="Schließen"><X size={16} /></button>
         </div>
 
@@ -96,27 +93,8 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
               </div>
             )}
 
-            {chosen.length > 0 && <Fold label="Texte ansehen"><div className="preview-texts">
-              {chosen.includes("youtube") && (
-                <div>
-                  <div className="muted small">YouTube-Titel · {accounts.settings.youtube.privacy === "public" ? "öffentlich" : accounts.settings.youtube.privacy}</div>
-                  <div className="preview-text">{ytTitle}</div>
-                  {ytText && <><div className="muted small">YouTube-Beschreibung</div><div className="preview-text">{ytText}</div></>}
-                </div>
-              )}
-              {chosen.includes("tiktok") && (
-                <div>
-                  <div className="muted small">TikTok-Text · {accounts.settings.tiktok.mode === "inbox" ? "als Entwurf ins Postfach" : accounts.settings.tiktok.privacy === "SELF_ONLY" ? "nur für dich sichtbar" : accounts.settings.tiktok.privacy}</div>
-                  <div className="preview-text">{ttCaption}</div>
-                </div>
-              )}
-              {chosen.some((p) => p === "instagram" || p === "facebook") && (
-                <div>
-                  <div className="muted small">{PLATFORMS.filter((p) => ["instagram", "facebook"].includes(p.id) && chosen.includes(p.id)).map((p) => p.name).join(" und ")} · öffentlich</div>
-                  <div className="preview-text">{metaText}</div>
-                </div>
-              )}
-            </div></Fold>}
+            <PostTexte job={job} clip={clip} only={chosen} />
+            {hinweise.length > 0 && <p className="muted small">{hinweise.join(" ")}</p>}
             {mode === "later" && chosen.some((p) => p !== "youtube") && <p className="muted small">Zum Termin müssen PC und Cadence laufen.</p>}
 
             {error && <div className="banner error">{error}</div>}

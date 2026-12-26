@@ -44,6 +44,7 @@ export const api = {
   takeReserve: (id, min) => request("POST", `/api/jobs/${encodeURIComponent(id)}/reserve?min_score=${min}`),
   resuggest: (id) => request("POST", `/api/jobs/${encodeURIComponent(id)}/suggest`),
   render: (id, clipIds = null) => request("POST", `/api/jobs/${encodeURIComponent(id)}/render`, { clip_ids: clipIds }),
+  chooseClips: (id, clipIds) => request("POST", `/api/jobs/${encodeURIComponent(id)}/auswahl`, { clip_ids: clipIds }),
   automate: (id, clipIds = null) => request("POST", `/api/jobs/${encodeURIComponent(id)}/auto`, { clip_ids: clipIds }),
   suggestBroll: (id, clipId) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/broll/suggest`),
   suggestCut: (id, clipId, onlyOverlays) => request("POST", `/api/jobs/${encodeURIComponent(id)}/clips/${clipId}/feinschnitt${onlyOverlays ? "?nur_einblendungen=true" : ""}`),
@@ -96,6 +97,7 @@ export const api = {
   lernenVorschlag: (id, uebernehmen, text) => request("POST", `/api/lernen/vorschlaege/${id}`, { uebernehmen, text }),
   lernenRegel: (id, body) => request("PATCH", `/api/lernen/regeln/${id}`, body),
   lernenRegelWeg: (id) => request("DELETE", `/api/lernen/regeln/${id}`),
+  clipTexts: (jobId, clipId) => request("GET", `/api/jobs/${encodeURIComponent(jobId)}/clips/${clipId}/texte`),
   accounts: () => request("GET", "/api/accounts"),
   saveSettings: (patch) => request("PUT", "/api/settings", patch),
   youtubeConnect: () => request("POST", "/api/accounts/youtube/connect"),
@@ -206,13 +208,17 @@ export function formatDateTime(iso) {
 export const fileUrl = (jobId, path, params = "") =>
   `/api/jobs/${encodeURIComponent(jobId)}/files/${path.split("/").map(encodeURIComponent).join("/")}${params}`;
 
+export const clipDownload = (jobId, clipId) => `/api/jobs/${encodeURIComponent(jobId)}/clips/${clipId}/download`;
+export const jobDownload = (jobId) => `/api/jobs/${encodeURIComponent(jobId)}/download`;
+
 export const mediaUrl = (path) => `/api/media?path=${encodeURIComponent(path)}`;
 export const sourceUrl = (jobId) => `/api/jobs/${encodeURIComponent(jobId)}/source`;
 
 // Hochladen mit Fortschritt (fetch kann keinen Upload-Fortschritt melden).
-export async function uploadFile(file, onProgress) {
+export async function uploadFile(file, onProgress, signal) {
   const { path } = await request("POST", "/api/upload/pruefen", { name: file.name, size: file.size, modified: file.lastModified });
   if (path) return { path, size: file.size }; // schon da, nicht noch einmal kopieren
+  if (signal?.aborted) throw new Error("Abgebrochen");
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/upload");
@@ -231,6 +237,7 @@ export async function uploadFile(file, onProgress) {
         reject(new Error(msg || "Upload fehlgeschlagen"));
       }
     };
+    signal?.addEventListener("abort", () => { xhr.abort(); reject(new Error("Abgebrochen")); });
     xhr.onerror = () => reject(new Error("Upload fehlgeschlagen"));
     xhr.send(file);
   });

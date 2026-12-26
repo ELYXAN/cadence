@@ -282,6 +282,8 @@ def install() -> None:
     if not isinstance(sys.stdout, _Tee):
         sys.stdout, sys.stderr = _Tee(sys.stdout), _Tee(sys.stderr)
         subprocess.Popen = _Popen
+        # Hinweis auf ein Konto bei Hugging Face: für die frei verfügbaren Modelle unnötig, sieht aber nach einem Fehler aus
+        logging.getLogger("huggingface_hub.utils._http").addFilter(lambda r: "unauthenticated requests" not in r.getMessage())
         root = logging.getLogger()
         root.addHandler(_Library())
         root.setLevel(logging.INFO)
