@@ -1,7 +1,7 @@
 // Rechenteil der Zeitleiste im Clip-Studio (Oberfläche: components/Timeline.jsx). Spiegelt cadence/broll.py:
 // out_time, lanes, timeline. So stimmt das Bild sofort nach dem Loslassen, ohne auf den Server zu warten.
 
-export const MIN = { broll: 0.5, caption: 0.5, socials: 1, text: 0.5 };
+export const MIN = { broll: 0.5, caption: 0.5, socials: 1, text: 0.5, zoom: 0.4 };
 export const r2 = (x) => Math.round(x * 100) / 100;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const isImage = (p) => /\.(png|jpe?g|webp)$/i.test(p || "");
@@ -54,6 +54,25 @@ export function entries(items, pieces, total) {
   }));
 }
 
+/** Zooms des Feinschnitts → Blöcke der Zeitleiste (Beginn und Ende hängen an der Quellzeit wie in feinschnitt.zooms). */
+export function zoomBlocks(fein, pieces, total) {
+  return (fein?.items || []).filter((i) => i.art === "zoom" && i.aktiv).flatMap((i) => {
+    const main = mains(pieces);
+    if (!main.length || i.end <= main[0].start || i.start >= main[main.length - 1].end) return [];
+    const t0 = outTime({ at: i.start }, pieces), t1 = Math.min(outTime({ at: i.end }, pieces) ?? total, total);
+    return t0 != null && t1 - t0 > 0.05 ? [{ id: i.id, t0: r2(t0), t1: r2(t1), langsam: i.verlauf === "langsam" }] : [];
+  });
+}
+/** Zeitspanne im Short → Quellzeiten. Das Ende gehört zum Stück davor, nicht zum nächsten. */
+export const spanAt = (t0, t1, pieces) => ({ start: placeAt(t0, pieces).at, end: r2(placeAt(Math.max(t0, t1 - 0.03), pieces).at + 0.03) });
+
+/** Clip-Rand um `d` Sekunden (im Short gemessen) verschieben. d > 0: länger, dann zählt die Zeit im Original. */
+export function trimEdge(side, d, clip, pieces, total, limit = Infinity) {
+  const first = mains(pieces)[0]?.o0 || 0;
+  if (side === "start") return d > 0 ? r2(Math.max(0, clip.start - d)) : r2(Math.min(clip.end - 3, d < 0 ? placeAt(first - d, pieces).at : clip.start));
+  return d > 0 ? r2(Math.min(limit, clip.end + d)) : r2(Math.max(clip.start + 3, d < 0 ? spanAt(0, total + d, pieces).end : clip.end));
+}
+
 /** Kleinste freie Ebene ab `want`, damit sich zwei Einblendungen in derselben Zeile nicht verdecken. */
 export function freeLane(want, block, others) {
   let s = Math.max(0, want);
@@ -70,6 +89,7 @@ export function applyChange(data, c) {
   }
   if (c.kind === "caption") return data.caption ? { ...data, caption: { ...data.caption, from: c.t0, until: c.t1 } } : data;
   if (c.kind === "text") return { ...data, texts: data.texts.map((x) => (x.id === c.id ? { ...x, t0: c.t0, t1: c.t1 } : x)) };
+  if (c.kind === "zoom") return { ...data, zooms: data.zooms.map((x) => (x.id === c.id ? { ...x, t0: c.t0, t1: c.t1 } : x)) };
   if (c.kind === "socials") {
     return data.socials ? { ...data, outro: c.mode === "outro" ? c.t1 - c.t0 : c.keepOutro ? data.outro : 0,
       socials: { ...data.socials, mode: c.mode, s0: c.t0, s1: c.t1 } } : data;

@@ -1,26 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { AudioLines, ChevronDown, ChevronRight, Film, FileVideo, Rocket, Settings2, Radio, Smartphone, UploadCloud, Link2 } from "lucide-react";
-import { api, formatSize, uploadFile } from "../api.js";
+import { Film, Rocket, Radio, Smartphone, UploadCloud, Link2 } from "lucide-react";
+import { api, uploadFile } from "../api.js";
+import VideoPreview from "./VideoPreview.jsx";
 import YouTubeDownload from "./YouTubeDownload.jsx";
+import { Fold, Toggle } from "./Panel.jsx";
 import MinScore, { savedMinScore } from "./MinScore.jsx";
 import TwitchImport from "./TwitchImport.jsx";
 import { clearSessionState, useSessionState } from "../persist.js";
 import { LongFormIdea } from "./Projects.jsx";
 import { LONGFORM } from "../umfang.js";
-
-function Section({ n, title, icon: Icon, children, aside }) {
-  return (
-    <section className="card form-section">
-      <div className="form-section-head">
-        <span className="step-num">{n}</span>
-        <h2>{title}</h2>
-        {Icon && <Icon size={16} className="muted" />}
-        {aside && <span className="push">{aside}</span>}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 // „Neu erstellen“: ein Einstieg für beide Formate – Shorts aus einem langen Video oder ein Long-Form-Video aus einer Idee.
 const KINDS = [
@@ -35,7 +23,7 @@ export default function NewJob({ config, query, onCreated }) {
       <header className="page-head">
         <h1>{LONGFORM ? "Neu erstellen" : "Neue Shorts"}</h1>
         <p className="muted">{LONGFORM ? "Was soll entstehen? Danach geht es im Clip-Studio bzw. in der Projektansicht weiter bis zur Veröffentlichung."
-          : "Langes Video auswählen: Cadence transkribiert es, findet die besten Stellen und schneidet Hochformat-Clips. Danach geht es im Clip-Studio weiter."}</p>
+          : "Aus einem langen Video die besten Stellen holen."}</p>
       </header>
       {LONGFORM && <div className="kind-cards">
         {KINDS.map(({ id, icon: Icon, title, text }) => (
@@ -56,7 +44,6 @@ function ShortsForm({ config, onCreated }) {
   const [video, setVideo] = useSessionState("newjob:video", "");
   const [minScore, setMinScore] = useState(() => savedMinScore(d.min_score));
   const [whisper, setWhisper] = useState(d.whisper);
-  const [advanced, setAdvanced] = useState(false);
   const [upload, setUpload] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -65,6 +52,15 @@ function ShortsForm({ config, onCreated }) {
   const [tracks, setTracks] = useState([]);
   const [analysisTrack, setAnalysisTrack] = useState("auto");
   const [renderTrack, setRenderTrack] = useState("auto");
+
+  // Auto-Modus und Layout merkt sich der Browser für das nächste Video; ohne eigene Wahl gilt die erste Vorlage
+  const [auto, setAuto] = useState(() => localStorage.getItem("cadence.auto") === "1");
+  const [masks, setMasks] = useState([]);
+  const [maskId, setMaskId] = useState(() => localStorage.getItem("cadence.autoMaske"));
+  useEffect(() => { api.masks().then(setMasks).catch(() => {}); }, []);
+  const mask = maskId === "" ? "" : (masks.find((m) => m.id === maskId) || masks[0])?.id || "";
+  const pickAuto = (on) => { setAuto(on); localStorage.setItem("cadence.auto", on ? "1" : "0"); };
+  const pickMask = (id) => { setMaskId(id); localStorage.setItem("cadence.autoMaske", id); };
 
   // Tonspuren der gewählten Datei abfragen (OBS-Aufnahmen haben oft mehrere)
   useEffect(() => {
@@ -82,7 +78,7 @@ function ShortsForm({ config, onCreated }) {
     if (!file || uploading) return;
     setError(null);
     setVideo("");
-    setUpload({ name: file.name, size: file.size, progress: 0 });
+    setUpload({ file, name: file.name, progress: 0 });
     try {
       const res = await uploadFile(file, (p) => setUpload((u) => ({ ...u, progress: p })));
       setUpload((u) => ({ ...u, progress: 1, done: true }));
@@ -114,7 +110,7 @@ function ShortsForm({ config, onCreated }) {
       const job = await api.createJob({
         // Schritt 1: nur die besten Stellen finden. Startformat „Facecam oben, Spiel unten“; Maske, Untertitel,
         // Schnitt und Extras stellst du danach im Clip-Studio mit Live-Vorschau ein.
-        video: path, layout: "gaming", min_score: minScore, whisper, auto_render: false,
+        video: path, layout: mask ? "mask" : "gaming", mask_id: mask || null, automatik: auto, min_score: minScore, whisper, auto_render: false,
         analysis_track: tracks.length > 1 ? trackValue(analysisTrack) : null,
         render_track: tracks.length > 1 ? trackValue(renderTrack) : null,
       });
@@ -130,9 +126,7 @@ function ShortsForm({ config, onCreated }) {
   const fileName = video ? video.split(/[\\/]/).pop() : "";
 
   return (
-    <>
-
-      <Section n={1} title="Video auswählen">
+    <div className="new-job">
         <div className="segmented wide">
           <button className={!["twitch", "youtube"].includes(source) ? "active" : ""} onClick={() => setSource("upload")}><UploadCloud size={15} />Hochladen</button>
           <button className={source === "twitch" ? "active" : ""} onClick={() => setSource("twitch")}><Radio size={15} />Von Twitch</button>
@@ -143,38 +137,48 @@ function ShortsForm({ config, onCreated }) {
         ) : source === "youtube" ? (
           <YouTubeDownload onDone={setVideo} />
         ) : (
-          <div
-            className={`dropzone ${dragOver ? "over" : ""}`}
-            onClick={() => !uploading && fileInput.current?.click()}
-          >
-            <input ref={fileInput} type="file" accept="video/*,.mkv,.flv,.ts,.m4v,.avi" hidden onClick={(e) => e.stopPropagation()} onChange={(e) => { doUpload(e.target.files[0]); e.target.value = ""; }} />
-            {upload ? (
-              <div className="upload-state">
-                <div className="row-between"><strong className="ellipsis">{upload.name}</strong><span className="muted">{formatSize(upload.size)}</span></div>
-                <div className="progress"><div className="bar" style={{ width: `${Math.round(upload.progress * 100)}%` }} /></div>
-                <div className="muted small">{upload.done ? "Fertig. Für ein anderes Video hier klicken oder es hierher ziehen." : `${Math.round(upload.progress * 100)} %`}</div>
-              </div>
+          <>
+            <input ref={fileInput} type="file" accept="video/*,.mkv,.flv,.ts,.m4v,.avi" hidden onChange={(e) => { doUpload(e.target.files[0]); e.target.value = ""; }} />
+            {upload || video ? (
+              <VideoPreview file={upload?.file} name={upload?.name || fileName} path={video} over={dragOver} progress={uploading ? upload.progress : null} onChange={() => fileInput.current?.click()} />
             ) : (
-              <>
+              <button type="button" className={`dropzone ${dragOver ? "over" : ""}`} onClick={() => fileInput.current?.click()}>
                 <span className="drop-icon"><UploadCloud size={26} /></span>
-                <strong>Video hierher ziehen oder klicken</strong>
-                <span className="muted small">MP4, MKV, MOV und andere. Das Video bleibt auf deinem PC, Cadence legt sich eine Kopie an.</span>
-              </>
+                <strong>{dragOver ? "Jetzt loslassen" : "Video hierher ziehen oder klicken"}</strong>
+                <span className="muted small">Es bleibt auf deinem PC.</span>
+              </button>
             )}
-          </div>
+          </>
         )}
-        {video && (
-          <div className="chosen">
-            <FileVideo size={18} />
-            <strong title={video} className="ellipsis">{fileName}</strong>
-            {tracks.length > 0 && <span className="chip-soft"><AudioLines size={13} />{tracks.length} Tonspur{tracks.length > 1 ? "en" : ""}</span>}
-          </div>
+        {video && ["twitch", "youtube"].includes(source) && <VideoPreview name={fileName} path={video} />}
+        <MinScore value={minScore} onChange={setMinScore} />
+        {masks.length > 0 && (
+          <label className="field"><span>Layout</span>
+            <select value={mask} onChange={(e) => pickMask(e.target.value)}>
+              {masks.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+              <option value="">Ohne Vorlage, Facecam automatisch suchen</option>
+            </select>
+          </label>
         )}
-        {tracks.length > 1 && (
-          <div className="track-pick">
-            <p className="muted small">
-              Mehrere Tonspuren gefunden (z. B. OBS: Mischung, Mikrofon, Spiel). Transkript und Tonauswertung laufen am besten auf der reinen Mikrofonspur, ins Video gehört die Mischung.
-            </p>
+        <div className="auto-mode">
+          <Toggle label="Auto-Modus" checked={auto} onChange={pickAuto} />
+          <span className="muted small">{auto ? "Cadence schneidet, setzt Caption, Untertitel, Texte und Zooms und rendert. Du siehst dir die fertigen Shorts nur noch an und gibst sie frei."
+            : "Aus: Cadence sucht die Stellen, den Rest machst du im Clip-Studio."}</span>
+        </div>
+        <button className="btn primary lg block" disabled={!video || busy} onClick={() => submit()}>
+          <Rocket size={18} />{busy ? "Starte …" : uploading ? "Video wird geladen …" : auto ? "Fertige Shorts erstellen" : "Beste Stellen finden"}
+        </button>
+        {error && <div className="banner error">{error}</div>}
+        <Fold label="Mehr Einstellungen">
+          <div className="form-grid">
+            <label className="field">
+              <span>Spracherkennung</span>
+              <select value={whisper} onChange={(e) => setWhisper(e.target.value)}>
+                {config.whisper_models.map((m) => <option key={m}>{m}</option>)}
+              </select>
+            </label>
+          </div>
+          {tracks.length > 1 && (
             <div className="form-grid">
               <label className="field">
                 <span>Spur für Transkript & Analyse</span>
@@ -193,41 +197,9 @@ function ShortsForm({ config, onCreated }) {
                 </select>
               </label>
             </div>
-          </div>
-        )}
-      </Section>
-
-      <Section n={2} title="Clip-Suche" icon={Settings2}>
-        <div className="form-grid">
-          <MinScore value={minScore} onChange={setMinScore} />
-        </div>
-        <p className="muted small">Es sucht: <strong>{config.ki}</strong> mit deinem Abo (<a className="link inline" href="#/einstellungen?bereich=ki">ändern</a>). Die KI bewertet jede Stelle nach einem festen Maßstab von 0 bis 100. Du bekommst nur Clips ab deiner Mindestwertung, egal ob das zehn sind oder keiner.
-          Startformat ist „Facecam oben, Spiel unten“. Maske, Untertitel, Jump-Cuts,
-          B-Roll und Extras stellst du danach im <strong>Clip-Studio</strong> ein – mit Live-Vorschau, bevor gerendert wird.</p>
-        <button className="link" onClick={() => setAdvanced(!advanced)}>
-          {advanced ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Erweitert
-        </button>
-        {advanced && (
-          <div className="form-grid">
-            <label className="field">
-              <span>Whisper-Modell</span>
-              <select value={whisper} onChange={(e) => setWhisper(e.target.value)}>
-                {config.whisper_models.map((m) => (
-                  <option key={m}>{m}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-        )}
-      </Section>
-
-      {error && <div className="banner error">{error}</div>}
-      <div className="submit-bar">
-        <span className="muted small">{video ? `Bereit: ${fileName}` : "Wähle zuerst ein Video aus."}</span>
-        <button className="btn primary lg" disabled={!video || busy} onClick={() => submit()}>
-          <Rocket size={18} />{busy ? "Starte …" : "Beste Stellen finden"}
-        </button>
-      </div>
-    </>
+          )}
+          <p className="muted small">Die Stellen sucht {config.ki} mit deinem Abo. <a className="link inline" href="#/einstellungen?bereich=ki">Ändern</a></p>
+        </Fold>
+    </div>
   );
 }

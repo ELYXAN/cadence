@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, Film, ImagePlus, Loader2, Pause, Play, Redo2, Scissors, SkipBack, StepBack, StepForward, Trash2, Undo2, Volume2, VolumeX, X, ZoomIn, ZoomOut } from "lucide-react";
+import { Check, Film, ImagePlus, Loader2, Minus, Pause, Play, Plus, Redo2, Scissors, SkipBack, StepBack, StepForward, Trash2, Type, Undo2, Volume2, VolumeX, X, ZoomIn } from "lucide-react";
+import { api } from "../api.js";
 import { mix, place, state } from "../subMotion.js";
 import { applyChange, cutId, findCut } from "../timeline.js";
 import SchnittLupe from "./SchnittLupe.jsx";
@@ -202,7 +203,7 @@ function drawOverlay(ctx, x, time, { rein, raus, zaehlen }, imgs) {
 
 /** `dock`: Element unter der Vorschau, in dem Bedienleiste und Zeitleiste liegen. `sel`: gewähltes Element {kind, id}.
  *  `onChange(change)`: Ergebnis eines Ziehens (siehe timeline.js applyChange, dazu kind "box"). `timeRef.current` = aktuelle Zeit. */
-export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialTime = 0, timeRef, dock, sel, setSel, locked, busy, clip, onCut, onSplit, onChange, onOpen, onRemove, onAddImage, onAddFootage, onUndo, onRedo, canUndo, canRedo, onEditLine, edit, md, source, onTextFrame, children }) {
+export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialTime = 0, timeRef, dock, sel, setSel, locked, busy, clip, onCut, onSplit, onTrim, limit, onAddText, onAddZoom, onChange, onOpen, onRemove, onAddImage, onAddFootage, onUndo, onRedo, canUndo, canRedo, onEditLine, edit, md, source, onTextFrame, children }) {
   const canvas = useRef(null);
   const videos = useRef([]);
   const frame = useRef(null); // letztes fertig geladenes Quellbild
@@ -224,6 +225,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
   // Während des Ziehens gelten die Werte aus `ov`, bis die neuen Daten vom Server da sind
   const [ov, setOv] = useState({});
   useEffect(() => setOv({}), [data]);
+  const after = useRef(null); // Clip-Rand gezogen: Sprung zur Stelle, sobald die neuen Daten da sind
   const look = useMemo(() => ({ ...(data?.look || {}), subtitles: { ...(data?.look?.subtitles || {}), ...ov.sub } }), [data, ov.sub]);
   const mask = md?.mask || data?.look?.mask; // Arbeitsstand aus dem Schritt „Layout“ (MaskStudio.useMaskDraft)
   const stage = useRef(null);
@@ -443,10 +445,9 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
       }
     }
     if (vw && mask) {
-      const zoomed = piece?.zooms?.some(([a, b]) => time >= a && time < b);
+      const z = zoomAt(piece, time, data.zoom?.staerke), zoomed = z > 1;
       const areas = data.zoom?.areas || []; // Facecam-Felder; leer = ganzes Bild
       if (zoomed && !areas.length) {
-        const z = 1 + (data.zoom?.staerke || 8) / 100;
         ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2);
       }
       const bg = mask.background || {};
@@ -469,7 +470,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
         }
       }
       if (zoomed) for (const a of areas) { // wie render._zoom_filter: Feld vergrößert an dieselbe Stelle zurücklegen
-        const z = 1 + (data.zoom.staerke || 8) / 100, [ax, ay, aw, ah] = a.map((n) => n * K), [px, py] = data.zoom.anchor;
+        const [ax, ay, aw, ah] = a.map((n) => n * K), [px, py] = data.zoom.anchor;
         ctx.drawImage(ctx.canvas, ax + aw * (1 - 1 / z) * px, ay + ah * (1 - 1 / z) * py, aw / z, ah / z, ax, ay, aw, ah);
       }
     }
@@ -501,7 +502,8 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
       if (!inside || !ew || (!b.bild && el.readyState < 2)) continue;
       const fade = Math.min(0.2, (b.t1 - b.t0) / 3);
       ctx.save();
-      ctx.globalAlpha = Math.min(1, (time - b.t0) / fade, (b.t1 - time) / fade);
+      // Ausgewählt und angehalten voll zeigen: am Anfang wäre es wegen der Blende sonst unsichtbar
+      ctx.globalAlpha = !s.playing && sel?.kind === "broll" && sel.id === b.id ? 1 : Math.min(1, (time - b.t0) / fade, (b.t1 - time) / fade);
       const [dx, dy, dw, dh] = [b.box[0] * W, b.box[1] * H, b.box[2] * W, b.box[3] * H];
       if (b.fit === "contain") {
         const k = Math.min(dw / ew, dh / eh);
@@ -526,7 +528,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
       ctx.fillRect(0, H - 14 * K, W * Math.min(1, time / Math.max(total, 0.01)), 14 * K);
     }
     // Einblendungen aus dem KI-Feinschnitt: fertige Bilder, Animation nach derselben Kurve wie im Render (cadence/einblendung.py)
-    for (const x of view.texts || []) if (time >= x.t0 && time < x.t1) drawOverlay(ctx, x, time, data.plopp, imgs);
+    for (const x of view.texts || []) if (time >= x.t0 && time < x.t1) drawOverlay(ctx, ov.txt?.id === x.id ? { ...x, y: x.y + ov.txt.dy * 1920 } : x, time, data.plopp, imgs);
     // Caption: fertiges Bild vom Backend (cadence/caption.py), dasselbe wie im Render
     const cap = view.caption;
     if (cap && imgs[cap.src] && time >= cap.from && time < cap.until) {
@@ -556,7 +558,7 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
     if (c && now >= c.from && now < c.until && Math.abs(x * 1080 - 540) < c.w / 2 && y * 1920 > c.y && y * 1920 < c.y + c.h) return { kind: "caption" };
     const n = (view?.texts || []).find((o) => now >= o.t0 && now < o.t1 && x * 1080 > o.x && x * 1080 < o.x + o.w && y * 1920 > o.y && y * 1920 < o.y + o.h);
     if (n) return { kind: "text", id: n.id };
-    const b = [...(view?.broll || [])].reverse().find(({ t0, t1, box }) => now >= t0 && now < t1 && x >= box[0] && x <= box[0] + box[2] && y >= box[1] && y <= box[1] + box[3]);
+    const b = [...(view?.broll || [])].reverse().find((o) => { const box = tight(o); return now >= o.t0 && now < o.t1 && x >= box[0] && x <= box[0] + box[2] && y >= box[1] && y <= box[1] + box[3]; });
     return b && b.box[2] * b.box[3] < 0.9 ? { kind: "broll", id: b.id } : null;
   };
   const click = (e) => {
@@ -583,7 +585,14 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
     commit: (c) => { setLive(null); if (c) onChange?.(c); },
     open: (b) => { if (b.t0 != null && (st.current.t < b.t0 || st.current.t >= b.t1)) seek(b.t0 + Math.min(0.25, (b.t1 - b.t0) / 2)); onOpen?.(b); },
     openCut: (c) => { if (!c) return; pause(); seek(c.rand === "ende" ? Math.max(0, total - 0.05) : c.o); setSel?.({ kind: "cut", id: cutId(c) }); },
+    show: (b) => { if (st.current.t < b.t0 || st.current.t >= b.t1) seek(b.t0 + Math.min(0.4, (b.t1 - b.t0) / 2)); },
     editLine: (l) => { if (!onEditLine) return; pause(); seek(l.t0 + 0.02); setLine(l.words); },
+    trimInfo: (side) => { // Wörter rund um den Rand, auch die außerhalb des Clips
+      pause();
+      const at = side === "start" ? clip.start : clip.end;
+      return { clip, limit, words: api.waveform(jobId, clip.id, [Math.max(0, at - 30), at + 30]).then((w) => w.words.map(([a, b, x]) => [a, b, x.replace(/^-/, "")])).catch(() => []) };
+    },
+    trim: (side, value) => { after.current = side; return onTrim(side, value); },
     sourceDuration: (id) => { const d = brollRefs.current[id]?.duration; return Number.isFinite(d) ? d : Infinity; },
   };
 
@@ -624,9 +633,22 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  useEffect(() => {
+    if (!after.current) return;
+    seek(after.current === "start" ? pieces.find((p) => p.src === "main")?.o0 || 0 : Math.max(0, total - 1.5));
+    after.current = null;
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const cut = sel?.kind === "cut" ? findCut(view?.cuts, sel.id) : null;
   const chosen = sel?.kind === "broll" ? view?.broll.find((b) => b.id === sel.id) : null;
   const lastBox = useRef(null);
+  // Rahmen einer Einblendung = das, was man sieht: Eingepasstes ist oft schmaler oder flacher als sein Feld
+  const tight = (b) => {
+    const el = brollRefs.current[b.id], ew = el?.naturalWidth || el?.videoWidth, eh = el?.naturalHeight || el?.videoHeight;
+    if (b.fit !== "contain" || !ew) return b.box;
+    const [x, y, bw, bh] = b.box, k = Math.min((bw * 1080) / ew, (bh * 1920) / eh), w = (ew * k) / 1080, h = (eh * k) / 1920;
+    return [x + (bw - w) / 2, y + (bh - h) / 2, w, h];
+  };
   const capShown = view?.caption && t >= view.caption.from && t < view.caption.until;
   const blur = (e) => { if (e.detail > 0) document.activeElement?.blur?.(); }; // sonst löst die Leertaste den Knopf noch einmal aus
   const bar = (
@@ -642,6 +664,8 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
       {busy && <Loader2 size={13} className="spin muted" />}
       <span className="push" />
       <div className="tl-group">
+        <button className="btn sm ghost" disabled={locked} onClick={() => { pause(); const at = st.current.t; onAddText?.(at); seek(Math.min(at + 0.4, total - 0.1)); }} title="Text an der Abspielposition einblenden"><Type size={14} /><span>Text</span></button>
+        <button className="btn sm ghost" disabled={locked} onClick={() => { pause(); onAddZoom?.(st.current.t); }} title="An der Abspielposition heranzoomen"><ZoomIn size={14} /><span>Zoom</span></button>
         <button className="btn sm ghost" disabled={locked} onClick={() => imageInput.current.click()} title="Bild an der Abspielposition einblenden"><ImagePlus size={14} /><span>Bild</span></button>
         <button className="btn sm ghost" disabled={locked} onClick={() => { pause(); onAddFootage?.(st.current.t); }} title="Video an der Abspielposition einblenden"><Film size={14} /><span>Footage</span></button>
         <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { if (e.target.files[0]) onAddImage?.(e.target.files[0], st.current.t); e.target.value = ""; }} />
@@ -653,9 +677,9 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
         <button className="icon-btn" disabled={!sel || locked} onClick={() => onRemove?.(sel)} title="Gewähltes Element entfernen (Entf)"><Trash2 size={15} /></button>
       </div>
       <div className="tl-group">
-        <button className="icon-btn tl-opt" onClick={() => zoomer.current?.(1 / 1.4)} title="Zeitleiste verkleinern (−)"><ZoomOut size={15} /></button>
+        <button className="icon-btn tl-opt" onClick={() => zoomer.current?.(1 / 1.4)} title="Zeitleiste verkleinern (−)"><Minus size={15} /></button>
         <button className="btn sm ghost tl-opt" onClick={() => zoomer.current?.(0)} title="Ganzen Clip zeigen">Alles</button>
-        <button className="icon-btn tl-opt" onClick={() => zoomer.current?.(1.4)} title="Zeitleiste vergrößern (+ oder Strg+Mausrad)"><ZoomIn size={15} /></button>
+        <button className="icon-btn tl-opt" onClick={() => zoomer.current?.(1.4)} title="Zeitleiste vergrößern (+ oder Strg+Mausrad)"><Plus size={15} /></button>
       </div>
     </div>
   );
@@ -670,9 +694,14 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
             e.currentTarget.title = on ? "Klicken, um den Untertitel zu ändern" : item ? "Klicken, um es zu verschieben" : "";
           }} />
         {!playing && !line && !locked && edit !== "mask" && chosen && t >= chosen.t0 && t < chosen.t1 && (
-          <Box box={chosen.box} container={stage} color={chosen.bild ? "#34d399" : "#60a5fa"} selected label={chosen.bild ? "Bild" : "Footage"} aspect={W / H} onSelect={() => { lastBox.current = null; }}
-            snap={snapper({ x: [0, 0.5, 1], y: [0, 1 / 3, 0.5, 2 / 3, 1] })} onChange={(box) => { lastBox.current = box; setLive({ kind: "broll", id: chosen.id, box }); }}
-            onEnd={() => { setLive(null); if (lastBox.current) onChange?.({ kind: "box", id: chosen.id, box: lastBox.current }); }} />
+          <Box box={tight(chosen)} container={stage} color={chosen.bild ? "#34d399" : "#60a5fa"} selected label={chosen.bild ? "Bild" : "Footage"} aspect={W / H} keep onSelect={() => { lastBox.current = null; }}
+            snap={snapper({ x: [0, 0.5, 1], y: [0, 1 / 3, 0.5, 2 / 3, 1] })}
+            onChange={(box, mode) => {
+              // Seitengriffe füllen den Rahmen (Überstehendes wird abgeschnitten), Ecken und Verschieben lassen das Bild, wie es ist
+              lastBox.current = { box, fit: mode.length === 1 ? "cover" : chosen.fit };
+              setLive({ kind: "broll", id: chosen.id, ...lastBox.current });
+            }}
+            onEnd={() => { setLive(null); if (lastBox.current) onChange?.({ kind: "box", id: chosen.id, ...lastBox.current }); }} />
         )}
         {!playing && !line && edit === "mask" && mask && [...mask.layers].sort((a, b) => b.dst[2] * b.dst[3] - a.dst[2] * a.dst[3]).map((l) => (
           <Box key={l.id} box={l.dst} container={stage} color={l.type === "image" ? "#fafafa" : cropColor(mask, l)} dashed={l.type === "image"}
@@ -696,6 +725,13 @@ export default function LivePreview({ jobId, data, sourceUrl, mediaUrl, initialT
               onEnd={(dy, k) => { const s = data.look.subtitles; onTextFrame?.("subtitles", k !== 1 ? { scale: clamp01((s.scale || 1) * k, 0.3, 3) } : { y: clamp01((s.y ?? 0.7) + dy, 0.05, 0.95) }); }} />}
           </>
         )}
+        {!playing && !line && !locked && (() => { // gewählter Text: im Bild ziehen = Höhe
+          const x = sel?.kind === "text" && view?.texts?.find((o) => o.id === sel.id && t >= o.t0 && t < o.t1);
+          if (!x) return null;
+          const y = x.y + (ov.txt?.id === x.id ? ov.txt.dy * 1920 : 0);
+          return <TextFrame label="Text" fixed container={stage} rect={{ cy: (y + x.h / 2) / 1920, w: x.w / 1080, h: x.h / 1920 }}
+            onChange={(dy) => setOv((o) => ({ ...o, txt: { id: x.id, dy } }))} onEnd={(dy) => onChange?.({ kind: "textY", id: x.id, y: clamp01(x.y / 1920 + dy, 0.02, 0.92) })} />;
+        })()}
         {line && <LineEditor words={line} all={data.words} y={look.subtitles?.y ?? 0.7} onClose={() => setLine(null)} onSave={onEditLine} />}
         {!ready && <div className="lp-wait">Video lädt …</div>}
         {!playing && ready && !line && !sel && edit !== "mask" && <span className="lp-bigplay"><Play size={26} fill="currentColor" /></span>}
@@ -747,7 +783,7 @@ const snapLines = (layers, id) => {
 };
 
 /** Rahmen um Untertitel/Caption: ziehen = Höhe, Ecken = Größe (bleibt waagerecht mittig), Klick ohne Ziehen = onClick. */
-function TextFrame({ label, rect, container, onChange, onEnd, onClick }) {
+function TextFrame({ label, rect, container, onChange, onEnd, onClick, fixed }) {
   const start = (mode) => (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -773,10 +809,10 @@ function TextFrame({ label, rect, container, onChange, onEnd, onClick }) {
     window.addEventListener("pointerup", up);
   };
   return (
-    <div className="lp-frame" title="Ziehen: verschieben · Ecke ziehen: Größe" onPointerDown={start("move")}
+    <div className="lp-frame" title={fixed ? "Ziehen: höher oder tiefer" : "Ziehen: verschieben · Ecke ziehen: Größe"} onPointerDown={start("move")}
       style={{ left: `${(0.5 - rect.w / 2) * 100}%`, top: `${(rect.cy - rect.h / 2) * 100}%`, width: `${rect.w * 100}%`, height: `${rect.h * 100}%` }}>
       <span className="lp-frame-label">{label}</span>
-      {["nw", "ne", "se", "sw"].map((m) => <span key={m} className={`mhandle ${m}`} onPointerDown={start(m)} />)}
+      {!fixed && ["nw", "ne", "se", "sw"].map((m) => <span key={m} className={`mhandle ${m}`} onPointerDown={start(m)} />)}
     </div>
   );
 }
@@ -836,6 +872,13 @@ function isBlack(image) {
   probe.clearRect(0, 0, 16, 9);
   probe.drawImage(image, 0, 0, 16, 9);
   return probe.getImageData(0, 0, 16, 9).data.every((x, i) => i % 4 === 3 || x < 10);
+}
+
+const ease = (x) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k); };
+/** Vergrößerung zum Zeitpunkt t, dieselbe Kurve wie render._zoom_filter. */
+function zoomAt(piece, t, strength) {
+  const z = piece?.zooms?.find(([a, b]) => t >= a && t < b)?.[2];
+  return z ? 1 + ((strength || 8) / 100) * ease((t - z.von) / z.rein) * ease((z.bis - t) / z.raus) : 1;
 }
 
 function drawCover(ctx, src, x, y, w, h) {

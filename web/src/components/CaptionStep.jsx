@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Sparkles } from "lucide-react";
+import { Loader2, Sparkles, Undo2 } from "lucide-react";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
-import Scope, { FrameHint } from "./Scope.jsx";
+import Scope, { Block, Toggle } from "./Panel.jsx";
 
-// Schritt „Caption & Titel“: Aufhänger-Text im Bild (ab dem ersten Frame) und Titel des Posts, beides frei änderbar,
-// dazu KI-Ideen. Text gehört zum Clip (clip.hook_text), der Look zum Video oder Clip (look.caption, cadence/caption.py).
+// Bereich „Caption“: Aufhänger-Text im Bild ab dem ersten Frame, dazu KI-Ideen (auch für den Titel unter „Posten“). Text gehört zum Clip (clip.hook_text), der Look zum Video oder Clip (look.caption, cadence/caption.py).
 
 const MAX = 160;
 
@@ -53,15 +52,52 @@ export default function CaptionStep({ job, clip, pv, save, saveLook, reload, sco
   const own = pv.scopes?.caption || [];
   const set = (patch) => saveLook(scope, "caption", patch);
   const [text, editText, flushText] = useAutosave(clip.hook_text || "", (v) => save({ hook_text: v }));
-  const [title, editTitle, flushTitle] = useAutosave(clip.title || "", (v) => (v.trim() ? save({ title: v.trim() }) : undefined));
-  const [busy, setBusy] = useState(false);
-  const ideas = clip.text_ideen;
   const words = parseWords(text);
 
+  return (
+    <>
+      <Block>
+        <Toggle label="Caption anzeigen" checked={cfg.on} onChange={(on) => set({ on })} />
+        {cfg.on && <>
+          <textarea rows={3} maxLength={MAX} value={text} aria-label="Caption" placeholder="z. B. Wer digital kauft, hat nichts verstanden" onChange={(e) => editText(e.target.value)} onBlur={flushText} />
+          {cfg.style === "farbig" && words.length > 0 && (
+            <div className="cap-words" title="Anklicken färbt ein Wort ein">
+              {words.map((w, i) => (
+                <button key={i} className={`cap-word ${w.on ? "on" : ""}`} aria-pressed={w.on} onClick={() => editText(toggleWord(words, i), true)}>{w.t}</button>
+              ))}
+            </div>
+          )}
+          <Ideas job={job} clip={clip} kind="captions" current={text} before={flushText} reload={reload} onPick={(v) => editText(v, true)} />
+        </>}
+      </Block>
+      {cfg.on && <Block title="Aussehen" action={<Scope scope={scope} setScope={setScope} own={own.length > 0}
+        onReset={() => saveLook("clip", "caption", Object.fromEntries(own.map((k) => [k, null])), "Wieder wie die anderen Clips")} />}>
+        <div className="cap-styles">
+          <button className={`cap-style ${cfg.style === "farbig" ? "on" : ""}`} aria-label="Farbige Wörter" onClick={() => set({ style: "farbig" })}>
+            <span className="cap-demo color">Farbige <b style={{ color: cfg.color1 }}>Wörter</b></span>
+          </button>
+          <button className={`cap-style ${cfg.style === "kasten" ? "on" : ""}`} aria-label="Weißer Kasten" onClick={() => set({ style: "kasten" })}>
+            <span className="cap-demo box"><i>Weißer Kasten</i></span>
+          </button>
+        </div>
+        {cfg.style === "farbig" && <div className="look-grid">
+          {[["color1", "Farbe 1"], ["color2", "Farbe 2"]].map(([k, l]) => <ColorField key={k} label={l} value={cfg[k]} onSave={(v) => set({ [k]: v })} />)}
+        </div>}
+        <button className="btn sm ghost self-start" onClick={() => set({ y: null, scale: null, size: null })} title="Im Bild ziehst du die Caption an ihrem Rahmen, die Ecken ändern die Größe"><Undo2 size={13} />Größe und Position zurücksetzen</button>
+        {pv.caption?.ueber_untertiteln && <p className="small warn-text">Die Caption liegt über den Untertiteln. Zieh sie im Bild höher.</p>}
+      </Block>}
+    </>
+  );
+}
+
+/** Vorschläge der KI für Caption oder Titel (eine Anfrage liefert beides). */
+export function Ideas({ job, clip, kind, current, before, reload, onPick }) {
+  const [busy, setBusy] = useState(false);
+  const list = clip.text_ideen?.[kind] || [];
   const suggest = async () => {
     setBusy(true);
     try {
-      await Promise.all([flushText(), flushTitle()]);
+      await before?.();
       await api.suggestTexts(job.id, clip.id);
       await reload();
     } catch (e) {
@@ -70,66 +106,18 @@ export default function CaptionStep({ job, clip, pv, save, saveLook, reload, sco
       setBusy(false);
     }
   };
-
   return (
     <>
-      <label className="switch-row compact">
-        <input type="checkbox" className="switch" checked={cfg.on} onChange={(e) => set({ on: e.target.checked })} />
-        <span><strong>Caption anzeigen</strong><span className="muted small block">{scope === "clip" ? "nur für diesen Clip" : "für alle Clips dieses Videos"}</span></span>
-      </label>
-
-      <label className="field"><span>Caption <em>– steht ab dem ersten Bild im Video</em></span>
-        <textarea rows={3} maxLength={MAX} value={text} placeholder="z. B. Wer digital kauft, hat nichts verstanden" onChange={(e) => editText(e.target.value)} onBlur={flushText} />
-      </label>
-      {cfg.style === "farbig" && words.length > 0 && (
-        <div className="field"><span>Farbige Wörter <em>– anklicken</em></span>
-          <div className="cap-words">
-            {words.map((w, i) => (
-              <button key={i} className={`cap-word ${w.on ? "on" : ""}`} aria-pressed={w.on} onClick={() => editText(toggleWord(words, i), true)}>{w.t}</button>
-            ))}
-          </div>
-        </div>
-      )}
-      <label className="field"><span>Titel <em>– für YouTube und TikTok, nicht im Bild</em></span>
-        <input className="title-field" maxLength={100} value={title} onChange={(e) => editTitle(e.target.value)} onBlur={flushTitle} />
-      </label>
-
-      <button className="btn self-start" disabled={busy} onClick={suggest}>
-        {busy ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}{busy ? "KI schreibt …" : ideas ? "Neue Ideen holen" : "KI-Ideen für Caption und Titel"}
+      {list.length > 0 && <div className="cap-ideas">
+        {list.map((t, i) => (
+          <button key={i} className={`cap-idea ${t === current ? "on" : ""}`} onClick={() => onPick(t)}>
+            {parseWords(t).map((w, j) => <span key={j}>{j > 0 && " "}{w.on ? <b>{w.t}</b> : w.t}</span>)}
+          </button>
+        ))}
+      </div>}
+      <button className="btn sm self-start" disabled={busy} onClick={suggest}>
+        {busy ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}{busy ? "KI schreibt …" : list.length ? "Andere Ideen" : "Ideen von der KI"}
       </button>
-      {ideas && (
-        <>
-          <IdeaList label="Caption-Ideen" items={ideas.captions} current={text} onPick={(v) => editText(v, true)} />
-          <IdeaList label="Titel-Ideen" items={ideas.titel} current={title} onPick={(v) => editTitle(v, true)} />
-        </>
-      )}
-
-      <div className="look-box">
-        <strong className="small">Look der Caption</strong>
-        <Scope scope={scope} setScope={setScope} own={own.length > 0}
-          onReset={() => saveLook("clip", "caption", Object.fromEntries(own.map((k) => [k, null])), "Wieder wie das Video")} />
-        <div className="cap-styles">
-          <button className={`cap-style ${cfg.style === "farbig" ? "on" : ""}`} onClick={() => set({ style: "farbig" })}>
-            <span className="cap-demo color">Farbige <b style={{ color: cfg.color1 }}>Wörter</b></span><span className="muted small">Fett mit Farbwörtern</span>
-          </button>
-          <button className={`cap-style ${cfg.style === "kasten" ? "on" : ""}`} onClick={() => set({ style: "kasten" })}>
-            <span className="cap-demo box"><i>Weißer Kasten 😭</i></span><span className="muted small">TikTok-Look</span>
-          </button>
-        </div>
-        <FrameHint onReset={() => set({ y: null, scale: null, size: null })} />
-        <div className="look-grid">
-          {cfg.style === "farbig" && [["color1", "Farbe 1"], ["color2", "Farbe 2"]].map(([k, l]) => (
-            <ColorField key={k} label={l} value={cfg[k]} onSave={(v) => set({ [k]: v })} />
-          ))}
-        </div>
-        <div className="field"><span>Dauer <em>{cfg.seconds ? `${String(cfg.seconds).replace(".", ",")} s` : cfg.start ? "bis zum Ende" : "ganzer Clip"}{cfg.start ? `, ab ${String(cfg.start).replace(".", ",")} s` : ""} – oder unten in der Zeitleiste ziehen</em></span>
-          <div className="segmented wide">
-            {[[0, cfg.start ? "Bis zum Ende" : "Ganzer Clip"], [3, "3 s"], [5, "5 s"], [10, "10 s"]].map(([v, l]) => (
-              <button key={v} className={cfg.seconds === v ? "active" : ""} onClick={() => set({ seconds: v })}>{l}</button>
-            ))}
-          </div></div>
-        {pv.caption?.ueber_untertiteln && <p className="small warn-text">Die Caption liegt über den Untertiteln. Verschiebe sie oder wähle eine kleinere Größe.</p>}
-      </div>
     </>
   );
 }
@@ -138,19 +126,4 @@ export default function CaptionStep({ job, clip, pv, save, saveLook, reload, sco
 function ColorField({ label, value, onSave }) {
   const [v, edit] = useAutosave(value, onSave);
   return <label className="field"><span>{label}</span><input type="color" value={v} onChange={(e) => edit(e.target.value)} /></label>;
-}
-
-function IdeaList({ label, items, current, onPick }) {
-  if (!items?.length) return null;
-  return (
-    <div className="field"><span>{label} <em>– anklicken übernimmt</em></span>
-      <div className="cap-ideas">
-        {items.map((t, i) => (
-          <button key={i} className={`cap-idea ${t === current ? "on" : ""}`} onClick={() => onPick(t)}>
-            {parseWords(t).map((w, j) => <span key={j}>{j > 0 && " "}{w.on ? <b>{w.t}</b> : w.t}</span>)}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
 }

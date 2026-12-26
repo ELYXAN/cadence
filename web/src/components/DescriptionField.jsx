@@ -9,7 +9,7 @@ export const postDescription = (clip, settings) => {
   return clip.description_own || !std ? clip.description || "" : std;
 };
 
-/** Beschreibung im Schritt „Posten“: ein Text für alle Videos (Einstellungen) oder ein eigener für diesen Clip. */
+/** Beschreibung im Bereich „Posten“: ein Text für alle Videos (Einstellungen) oder ein eigener für diesen Clip. */
 export default function DescriptionField({ clip, f }) {
   const [std, setStd] = useState(null); // gespeicherter Standard, null = lädt noch
   const [text, setText] = useState(""); // Textfeld „Alle Videos“
@@ -49,23 +49,23 @@ export default function DescriptionField({ clip, f }) {
     <div className="field">
       <div className="row-between">
         <span>Beschreibung</span>
-        <div className="segmented">
+        <div className="segmented small">
           <button className={all ? "active" : ""} disabled={std === null} onClick={toAll}>Alle Videos</button>
           <button className={!all ? "active" : ""} disabled={std === null} onClick={toClip}>Nur dieser Clip</button>
         </div>
       </div>
       {all ? (
-        <textarea aria-label="Beschreibung für alle Videos" rows={7} value={text} placeholder={"Mehr von mir:\nYouTube: …\nTwitch: …"}
+        <textarea aria-label="Beschreibung für alle Videos" rows={6} value={text} placeholder={"Mehr von mir:\nYouTube: …\nTwitch: …"}
           onChange={(e) => setText(e.target.value)} onBlur={() => text !== std && run(() => saveStd(text))} />
       ) : (
         <textarea aria-label="Beschreibung dieses Clips" rows={5} value={f.draft.description} onChange={(e) => f.edit("description", e.target.value)}
           onBlur={() => f.draft.description !== (clip.description || "") && run(() => f.save({ description: f.draft.description, description_own: true }))} />
       )}
       {all ? (
-        <p className="muted small">Gilt für alle Shorts, auch künftige. Clips mit eigener Beschreibung behalten ihre. {!text.trim() && "Solange das Feld leer ist, nutzt jeder Clip seinen eigenen Text."}</p>
+        !text.trim() && <p className="muted small">Leer: Jeder Clip nutzt seinen eigenen Text.</p>
       ) : (
-        <button className="btn sm self-start" disabled={std === null || !f.draft.description.trim()} onMouseDown={(e) => e.preventDefault()} onClick={apply}>
-          <CopyCheck size={14} />Auf alle Videos anwenden</button>
+        <button className="btn sm ghost self-start" disabled={std === null || !f.draft.description.trim()} onMouseDown={(e) => e.preventDefault()} onClick={apply}>
+          <CopyCheck size={14} />Für alle Videos verwenden</button>
       )}
     </div>
   );

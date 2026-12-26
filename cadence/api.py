@@ -4,6 +4,7 @@ Start:  .venv\\Scripts\\python -m cadence web
 """
 from __future__ import annotations
 
+import time
 import json
 import os
 import shutil
@@ -168,6 +169,7 @@ class JobIn(BaseModel):
     style_id: str | None = None                 # Stilprofil: ID, "standard" (Voreinstellung) oder "keiner"
     shorts_opts: dict | None = None             # teaser, jumpcuts, progress_bar (leer = Einstellungen)
     mask_id: str | None = None                  # eigene Maske (nur mit layout "mask")
+    automatik: bool = False                     # Auto-Modus: Clips danach selbst schneiden und rendern
 
 
 class RenderIn(BaseModel):
@@ -248,6 +250,16 @@ def render(job_id: str, body: RenderIn):
         raise _err(exc)
 
 
+@app.post("/api/jobs/{job_id}/auto")
+def automate(job_id: str, body: RenderIn):
+    """Auto-Modus für vorhandene Clips: schneiden, Texte und Zooms setzen, rendern. Veröffentlicht nichts."""
+    try:
+        jobs().automate(job_id, body.clip_ids)
+        return {"ok": True}
+    except JobError as exc:
+        raise _err(exc)
+
+
 @app.post("/api/jobs/{job_id}/clips/{clip_id}/broll/suggest")
 def suggest_broll(job_id: str, clip_id: int):
     try:
@@ -319,6 +331,24 @@ async def upload_broll_image(request: Request):
         raise HTTPException(400, str(exc))
 
 
+class BrollImageIn(BaseModel):
+    path: str
+
+
+@app.post("/api/broll/bild/rand")
+def trim_broll_image(body: BrollImageIn):
+    """Einfarbigen Rand eines hochgeladenen Bildes abschneiden → neue Datei {path, w, h}."""
+    from . import broll
+    folder = (broll.DATA_DIR / "uploads" / "bilder").resolve()
+    file = Path(body.path).resolve()
+    if file.parent != folder or not broll.is_image(str(file)) or not file.is_file():
+        raise HTTPException(404, "Bild nicht gefunden")
+    out = broll.trim_image(str(file))
+    if not out:
+        raise HTTPException(400, "Kein einfarbiger Rand gefunden.")
+    return out
+
+
 @app.post("/api/jobs/{job_id}/clips/{clip_id}/corrections/check")
 def check_clip_corrections(job_id: str, clip_id: int):
     try:
@@ -381,7 +411,7 @@ def job_file(job_id: str, path: str, download: bool = False):
 
 @app.get("/api/jobs/{job_id}/thumb")
 def job_thumb(job_id: str, clip: int | None = None):
-    """Vorschaubild: vom Originalvideo (Job) oder von einem gerenderten Clip. Wird zwischengespeichert."""
+    """Vorschaubild: vom Originalvideo (Job) oder von einem Clip. Wird zwischengespeichert."""
     import subprocess
 
     try:
@@ -391,12 +421,22 @@ def job_thumb(job_id: str, clip: int | None = None):
         raise _err(exc)
     if clip is not None:
         c = next((c for c in meta["clips"] if c["id"] == clip), None)
-        if not c or not c.get("datei") or not (d / c["datei"]).exists():
-            raise HTTPException(404, "Clip noch nicht gerendert")
-        src, at, width = d / c["datei"], min(2.0, (c["end"] - c["start"]) / 3), 360
-        target = d / "clips" / f"thumb_{clip}.jpg"
+        if not c:
+            raise HTTPException(404, "Clip nicht gefunden")
+        if c.get("datei") and (d / c["datei"]).exists():
+            src, at, width, mask = d / c["datei"], min(2.0, (c["end"] - c["start"]) / 3), 360, None
+            target = d / "clips" / f"thumb_{clip}.jpg"
+        else:  # noch nicht gerendert: Bild aus dem Original
+            import hashlib
+            from . import look
+            src, at, width = Path(meta["video"]), c["start"] + min(2.0, (c["end"] - c["start"]) / 3), 1280
+            mask = look.effective(d, meta, c)["mask"]
+            stamp = hashlib.md5(repr((round(c["start"]), mask and mask.get("layers"))).encode()).hexdigest()[:8]
+            target = d / "clips" / f"thumb_{clip}_o{stamp}.jpg"
+            if not src.exists():
+                raise HTTPException(404, "Quellvideo nicht gefunden")
     else:
-        src, width, target = Path(meta["video"]), 640, d / "thumb.jpg"
+        src, width, target, mask = Path(meta["video"]), 640, d / "thumb.jpg", None
         if not src.exists():
             raise HTTPException(404, "Quellvideo nicht gefunden")
         try:
@@ -408,9 +448,15 @@ def job_thumb(job_id: str, clip: int | None = None):
         at = dur * 0.2
     if not target.exists() or target.stat().st_mtime < src.stat().st_mtime:
         target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(f"{target.stem}_{time.time_ns()}.jpg")  # erst fertig, dann sichtbar: mehrere Anfragen kommen gleichzeitig
         subprocess.run([config.ffmpeg_bin(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
                         "-ss", f"{at:.2f}", "-i", str(src), "-frames:v", "1", "-vf", f"scale={width}:-2",
-                        "-q:v", "4", str(target)], stdin=subprocess.DEVNULL, timeout=60)
+                        "-q:v", "4", str(tmp)], stdin=subprocess.DEVNULL, timeout=60)
+        if tmp.exists():
+            if mask:
+                from . import masks
+                masks.still(tmp, mask)
+            tmp.replace(target)
     if not target.exists():
         raise HTTPException(500, "Vorschaubild konnte nicht erstellt werden")
     return FileResponse(target, headers={"Cache-Control": "max-age=300"})
@@ -649,7 +695,7 @@ def create_mask(body: MaskIn):
 def mask_source_info(path: str):
     from . import masks
     try:
-        return masks.source_info(path)
+        return {**masks.source_info(path), "size": Path(path).stat().st_size}
     except (masks.MaskError, Exception) as exc:
         raise _mask_err(exc)
 

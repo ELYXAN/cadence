@@ -28,6 +28,7 @@ RUN = str(time.time_ns())   # neuer Wert nach jedem Neustart, damit die Oberflä
 _BAD = re.compile(r"^\s*(fehler\b|error\b|critical\b|traceback|exception in|[\w.]*(error|exception)\b\s*:)", re.I)
 _WARN = re.compile(r"warn|übersprungen|nicht möglich|nicht nutzbar|teilweise fehlgeschlagen|teilweise ausgefallen", re.I)
 _SOURCE = re.compile(r"^\[([^\]\n]{1,120})\] ")
+_BAR = re.compile(r"\s*\|[\s█▏▎▍▌▋▊▉#]*\|\s*")   # gezeichnete Fortschrittsbalken, im Log reicht die Prozentzahl
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -232,10 +233,12 @@ class _Tee:
         self._buf += text
         if "\n" in self._buf:
             done, self._buf = self._buf.rsplit("\n", 1)
-            self._emit("\n".join(line.rsplit("\r", 1)[-1] for line in done.split("\n")))
+            self._emit("\n".join(_BAR.sub(" ", line.rsplit("\r", 1)[-1]) if "\r" in line else line for line in done.split("\n")))
         elif "\r" in self._buf:   # Fortschrittsbalken (Modell-Download): höchstens alle 3 s eine Zeile
             parts = [p for p in self._buf.split("\r") if p.strip()]
             self._buf = "\r" + parts[-1] if parts else ""
+            if parts:
+                parts[-1] = _BAR.sub(" ", parts[-1])
             if parts and time.monotonic() - self._last > 3:
                 self._last = time.monotonic()
                 add(parts[-1], "info")

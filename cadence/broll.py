@@ -60,6 +60,39 @@ def save_image(name: str, data: bytes) -> Path:
     return out
 
 
+def trim_image(file: str) -> dict | None:
+    """Einfarbigen oder durchsichtigen Rand abschneiden (z. B. Fensterrest am Screenshot). Das Original bleibt liegen.
+
+    Eine Randzeile zählt, wenn praktisch alle Pixel die Farbe der äußersten Zeile haben. None = kein Rand gefunden."""
+    from PIL import Image
+
+    with Image.open(file) as src:
+        im = src.convert("RGBA" if src.mode in ("RGBA", "LA", "PA") or "transparency" in src.info else "RGB")
+    a = np.asarray(im).astype(int)
+    if a.shape[2] == 4:
+        a = np.where(a[..., 3:] < 16, 0, a)  # Farbe unter Durchsichtigem ist egal
+
+    def rim(lines) -> int:
+        """Breite des Rands ab Zeile 0, samt zwei Pixeln weichem Übergang."""
+        same = (abs(lines - np.median(lines[0], axis=0)).max(axis=2) <= 14).mean(axis=1) >= 0.98
+        n = len(same) if same.all() else int(same.argmin())
+        return n + 2 if n >= 3 else 0  # ein, zwei Pixel gehören meist zum Bild
+
+    x0, y0, x1, y1 = 0, 0, a.shape[1], a.shape[0]
+    for _ in range(3):  # nach dem Kürzen einer Seite kann eine andere einfarbig werden
+        for side in range(4):
+            part = a[y0:y1, x0:x1]
+            n = rim((part.swapaxes(0, 1), part.swapaxes(0, 1)[::-1], part, part[::-1])[side])
+            x0, x1, y0, y1 = x0 + n * (side == 0), x1 - n * (side == 1), y0 + n * (side == 2), y1 - n * (side == 3)
+            if x1 - x0 < 16 or y1 - y0 < 16:
+                return None  # (fast) einfarbiges Bild
+    if (x0, y0, x1, y1) == (0, 0, a.shape[1], a.shape[0]):
+        return None
+    out = Path(file).with_name(f"{Path(file).stem[:60]}_{uuid.uuid4().hex[:6]}{'.png' if im.mode == 'RGBA' else '.jpg'}")
+    im.crop((x0, y0, x1, y1)).save(out, **({} if im.mode == "RGBA" else {"quality": 95}))
+    return {"path": str(out), "w": x1 - x0, "h": y1 - y0}
+
+
 def _box(v) -> list[float]:
     try:
         x, y, w, h = (float(a) for a in v)
@@ -144,6 +177,25 @@ def timeline(items, pmap, total: float, log=print) -> list[dict]:
     return lanes(out)
 
 
+def _contain(file: str, bw: int, bh: int) -> str:
+    """Einpassen. Passt das Material bis auf Rundungsreste ins Feld, füllt es das Feld ganz (kein Spalt am Bildrand)."""
+    from .reframe import _even
+    try:
+        if is_image(file):
+            from PIL import Image
+            with Image.open(file) as im:
+                w, h = im.size
+        else:
+            from . import masks
+            info = masks.source_info(file)
+            w, h = info["w"], info["h"]
+        k = min(bw / w, bh / h)
+        tw, th = (full if abs(size * k - full) <= 6 else max(2, _even(size * k + 1)) for size, full in ((w, bw), (h, bh)))
+        return f"scale={tw}:{th}"
+    except Exception:  # Größe nicht lesbar: ffmpeg passt selbst ein
+        return f"scale={bw}:{bh}:force_original_aspect_ratio=decrease:force_divisible_by=2"
+
+
 def video_chain(entries: list[dict], src: str, out: str, first_input: int, fps: int) -> tuple[str, list[str]]:
     """Filter + Eingänge für die Endmontage: "[src]…[out];" und ["-ss", …, "-i", datei, …]."""
     if not entries:
@@ -155,10 +207,12 @@ def video_chain(entries: list[dict], src: str, out: str, first_input: int, fps: 
         d = e["t1"] - e["t0"]
         inputs += (["-loop", "1", "-framerate", str(fps), "-t", f"{d + 0.1:.3f}", "-i", e["file"]] if is_image(e["file"])
                    else ["-ss", f"{e['src_start']:.3f}", "-t", f"{d + 0.1:.3f}", "-i", e["file"]])
-        bx, by = _even(e["box"][0] * OUT_W), _even(e["box"][1] * OUT_H)
-        bw, bh = max(2, _even(e["box"][2] * OUT_W)), max(2, _even(e["box"][3] * OUT_H))
+        # Kanten statt Breite/Höhe runden: Was am Bildrand liegt, bleibt genau am Rand
+        x, y, w, h = e["box"]
+        bx, by = _even(x * OUT_W + 1), _even(y * OUT_H + 1)
+        bw, bh = max(2, _even((x + w) * OUT_W + 1) - bx), max(2, _even((y + h) * OUT_H + 1) - by)
         fit = (f"scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh}" if e["fit"] == "cover"
-               else f"scale={bw}:{bh}:force_original_aspect_ratio=decrease:force_divisible_by=2")
+               else _contain(e["file"], bw, bh))
         fd = min(FADE, d / 3)
         parts.append(f"[{first_input + k}:v]{fit},setsar=1,fps={fps},format=yuva420p,"
                      f"fade=t=in:st=0:d={fd:.2f}:alpha=1,fade=t=out:st={d - fd:.3f}:d={fd:.2f}:alpha=1,"

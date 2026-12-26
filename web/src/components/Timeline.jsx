@@ -1,11 +1,12 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AtSign, Clapperboard, Film, Image as ImageIcon, MessageSquareText, Scissors, Subtitles, Type } from "lucide-react";
-import { cutId, dragTimes, findCut, freeLane } from "../timeline.js";
+import { AtSign, Clapperboard, Film, Image as ImageIcon, MessageSquareText, Scissors, Subtitles, Type, ZoomIn } from "lucide-react";
+import { cutId, dragTimes, findCut, freeLane, trimEdge } from "../timeline.js";
 import { mediaUrl } from "../api.js";
 import { frameUrl } from "./Masks.jsx";
 
-// Zeitleiste im Clip-Studio: je eine Spur für Caption, Texte (KI-Feinschnitt), Socials, Untertitel, Bild & Footage (beliebig viele Ebenen) und
-// das Video. Oben in der Liste = oben im Bild. Blöcke ziehen = verschieben, Ränder = Länge, Footage hoch/runter = Ebene.
+// Zeitleiste im Clip-Studio: je eine Spur für Caption, Texte, Zooms, Socials, Untertitel, Bild & Footage (beliebig viele Ebenen) und das Video.
+// Leere Spuren bleiben weg. An den Enden der Video-Spur zieht man den Clip kürzer oder länger (Ausschnitt aus dem Original).
+// Oben in der Liste = oben im Bild. Blöcke ziehen = verschieben, Ränder = Länge, Footage hoch/runter = Ebene.
 // Während des Ziehens meldet sie laufende Änderungen (cb.live), gespeichert wird beim Loslassen (cb.commit).
 
 const GUT = 124;    // Breite der Beschriftungen links
@@ -24,9 +25,11 @@ function Timeline({ data, dur, lines, sel, locked, cb, head, zoomer }) {
   const [vw, setVw] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [drag, setDrag] = useState(null); // {id, guide, t0, t1, pps}
+  const [trim, setTrim] = useState(null); // Clip-Rand wird gezogen: {side, d, text, pps}; bleibt stehen, bis die neuen Daten da sind
+  useEffect(() => setTrim(null), [data.pieces]);
   const total = data.total;
   const fitPps = Math.max(1, (vw - GUT - 22) / Math.max(dur, 1));
-  const pps = drag?.pps || Math.min(Math.max(MAX_PPS, fitPps), fitPps * zoom); // beim Ziehen bleibt der Maßstab fest
+  const pps = drag?.pps || trim?.pps || Math.min(Math.max(MAX_PPS, fitPps), fitPps * zoom); // beim Ziehen bleibt der Maßstab fest
   const live = useRef({});
   live.current = { pps, fitPps, zoom, data, dur, total };
 
@@ -79,13 +82,13 @@ function Timeline({ data, dur, lines, sel, locked, cb, head, zoomer }) {
   const timeAt = (clientX) => clamp((clientX - body.current.getBoundingClientRect().left - GUT) / live.current.pps, 0, live.current.dur);
 
   /** Maus verfolgen; am Rand rollt die Ansicht weiter. Esc bricht ab. */
-  const track = (e, { onMove, onEnd }) => {
+  const track = (e, { onMove, onEnd, still = false }) => {
     e.preventDefault();
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); // Textfelder speichern beim Verlassen, Tasten gehen wieder
     let last = e, raf;
     const tick = () => {
       const b = box.current;
-      if (!b) return;
+      if (!b || still) return;
       const r = b.getBoundingClientRect();
       const over = last.clientX > r.right - EDGE ? last.clientX - (r.right - EDGE) : last.clientX < r.left + GUT + 12 ? last.clientX - (r.left + GUT + 12) : 0;
       if (over && b.scrollWidth > b.clientWidth + 1) {
@@ -154,8 +157,46 @@ function Timeline({ data, dur, lines, sel, locked, cb, head, zoomer }) {
       setDrag(null);
       const same = change && change.t0 === b.t0 && change.t1 === b.t1 && (change.spur ?? 0) === (b.spur ?? 0) && change.mode === b.mode;
       cb.current.commit(ok && change && !same ? change : null);
+      if (ok && !change) cb.current.show(b);
     } });
   };
+
+  /** Clip-Anfang oder -Ende ziehen. Nach außen kommt mehr aus dem Original dazu; einrasten auf Wortgrenzen, Alt schaltet das ab. Klick: Schnitt-Lupe. */
+  const trimDown = (cut) => (e) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    if (locked) return;
+    const side = cut.rand === "start" ? "start" : "end", scale = live.current.pps, sx = e.clientX, P = data.pieces;
+    const { clip, limit, words: load } = cb.current.trimInfo(side);
+    let words = [], d = null, value = null, last = e;
+    const show = (ev) => {
+      last = ev;
+      const dx = (ev.clientX - sx) / scale;
+      if (d === null && Math.abs(dx * scale) < 4) return;
+      d = side === "start" ? -dx : dx;
+      value = trimEdge(side, d, clip, P, total, limit);
+      if (!ev.altKey) {
+        const near = words.map(([a, b]) => (side === "start" ? Math.max(0, a - 0.06) : b + 0.1)).filter((x) => Math.abs(x - value) < Math.max(0.12, 9 / scale)).sort((a, b) => Math.abs(a - value) - Math.abs(b - value))[0];
+        if (near != null && (side === "start" ? near <= clip.end - 3 : near >= clip.start + 3 && near <= limit)) value = Math.round(near * 100) / 100;
+      }
+      const longer = side === "start" ? clip.start - value : value - clip.end; // im Original gemessen
+      if (longer > 0) d = longer; else if (d > 0) d = 0;
+      const heard = words.filter(([a, b]) => (longer > 0 ? (side === "start" ? a >= value - 0.02 && b <= clip.start + 0.2 : a >= clip.end - 0.2 && b <= value + 0.02) : false)).map((w) => w[2]).join(" ");
+      const edge = side === "start" ? words.filter(([a]) => a >= value - 0.02).slice(0, 4) : words.filter(([, b]) => b <= value + 0.02).slice(-4);
+      setTrim({ side, d, longer, text: heard, edge: edge.map((w) => w[2]).join(" "), pps: scale, len: value - clip.start });
+      if (longer <= 0) cb.current.scrub(side === "start" ? (cut.o - d) : Math.max(0, total + d - 0.05), "move");
+    };
+    load.then((w) => { words = w; if (d !== null) show(last); });
+    cb.current.scrub(lastT.current, "start");
+    track(e, { still: true, onMove: show, onEnd: (ok) => {
+      cb.current.scrub(null, "end");
+      if (d === null) { if (ok) cb.current.openCut(cut); return; }
+      const before = side === "start" ? clip.start : clip.end;
+      if (!ok || value === before) return setTrim(null);
+      cb.current.trim(side, value).then((good) => { if (!good) setTrim(null); });
+    } });
+  };
+  useLayoutEffect(() => { if (trim?.side === "end" && trim.longer > 0) box.current.scrollLeft = box.current.scrollWidth; }, [trim]);
 
   const ticks = useMemo(() => {
     const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find((s) => s * pps >= 58) || 600;
@@ -190,23 +231,23 @@ function Timeline({ data, dur, lines, sel, locked, cb, head, zoomer }) {
   const lanesN = Math.max(-1, ...broll.map((b) => b.spur)) + 1;
   const jumps = pieces.length - 1 - (pieces[0]?.src === "teaser" ? 1 : 0);
   return (
-    <div className={`tl ${drag ? "is-dragging" : ""}`} ref={box}>
-      <div className="tl-body" ref={body} style={{ width: GUT + dur * pps + 20 }} onPointerDown={scrub}>
+    <div className={`tl ${drag ? "is-dragging" : ""} ${trim ? "is-trimming" : ""} ${trim?.side === "start" && trim.longer > 0 ? "grow-l" : ""}`} ref={box} style={{ "--grow": `${trim?.longer > 0 ? trim.d * pps : 0}px` }}>
+      <div className="tl-body" ref={body} style={{ width: GUT + dur * pps + 20 + (trim?.side === "end" && trim.longer > 0 ? trim.d * pps : 0) }} onPointerDown={scrub}>
         <div className="tl-ruler">
           <div className="tl-label" />
           {ticks.list.filter((x) => (dur - x) * pps > 14).map((x) => <span key={x} className="tl-tick" style={{ left: GUT + x * pps }}>{ticks.step < 1 ? clock(x) : short(x)}</span>)}
         </div>
         {row("one c-cap", Type, "Caption", caption ? block({ kind: "caption", t0: caption.from, t1: caption.until }, "cap", "Caption")
           : <button className="tl-empty" onPointerDown={(e) => e.stopPropagation()} onClick={() => cb.current.open({ kind: "caption" })}>Caption einblenden</button>)}
-        {data.texts?.length > 0 && row("one c-txt", MessageSquareText, "Einblendungen", data.texts.map((x) => block({ kind: "text", id: x.id, t0: x.t0, t1: x.t1 }, "txt", x.text.replaceAll("*", ""))))}
-        {row("one c-soc", AtSign, "Socials", socials ? block({ kind: "socials", mode: socials.mode, t0: socials.s0, t1: Math.min(socials.s1, dur) }, "soc", socials.mode === "outro" ? "Abspann" : "Socials")
-          : <button className="tl-empty" onPointerDown={(e) => e.stopPropagation()} onClick={() => cb.current.open({ kind: "socials" })}>{data.look?.opts?.socials ? <span className="warn-text">Kanalnamen fehlen, hier eintragen</span> : "Socials einblenden"}</button>)}
+        {data.texts?.length > 0 && row("one c-txt", MessageSquareText, "Texte", data.texts.map((x) => block({ kind: "text", id: x.id, t0: x.t0, t1: x.t1 }, "txt", x.text.replaceAll("*", ""))))}
+        {data.zooms?.length > 0 && row("one c-zoom", ZoomIn, "Zooms", data.zooms.map((x) => block({ kind: "zoom", id: x.id, t0: x.t0, t1: x.t1 }, "zoom", x.langsam ? "Langsamer Zoom" : "Zoom")))}
+        {(socials || data.look?.opts?.socials) && row("one c-soc", AtSign, "Socials", socials ? block({ kind: "socials", mode: socials.mode, t0: socials.s0, t1: Math.min(socials.s1, dur) }, "soc", socials.mode === "outro" ? "Abspann" : "Socials")
+          : <button className="tl-empty" onPointerDown={(e) => e.stopPropagation()} onClick={() => cb.current.open({ kind: "socials" })}><span className="warn-text">Kanalnamen fehlen, hier eintragen</span></button>)}
         {row("subs c-sub", Subtitles, "Untertitel", <Subs lines={lines} pps={pps} cb={cb} />)}
-        {Array.from({ length: lanesN + 1 }, (_, i) => lanesN - i).map((n) => (
+        {lanesN > 0 && Array.from({ length: lanesN + 1 }, (_, i) => lanesN - i).map((n) => (
           <div key={`f${n}`} className={`tl-row foot c-foot ${n === lanesN ? "free" : ""}`} style={{ height: LANE }}>
-            <div className="tl-label">{n === lanesN && lanesN > 0 ? <span className="muted">+ Ebene</span> : n === 0 ? <><Film size={13} /><span>Bild & Footage</span></> : <span className="muted">Ebene {n + 1}</span>}</div>
+            <div className="tl-label">{n === lanesN ? <span className="muted">+ Ebene</span> : n === 0 ? <><Film size={13} /><span>Bild & Footage</span></> : <span className="muted">Ebene {n + 1}</span>}</div>
             <div className="tl-lane" style={{ width: dur * pps }}>
-              {lanesN === 0 && <span className="tl-empty static">Bild hierher ziehen oder oben „Bild“ bzw. „Footage“ wählen</span>}
               {broll.filter((b) => b.spur === n).map((b) => block({ ...b, kind: "broll" }, b.bild ? "img" : "vid", nameOf(b),
                 <span className="tl-thumb" style={{ backgroundImage: `url("${b.bild ? mediaUrl(b.file) : frameUrl(b.file, b.thumb ?? b.src_start)}")` }}>{b.bild ? <ImageIcon size={11} /> : <Film size={11} />}</span>))}
             </div>
@@ -215,18 +256,31 @@ function Timeline({ data, dur, lines, sel, locked, cb, head, zoomer }) {
         {row("video c-video", Clapperboard, "Video", <>
           {pieces.map((p, i) => (
             <div key={i} className={`tl-piece ${p.src}`} {...(p.src === "teaser" ? { title: "Einstieg. Klicken zum Nachstellen.", onPointerDown: (e) => e.stopPropagation(), onClick: () => cb.current.openCut(data.cuts.find((c) => c.rand === "einstieg")) } : {})} style={{ left: p.o0 * pps, width: Math.max(1, (p.o1 - p.o0) * pps - 1.5) }}>
-              {p.zooms.map(([a, b], j) => <span key={j} className="tl-zoom" style={{ left: (a - p.o0) * pps, width: (b - a) * pps }} />)}
+              {!data.zooms?.length && p.zooms.map(([a, b], j) => <span key={j} className="tl-zoom" style={{ left: (a - p.o0) * pps, width: (b - a) * pps }} />)}
               {p.src === "teaser" && (p.o1 - p.o0) * pps > 50 && <span className="tl-name">Einstieg</span>}
             </div>
           ))}
           {(data.cuts || []).filter((c) => c.rand !== "einstieg").map((c) => {
             const id = cutId(c), len = c.b - c.a, on = sel?.kind === "cut" && findCut(data.cuts, sel.id) === c;
-            return <button key={id} data-cut={id} className={`tl-seam ${c.art} ${c.rand || ""} ${len < 0.02 ? "bare" : ""} ${on ? "sel" : ""}`} style={{ left: c.o * pps }}
+            if (c.rand) return (
+              <button key={id} data-cut={id} className={`tl-edge ${c.rand} ${on ? "sel" : ""}`} style={{ left: c.o * pps }} disabled={locked} aria-label={c.rand === "start" ? "Anfang des Clips" : "Ende des Clips"}
+                title={trim ? undefined : `${c.rand === "start" ? "Anfang" : "Ende"} des Clips: ziehen macht ihn kürzer oder länger, klicken stellt ihn bildgenau ein`}
+                onPointerDown={trimDown(c)} onKeyDown={(e) => { if (e.key === "Enter") cb.current.openCut(c); }} />
+            );
+            return <button key={id} data-cut={id} className={`tl-seam ${c.art} ${len < 0.02 ? "bare" : ""} ${on ? "sel" : ""}`} style={{ left: c.o * pps }}
               onPointerDown={(e) => e.stopPropagation()} onClick={() => cb.current.openCut(c)}
-              title={`${c.rand === "start" ? "Anfang des Clips" : c.rand === "ende" ? "Ende des Clips" : { ki: "Von der KI gestrichen", wort: "Füllwort geschnitten", pause: "Pause geschnitten", hand: "Eigener Schnitt" }[c.art]}${len >= 0.02 ? ` (${sec(len)})` : ""}. Klicken zum Nachstellen.`}>{c.art === "ki" && <Scissors size={10} />}</button>;
+              title={`${{ ki: "Von der KI gestrichen", wort: "Füllwort geschnitten", pause: "Pause geschnitten", hand: "Eigener Schnitt" }[c.art]}${len >= 0.02 ? ` (${sec(len)})` : ""}. Klicken zum Nachstellen.`}>{c.art === "ki" && <Scissors size={10} />}</button>;
           })}
           {outro > 0 && <div className="tl-piece outro" style={{ left: total * pps, width: outro * pps }} />}
         </>, { title: `Video mit ${jumps} Schnitten` })}
+        {trim && (() => {
+          const o = trim.side === "start" ? (pieces.find((p) => p.src === "main")?.o0 || 0) : total, w = Math.abs(trim.d) * pps, more = trim.longer > 0;
+          const left = GUT + (more ? o * pps : trim.side === "start" ? o * pps : o * pps - w);
+          return <div className={`tl-trim ${trim.side} ${more ? "more" : "less"}`} style={{ left, width: w }}>
+            {more && <span className="tl-trim-text">{trim.text}</span>}
+            <span className="tl-tip"><b>{more ? "+" : "−"}{sec(Math.abs(trim.longer))}</b>{trim.edge && <> · {trim.side === "start" ? "beginnt mit" : "endet mit"} „{trim.edge}“</>}</span>
+          </div>;
+        })()}
         {drag?.guide != null && <div className="tl-guide" style={{ left: GUT + drag.guide * pps }} />}
         <div className="tl-head" ref={playhead} style={{ transform: `translateX(${GUT + lastT.current * pps}px)` }} />
       </div>

@@ -14,7 +14,7 @@ import json
 import re
 from pathlib import Path
 
-from . import accounts, caption, styles
+from . import accounts, caption, config, styles
 
 SUB_KEYS = ("animation", "font", "size", "words", "highlight", "emphasis_color", "uppercase", "y", "scale")
 OPT_KEYS = ("teaser", "jumpcuts", "progress_bar", "socials", "socials_mode", "socials_seconds", "socials_start")
@@ -175,6 +175,57 @@ def effective(job_dir: Path, meta: dict, clip: dict | None = None) -> dict:
         "caption": cap,
         "style_id": meta.get("style_id"),
     }
+
+
+def fix_cam(mask: dict, video: Path, at: float) -> dict | None:
+    """Liegt das Gesicht nicht im Kamera-Ausschnitt der Maske (Vorlage aus einer anderen Szene), den Ausschnitt dorthin schieben; Größe bleibt.
+    None = passt schon oder kein Gesicht gefunden."""
+    from . import reframe, render
+
+    cams = [l for l in mask.get("layers") or [] if l.get("type") == "crop" and render.CAM_NAME.search(l.get("name") or "")]
+    if len(cams) != 1:
+        return None
+    info = reframe.video_info(str(video))
+    face = reframe.find_face(str(video), at, at + reframe.FACECAM_PROBE_SEC, info)
+    if not face:
+        return None
+    fx, fy, fw, fh = face[0] / info.width, face[1] / info.height, face[2] / info.width, face[2] / info.height
+    x, y, w, h = cams[0]["src"]
+    inside = lambda c, half, a, size: c - half * 0.7 >= a and c + half * 0.7 <= a + size  # noqa: E731
+    if inside(fx, fw / 2, x, w) and inside(fy, fh / 2, y, h):
+        return None
+    left, top, right, bottom = (v / (info.width, info.height)[n % 2] for n, v in enumerate(reframe.cam_window(str(video), at, face, info)))
+
+    def place(want: float, size: float, a: float, b: float) -> float:
+        if b - a >= size:
+            pos = min(max(want, a), b - size)  # ganz im Kamerafenster
+        else:
+            pos = (a + b - size) / 2 if b - a > 0.7 * size else want  # Fenster etwas kleiner als der Ausschnitt: mittig
+        return round(min(max(pos, 0), 1 - size), 4)
+
+    src = [place(fx - w / 2, w, left, right), place(fy - h * 0.47, h, top, bottom), w, h]
+    return {**mask, "angepasst": True, "layers": [{**l, "src": src} if l is cams[0] else l for l in mask["layers"]]}
+
+
+def start_look(job_dir: Path, meta: dict, clips: list[dict]) -> dict:
+    """Start-Look neuer Videos: Caption als weißer Kasten (TikTok), fünf Sekunden, an einer Stelle, an der sie weder Gesicht noch Untertitel verdeckt."""
+    from . import render
+
+    longest = max((len(caption.plain(c.get("hook_text") or "")) for c in clips), default=0)
+    own = {"style": "kasten", "seconds": 5, "scale": 1.4 if longest <= 60 else 1.15}  # lange Captions sonst über vier Zeilen
+    cap = {**caption.DEFAULTS, **own, "y": 0.08}
+    mask = meta.get("mask") or {}
+    cams = render.zoom_areas("mask", mask) + [[0, l["dst"][1] * config.OUT_H, 0, l["dst"][3] * config.OUT_H]  # auch Banner und Logos bleiben frei
+                                              for l in mask.get("layers") or [] if l.get("type") == "image"]
+    drawn = [d for d in (caption.draw(c["hook_text"], cap) for c in clips if c.get("hook_text")) if d]
+    high = max((d[0].height for d in drawn), default=200) / config.OUT_H
+    sub_y = float((mask.get("subtitles") or {}).get("y", 0.7))
+    band = (sub_y - 0.045, sub_y + 0.045)
+    free = lambda y: (y + high <= band[0] or y >= band[1]) and all(  # noqa: E731
+        y + high <= a[1] / config.OUT_H or y >= (a[1] + a[3]) / config.OUT_H for a in cams)
+    # unterhalb von 82 % liegen bei TikTok und Shorts Text und Knöpfe; ist nirgends Platz, lieber über das Spiel als über Gesicht oder Banner
+    y = next((y for y in (0.08, *(k / 100 for k in range(20, 80))) if free(y) and y + high <= 0.82), min(0.82 - high, sub_y + 0.045))
+    return {"caption": {**own, "y": round(y + 0.01, 4)}}
 
 
 def scopes(meta: dict, clip: dict) -> dict:

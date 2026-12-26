@@ -301,6 +301,28 @@ def preview(mask_id: str, data: dict, path: str, t: float) -> Path:
     return _grab(path, t, vf, target)
 
 
+def still(path: Path, mask: dict) -> None:
+    """Standbild aus dem Original an Ort und Stelle ins Hochformat bringen (kleine Vorschaubilder; genau zeigt es `preview`)."""
+    from PIL import Image
+    src = Image.open(path).convert("RGB")
+    out, (w, h) = Image.new("RGB", (360, 640)), src.size
+    for l in mask.get("layers") or []:
+        if l.get("type") != "crop":
+            continue
+        x, y, cw, ch = l["src"][0] * w, l["src"][1] * h, l["src"][2] * w, l["src"][3] * h
+        dx, dy, dw, dh = round(l["dst"][0] * 360), round(l["dst"][1] * 640), max(1, round(l["dst"][2] * 360)), max(1, round(l["dst"][3] * 640))
+        if l.get("fit") == "contain":
+            k = min(dw / cw, dh / ch)
+            nw, nh = max(1, round(cw * k)), max(1, round(ch * k))
+            dx, dy, dw, dh = dx + (dw - nw) // 2, dy + (dh - nh) // 2, nw, nh
+        elif cw / ch > dw / dh:
+            x, cw = x + (cw - ch * dw / dh) / 2, ch * dw / dh
+        else:
+            y, ch = y + (ch - cw * dh / dw) / 2, cw * dh / dw
+        out.paste(src.resize((dw, dh), Image.LANCZOS, box=(max(0, x), max(0, y), min(w, x + cw), min(h, y + ch))), (dx, dy))
+    out.save(path, quality=85)
+
+
 def detect_facecam(path: str, t: float) -> list[float] | None:
     """Facecam ab Zeitpunkt t suchen (vorhandene Erkennung aus reframe). Liefert relative Box oder None."""
     from . import reframe

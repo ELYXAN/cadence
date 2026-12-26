@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Copy, Eraser, Terminal, X } from "lucide-react";
 import { api } from "../api.js";
 import { useSessionState } from "../persist.js";
+import LogText from "./LogText.jsx";
 import { toast } from "../toast.js";
 
 const KEEP = 4000;
@@ -11,7 +12,7 @@ const savedHeight = () => { try { return Number(localStorage.getItem("cadence:lo
 const Row = memo(({ e, name }) => (
   <div className={`livelog-row ${e.art} ${e.detail ? "detail" : ""}`}>
     <time>{clock(e.zeit)}</time>
-    <span>{e.quelle && <span className="livelog-src" title={e.quelle}>{name}</span>}{e.text}</span>
+    <span>{e.quelle && <span className="livelog-src" title={e.quelle}>{name}</span>}<LogText text={e.text} /></span>
   </div>
 ));
 

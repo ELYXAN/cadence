@@ -156,7 +156,7 @@ def _merge_tags(tag_lists) -> list[str]:
     return [t for t in order if t in tags]
 
 
-def load_or_analyze(video: Path, transcript: dict, cache: Path, log=print, track=None) -> dict:
+def load_or_analyze(video: Path, transcript: dict, cache: Path, log=print, track=None, progress=None) -> dict:
     """Tonauswertung inkl. Audio-Modell; Ergebnisse werden im Job zwischengespeichert."""
     use_model = audio_events.available()
     if cache.exists():
@@ -176,7 +176,7 @@ def load_or_analyze(video: Path, transcript: dict, cache: Path, log=print, track
                 events = None
         if events is None:
             try:
-                events = audio_events.detect(audio, log=log)
+                events = audio_events.detect(audio, log=log, progress=progress)
                 events_file.write_text(json.dumps(events), encoding="utf-8")
             except Exception as exc:  # Modell fehlt/Download scheitert → ohne weitermachen
                 log(f"  Audio-Modell nicht nutzbar ({type(exc).__name__}: {exc}) – weiter ohne Geräuscherkennung.")

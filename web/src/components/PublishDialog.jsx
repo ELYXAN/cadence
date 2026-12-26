@@ -3,6 +3,7 @@ import { CalendarClock, Send, X, Zap } from "lucide-react";
 import { api, toLocalInput } from "../api.js";
 import { postDescription } from "./DescriptionField.jsx";
 import { PLATFORM_IDS, PLATFORMS, PlatformIcon } from "./Status.jsx";
+import { Fold } from "./Panel.jsx";
 import { DateTimePicker } from "./Pickers.jsx";
 
 function nextSlot() {
@@ -95,7 +96,7 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
               </div>
             )}
 
-            <div className="preview-texts">
+            {chosen.length > 0 && <Fold label="Texte ansehen"><div className="preview-texts">
               {chosen.includes("youtube") && (
                 <div>
                   <div className="muted small">YouTube-Titel · {accounts.settings.youtube.privacy === "public" ? "öffentlich" : accounts.settings.youtube.privacy}</div>
@@ -115,13 +116,13 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
                   <div className="preview-text">{metaText}</div>
                 </div>
               )}
-            </div>
-            <div className="muted small">Texte änderst du im Clip-Studio unter „Posten“. Maßgeblich ist der Stand beim Hochladen. Standard-Sichtbarkeit unter „Einstellungen“.{mode === "later" && chosen.some((p) => p !== "youtube") && " TikTok, Instagram und Facebook lädt Cadence zum Termin hoch – PC und Cadence müssen dann laufen."}</div>
+            </div></Fold>}
+            {mode === "later" && chosen.some((p) => p !== "youtube") && <p className="muted small">Zum Termin müssen PC und Cadence laufen.</p>}
 
             {error && <div className="banner error">{error}</div>}
             <div className="actions-end">
               <button className="btn primary" disabled={!chosen.length || busy} onClick={submit}><Send size={16} />
-                {busy ? "…" : mode === "now" ? `Jetzt auf ${chosen.length} Plattform(en) veröffentlichen` : `Auf ${chosen.length} Plattform(en) einplanen`}
+                {busy ? "…" : mode === "now" ? "Jetzt veröffentlichen" : "Einplanen"}
               </button>
             </div>
           </>
