@@ -1268,6 +1268,20 @@ def create_post(body: PostIn):
         raise HTTPException(400, str(exc))
 
 
+class HandIn(BaseModel):
+    job_id: str
+    clip_id: int
+    scheduled_at: str | None = None
+
+
+@app.post("/api/posts/hand")
+def post_by_hand(body: HandIn):
+    try:
+        return posts().by_hand(body.job_id, body.clip_id, body.scheduled_at)
+    except (PostError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+
+
 @app.post("/api/posts/auto")
 def auto_schedule(body: AutoIn):
     """Alle freigegebenen, noch nicht eingeplanten Clips auf freie Termine verteilen."""

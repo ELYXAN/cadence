@@ -4,8 +4,9 @@ import { ask } from "../ask.js";
 import { api, toLocalInput } from "../api.js";
 import { toast } from "../toast.js";
 import { PLATFORM_IDS, PLATFORM_NAME, PostBadge, PlatformIcon } from "./Status.jsx";
+import PcPosten from "./PcPosten.jsx";
 import { FolgenListe } from "./Folge.jsx";
-import ContentCalendar from "./Calendar.jsx";
+import ContentCalendar, { canPostHere } from "./Calendar.jsx";
 import { AlsEntwurf, TextKopieren } from "./TikTokEntwurf.jsx";
 import { DatePicker, DateTimePicker } from "./Pickers.jsx";
 
@@ -104,7 +105,7 @@ export default function Planning({ jobs, query }) {
     for (const p of posts) if (!["abgebrochen", "fehler", "verpasst"].includes(p.status)) (on[`${p.job_id}#${p.clip_id}`] ||= []).push(p.platform);
     return clips.map((c) => ({ ...c, taken: on[`${c.job_id}#${c.clip_id}`] || [] })).sort((a, b) => (b.score || 0) - (a.score || 0));
   }, [clips, posts]);
-  const upcomingCount = posts.filter((p) => ["geplant", "bei youtube geplant", "lädt hoch", "wird verarbeitet"].includes(p.status)).length;
+  const upcomingCount = posts.filter((p) => ["geplant", "bei youtube geplant", "bei tiktok geplant", "lädt hoch", "wird verarbeitet"].includes(p.status)).length;
   const defaultTime = (auto.times.split(/[,\s]+/).find((t) => /^\d{1,2}:\d{2}$/.test(t)) || "18:00").padStart(5, "0");
 
   const platforms = PLATFORM_IDS.filter((p) => auto[p] && accounts?.[p]?.connected);
@@ -206,6 +207,7 @@ export default function Planning({ jobs, query }) {
               <div className="post-actions">
                 <AlsEntwurf post={p} run={act} sm />
                 <TextKopieren post={p} sm />
+                {canPostHere(p) && <PcPosten jobId={p.job_id} clipId={p.clip_id} title={p.title} onDone={load} className="btn sm" />}
                 {p.url && <a className="btn ghost sm" href={p.url} target="_blank" rel="noreferrer"><ExternalLink size={14} />Öffnen</a>}
                 {p.status === "bei youtube geplant" && accounts?.youtube?.can_manage && new Date(p.scheduled_at) > new Date() && (
                   <button className="btn ghost sm danger" onClick={async () => { if (await ask({ title: "Termin bei YouTube zurücknehmen?", text: "Das Video bleibt privat in YouTube Studio.", ok: "Termin entfernen", danger: true })) act(() => api.cancelPost(p.id), "Termin entfernt."); }}><X size={14} />Entfernen</button>

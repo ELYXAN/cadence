@@ -32,6 +32,7 @@ const POST_STATUS = {
   geplant: { label: "Geplant", tone: "muted" },
   "lädt hoch": { label: "Lädt hoch", tone: "busy" },
   "bei youtube geplant": { label: "Bei YouTube geplant", tone: "info" },
+  "bei tiktok geplant": { label: "In TikTok Studio geplant", tone: "info" },
   "wird verarbeitet": { label: "Wird verarbeitet", tone: "busy" },
   "im tiktok-postfach": { label: "Im TikTok-Postfach", tone: "info" },
   veröffentlicht: { label: "Veröffentlicht", tone: "ok" },

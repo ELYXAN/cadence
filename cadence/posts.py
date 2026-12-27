@@ -30,6 +30,7 @@ NAMES = {"youtube": "YouTube", "tiktok": "TikTok", "instagram": "Instagram", "fa
 PLANNED = "geplant"            # wartet auf Upload
 UPLOADING = "lädt hoch"
 SCHEDULED_REMOTE = "bei youtube geplant"
+SCHEDULED_HAND = "bei tiktok geplant"   # vom Nutzer selbst in TikTok Studio geplant
 PROCESSING = "wird verarbeitet"
 INBOX = "im tiktok-postfach"
 PUBLISHED = "veröffentlicht"
@@ -191,6 +192,27 @@ class PostManager:
         """Bei YouTube hochgeladen und dort geplant (privat mit publishAt)?"""
         return post["status"] == SCHEDULED_REMOTE and post["platform"] == "youtube" and bool(post.get("remote_id"))
 
+    def by_hand(self, job_id: str, clip_id: int, scheduled_at: str | None = None) -> dict:
+        """Der Nutzer hat den Short selbst in TikTok Studio gepostet oder dort geplant: nur eintragen, nichts hochladen.
+        Ein noch offener TikTok-Termin fällt dabei weg, sonst stünde der Short doppelt online."""
+        clip, job = self._clip(job_id, clip_id)
+        when = parse_when(scheduled_at)
+        with self.lock:
+            posts = self._load()
+            same = [p for p in posts if (p["job_id"], p["clip_id"], p["platform"]) == (job_id, clip_id, "tiktok") and p["status"] != CANCELLED]
+            if any(p["status"] in (UPLOADING, PROCESSING) for p in same):
+                raise PostError("Cadence lädt diesen Short gerade selbst zu TikTok hoch. Warte kurz und sieh dann in der Planung nach.")
+            if any(p["status"] in (PUBLISHED, SCHEDULED_HAND) for p in same):
+                raise PostError("Dieser Short ist für TikTok schon eingetragen.")
+            for old in same:
+                old.update(status=CANCELLED, error="Von Hand gepostet", updated=iso(now_utc()))
+            post = {"id": uuid.uuid4().hex[:12], "job_id": job_id, "clip_id": clip_id, "platform": "tiktok", "title": clip.get("title"),
+                    "scheduled_at": iso(when), "status": SCHEDULED_HAND if when > now_utc() else PUBLISHED, "error": None, "url": None, "remote_id": None,
+                    "progress": 1.0, "details": {"mode": "hand"}, "created": iso(now_utc()), "updated": iso(now_utc())}
+            posts.append(post)
+            self._save(posts)
+        return post
+
     def cancel(self, post_id: str) -> dict:
         """Termin zurücknehmen. Geplante YouTube-Videos bleiben privat in YouTube Studio (nichts wird gelöscht)."""
         post = self._get(post_id)
@@ -203,12 +225,15 @@ class PostManager:
                 raise PostError(str(exc))
             return self._update(post_id, status=CANCELLED, error=None,
                                 note="Termin zurückgenommen – das Video liegt privat in YouTube Studio.")
-        if post["status"] not in (PLANNED, FAILED, MISSED):
+        by_hand = (post.get("details") or {}).get("mode") == "hand"   # nur ein Eintrag, bei TikTok ändert sich nichts
+        if not by_hand and post["status"] not in (PLANNED, FAILED, MISSED):
             raise PostError("Bereits veröffentlichte Videos bitte direkt auf der Plattform löschen.")
         return self._update(post_id, status=CANCELLED)
 
     def retry(self, post_id: str, now: bool = False) -> dict:
         post = self._get(post_id)
+        if (post.get("details") or {}).get("mode") == "hand":
+            raise PostError("Diesen Short hast du selbst gepostet, Cadence lädt ihn nicht hoch.")
         if post["status"] not in (FAILED, MISSED, PLANNED, CANCELLED):
             raise PostError("Dieser Post ist bereits hochgeladen.")
         fields = {"status": PLANNED, "error": None, "warten_bis": None}
@@ -407,7 +432,7 @@ class PostManager:
             posts = self._load()
             changed = False
             for p in posts:
-                if p["status"] == SCHEDULED_REMOTE and parse_when(p["scheduled_at"]) <= now_utc():
+                if p["status"] in (SCHEDULED_REMOTE, SCHEDULED_HAND) and parse_when(p["scheduled_at"]) <= now_utc():
                     p["status"] = PUBLISHED
                     changed = True
             if changed:

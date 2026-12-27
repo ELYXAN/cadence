@@ -69,6 +69,8 @@ Testnutzer-Liste. Lösung (eine von beiden):
 - Der Weg für öffentliche Konten: Unter **Einstellungen → TikTok** die Art des Uploads auf **„Als Entwurf ins
   TikTok-Postfach“** stellen. Das Video landet dann in deiner TikTok-App, und du postest es dort mit
   einem Tipp öffentlich. Höchstens 5 offene Entwürfe pro 24 Stunden.
+- Am PC statt am Handy: **„Am PC posten“** (im Einplanen-Fenster und am Termin) lädt den Short, kopiert den Text und öffnet TikTok Studio.
+  Dort lässt sich der Post auch planen. Danach in Cadence abhaken.
 - **TikTok kennt keine Planung über die API.** Cadence lädt zum Termin hoch, also müssen
   PC und Cadence dann laufen. Termine, die mehr als 6 Stunden verpasst wurden, werden als
   „verpasst“ markiert statt verspätet gepostet.

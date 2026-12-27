@@ -1974,3 +1974,7 @@ button.clip-note { border: 0; background: none; color: var(--text-2); font: inhe
 .store-lock { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; padding: 24px; background: var(--bg); overflow-y: auto; }
 .store-lock > .card { width: min(560px, 100%); padding: 24px; display: flex; flex-direction: column; gap: 14px; } .store-lock h2 { display: flex; align-items: center; gap: 10px; font-size: 18px; } .store-lock .btn { align-self: flex-start; }
 .cal-missing { align-self: stretch; } .cal-missing button { flex: 1; justify-content: center; padding-inline: 6px; } .cal-missing button:first-child { flex: 2; white-space: nowrap; }
+.pc-steps { margin: 0; padding: 0; list-style: none; counter-reset: pc; display: flex; flex-direction: column; } .pc-steps li { counter-increment: pc; display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 13.5px; } .pc-steps li:first-child { border-top: 0; }
+.pc-steps li::before { content: counter(pc); flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--surface-3); font-size: 12px; font-weight: 600; } .pc-steps li > span { flex: 1; } .pc-steps li > .btn { flex: none; }
+.modal.publish .actions-end { flex-wrap: wrap; }
+.post-job { text-decoration: none; display: block; } .post-job:hover { text-decoration: underline; }

@@ -208,6 +208,7 @@ export const api = {
   deleteVoice: (id) => request("DELETE", `/api/voices/${id}`),
 
   posts: (jobId) => request("GET", `/api/posts${jobId ? `?job_id=${encodeURIComponent(jobId)}` : ""}`),
+  postByHand: (data) => request("POST", "/api/posts/hand", data),
   createPost: (data) => request("POST", "/api/posts", data),
   autoSchedule: (data) => request("POST", "/api/posts/auto", data),
   cancelPost: (id) => request("POST", `/api/posts/${id}/cancel`),

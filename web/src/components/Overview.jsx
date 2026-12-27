@@ -75,7 +75,7 @@ export default function Overview({ jobs, steps, onHideSteps }) {
     return () => clearInterval(t);
   }, []);
 
-  const upcoming = posts.filter((p) => ["geplant", "bei youtube geplant", "lädt hoch", "wird verarbeitet"].includes(p.status));
+  const upcoming = posts.filter((p) => ["geplant", "bei youtube geplant", "bei tiktok geplant", "lädt hoch", "wird verarbeitet"].includes(p.status));
   const running = jobs.filter((j) => isRunning(j.status));
   const notConnected = accounts && PLATFORM_IDS.filter((p) => !accounts[p]?.connected);
   const openClips = jobs.reduce((n, j) => n + (isRunning(j.status) ? 0 : j.open_count || 0), 0);

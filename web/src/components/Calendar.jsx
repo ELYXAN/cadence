@@ -6,6 +6,7 @@ import { ask } from "../ask.js";
 import { thumbUrl } from "./Sidebar.jsx";
 import { DatePicker, DateTimePicker, TimePicker } from "./Pickers.jsx";
 import TikTokHinweis from "./TikTokHinweis.jsx";
+import PcPosten from "./PcPosten.jsx";
 import { AlsEntwurf, TextKopieren } from "./TikTokEntwurf.jsx";
 import { postSeen } from "../postwatch.js";
 import { PLATFORM_IDS, PLATFORM_NAME, PlatformIcon, PostBadge } from "./Status.jsx";
@@ -33,6 +34,9 @@ export const MOVABLE = ["geplant", "fehler", "verpasst"];
 const isRemoteYt = (p) => p.status === "bei youtube geplant" && p.platform === "youtube" && !!p.remote_id && new Date(p.scheduled_at) > new Date();
 // Kann Cadence den Termin verschieben oder zurücknehmen?
 export const editable = (p, accounts) => MOVABLE.includes(p.status) || (isRemoteYt(p) && !!accounts?.youtube?.can_manage);
+/** TikTok-Post, den man stattdessen selbst in TikTok Studio hochladen kann. */
+export const canPostHere = (p) => p.platform === "tiktok" && [...MOVABLE, "im tiktok-postfach"].includes(p.status);
+const byHand = (p) => p.details?.mode === "hand";
 const isError = (p) => p.status === "fehler" || p.status === "verpasst";
 
 function daysFor(mode, cursor) {
@@ -347,7 +351,7 @@ function PostDialog({ post, accounts, startWhen, more, onMore, jobName, act, onC
             <PlatformIcon platform={post.platform} />
             <div>
               <strong>{post.title || `Clip ${post.clip_id}`}</strong>
-              <div className="muted small">{jobName[post.job_id] || post.job_id}</div>
+              <a className="muted small post-job" href={`#/job/${encodeURIComponent(post.job_id)}`} title="Zum Video">{jobName[post.job_id] || post.job_id}</a>
             </div>
           </div>
           <button className="icon-btn" onClick={onClose} title="Schließen"><X size={16} /></button>
@@ -380,7 +384,7 @@ function PostDialog({ post, accounts, startWhen, more, onMore, jobName, act, onC
                 Alternativ direkt in YouTube Studio ändern.
               </div>
             )}
-            {post.status === "im tiktok-postfach" && <div className="muted small">Der Entwurf liegt in deiner TikTok-App im Postfach. Dort Text einfügen und veröffentlichen.</div>}
+            {post.status === "im tiktok-postfach" && <div className="muted small">Der Entwurf liegt in deiner TikTok-App im Postfach. Dort Text einfügen und veröffentlichen. Oder poste ihn am PC, dann lass den Entwurf liegen.</div>}
             {["lädt hoch", "wird verarbeitet"].includes(post.status) && (
               <div className="muted small">Wird gerade hochgeladen bzw. verarbeitet – bitte kurz warten.</div>
             )}
@@ -391,10 +395,11 @@ function PostDialog({ post, accounts, startWhen, more, onMore, jobName, act, onC
         <div className="actions-end">
           {movable && <button className="btn danger push-left" onClick={async () => { if (await askRemove(post)) run(() => api.cancelPost(post.id), "Termin entfernt."); }}><Trash2 size={14} />Termin entfernen</button>}
           {more && <button className="btn ghost" onClick={() => onMore(more, dayOf)}><CalendarPlus size={14} />Weitere Plattform</button>}
-          <a className="btn ghost" href={`#/job/${encodeURIComponent(post.job_id)}`}>Zum Job</a>
           {studio && <a className="btn ghost" href={studio} target="_blank" rel="noreferrer"><ExternalLink size={14} />YouTube Studio</a>}
           {post.url && !studio && <a className="btn ghost" href={post.url} target="_blank" rel="noreferrer"><ExternalLink size={14} />Öffnen</a>}
+          {byHand(post) && post.status !== "abgebrochen" && <button className="btn ghost" onClick={async () => { if (await ask({ title: "Eintrag entfernen?", ok: "Eintrag entfernen", danger: true, text: "Nur der Eintrag in Cadence verschwindet. Bei TikTok ändert sich nichts." })) run(() => api.cancelPost(post.id), "Eintrag entfernt."); }}><Undo2 size={14} />Doch nicht gepostet</button>}
           <TextKopieren post={post} />
+          {canPostHere(post) && <PcPosten jobId={post.job_id} clipId={post.clip_id} title={post.title} onDone={() => run(async () => {})} />}
           <AlsEntwurf post={post} run={run} />
           {MOVABLE.includes(post.status) && !post.error?.includes("unaudited_client") && (
             <button className="btn primary" onClick={() => run(() => api.retryPost(post.id, true), "Wird jetzt hochgeladen.")}><Send size={14} />Jetzt hochladen</button>

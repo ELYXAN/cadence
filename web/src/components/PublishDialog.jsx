@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { CalendarClock, Download, Send, X, Zap } from "lucide-react";
 import { api, clipDownload, toLocalInput } from "../api.js";
+import { canPostHere } from "./Calendar.jsx";
 import { PostTexte } from "./PostTexte.jsx";
 import { PLATFORM_IDS, PLATFORMS, PlatformIcon } from "./Status.jsx";
 import { DateTimePicker } from "./Pickers.jsx";
+import PcPosten from "./PcPosten.jsx";
 import TikTokHinweis from "./TikTokHinweis.jsx";
 
 function nextSlot() {
@@ -102,6 +104,7 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
 
             {error && <div className="banner error">{error}</div>}
             <div className="actions-end">
+              {(!taken.has("tiktok") || existing.some((p) => p.platform === "tiktok" && canPostHere(p))) && <PcPosten jobId={job.id} clipId={clip.id} title={clip.title} onDone={onClose} className="btn push-left" label="TikTok am PC posten" />}
               <button className="btn primary" disabled={!chosen.length || busy} onClick={submit}><Send size={16} />
                 {busy ? "…" : mode === "now" ? "Jetzt veröffentlichen" : "Einplanen"}
               </button>
