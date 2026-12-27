@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import accounts, config, llm, youtube
+from . import accounts, config, llm, speicher, youtube
 
 DIR = config.DATA_DIR / "lernen"
 POSTS_FILE = config.DATA_DIR / "posts.json"
@@ -792,6 +792,9 @@ def start_background() -> None:
         tried = None
         while True:
             try:
+                if speicher.gesperrt():
+                    time.sleep(60)
+                    continue
                 last = _load()["synced_at"]
                 due = not last or _now() - _dt(last) > timedelta(hours=SYNC_HOURS)
                 fresh = tried is None or _now() - tried > timedelta(hours=6)  # nach einem Fehler nicht ständig neu versuchen

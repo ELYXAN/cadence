@@ -20,6 +20,9 @@ Eine NVIDIA-Grafikkarte ist sehr zu empfehlen: Ohne sie dauern Transkript und Re
 - Beim ersten Video lädt Cadence einmalig das Spracherkennungs-Modell (etwa 1,6 GB). Das dauert ein paar Minuten.
 - **Deine Daten** (Videos, Clips, Einstellungen, Zugangsdaten) liegen in `%LOCALAPPDATA%\Cadence`. Sie bleiben bei Updates und
   auch nach dem Deinstallieren erhalten. Den Unterordner `data\secrets` nie weitergeben.
+- **Wenig Platz auf C:?** Unter **Einstellungen → Speicher** ziehst du Videos, Shorts und die Spracherkennung auf eine andere Festplatte um, auch
+  eine externe (am besten NTFS oder exFAT). Danach dort auf „Alte Kopien löschen“ klicken, erst dann wird C: frei. Zugangsdaten und Einstellungen
+  bleiben auf dem PC. Fehlt die Festplatte beim Start, wartet Cadence, bis sie wieder angeschlossen ist.
 - **Update:** Unten links erscheint „Update …“, sobald es eine neue Version gibt: laden, einspielen, fertig (**Einstellungen → Updates**).
   Falls dort ein Update-Schlüssel verlangt wird: bei uns melden. Von Hand geht es weiter mit der neuen `.msi`, einfach drüber installieren.
 - **Testversionen:** Unter Einstellungen → Updates lassen sich neue Änderungen sofort ausprobieren. Zurück geht es dort oder per Rechtsklick auf das

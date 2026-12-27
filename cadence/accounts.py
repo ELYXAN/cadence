@@ -13,8 +13,8 @@ from pathlib import Path
 
 from . import config
 
-SECRETS_DIR = Path(os.environ.get("CF_SECRETS_DIR", config.DATA_DIR / "secrets"))
-SETTINGS_FILE = config.DATA_DIR / "settings.json"
+SECRETS_DIR = Path(os.environ.get("CF_SECRETS_DIR", config.BASE_DIR / "secrets"))
+SETTINGS_FILE = config.BASE_DIR / "settings.json"
 _lock = threading.RLock()
 
 DEFAULT_SETTINGS = {

@@ -1,9 +1,11 @@
 """Pfade, Werkzeuge und Standardwerte von Cadence."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
+import string
 import subprocess
 from functools import lru_cache
 from pathlib import Path
@@ -15,7 +17,34 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # laufenden Jobs/Projekte als „unterbrochen“ (die gehören dem echten Server).
 TEST_SERVER = os.environ.get("CADENCE_TESTSERVER") == "1"
 
-DATA_DIR = Path(os.environ.get("CF_DATA_DIR", PROJECT_ROOT / "data"))
+# Fester Basisordner: Zugangsdaten, Einstellungen und der Verweis auf den gewählten Speicherort (speicher.py)
+BASE_DIR = Path(os.environ.get("CF_DATA_DIR", PROJECT_ROOT / "data"))
+POINTER = BASE_DIR / "speicherort.json"
+MARKER = "cadence-speicher.json"
+
+
+def data_dir() -> Path:
+    """Datenordner laut Verweis. Hat die externe Festplatte einen neuen Laufwerksbuchstaben, wird sie an der Kennung wiedererkannt."""
+    try:
+        ort = json.loads(POINTER.read_text(encoding="utf-8"))
+        p = Path(ort["pfad"])
+    except (OSError, ValueError, KeyError, TypeError):   # meist: kein Verweis, also Standardordner
+        return BASE_DIR
+    if os.name == "nt" and p.drive and not (p / MARKER).is_file():
+        for d in string.ascii_uppercase:
+            other = Path(f"{d}:\\", *p.parts[1:])
+            try:
+                if json.loads((other / MARKER).read_text(encoding="utf-8"))["id"] == ort["id"]:
+                    return other
+            except (OSError, ValueError, KeyError):
+                continue
+    return p
+
+
+DATA_DIR = data_dir()
+OWN_HF_CACHE = "HF_HUB_CACHE" not in os.environ and (DATA_DIR != BASE_DIR or (DATA_DIR / "modelle").is_dir())
+if OWN_HF_CACHE:
+    os.environ["HF_HUB_CACHE"] = str(DATA_DIR / "modelle")   # die Modelle der Spracherkennung ziehen mit um
 JOBS_DIR = Path(os.environ.get("CF_JOBS_DIR", DATA_DIR / "jobs"))
 # Referenzen (in der App bearbeitbar). Installierte Version: außerhalb des Programmordners, sonst gingen sie beim Update verloren.
 REF_DIR = Path(os.environ.get("CF_CONTENT_DIR", PROJECT_ROOT / "content")) / "references"

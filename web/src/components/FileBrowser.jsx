@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { ArrowUp, FileVideo, Folder, HardDrive, Home, Loader2 } from "lucide-react";
 import { api, formatSize } from "../api.js";
 
-// Lokaler Dateibrowser: große Videos direkt von der Platte nehmen, ohne sie hochzuladen.
-export default function FileBrowser({ selected, onSelect, onFolder, multi = [], audio = false, images = false }) {
+// Lokaler Dateibrowser: große Videos direkt von der Platte nehmen, ohne sie hochzuladen. `folders`: nur Ordner und Laufwerke zeigen.
+export default function FileBrowser({ selected, onSelect, onFolder, multi = [], audio = false, images = false, folders = false }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -29,7 +29,8 @@ export default function FileBrowser({ selected, onSelect, onFolder, multi = [], 
 
   if (!data) return <div className="browser">{error ? <div className="error-text">{error}</div> : <div className="skeleton browser-skeleton" />}</div>;
 
-  const isDrive = (p) => /^[A-Z]:\\$/.test(p);
+  const files = folders ? [] : data.files;
+  const dirs = folders && !data.path ? data.dirs.filter((d) => d.laufwerk) : data.dirs;
 
   return (
     <div className="browser">
@@ -37,25 +38,26 @@ export default function FileBrowser({ selected, onSelect, onFolder, multi = [], 
         {data.path ? (
           <>
             <button className="icon-btn sm" onClick={() => open(data.parent)} title="Eine Ebene hoch"><ArrowUp size={14} /></button>
-            <button className="icon-btn sm" onClick={() => open(null)} title="Schnellzugriff"><Home size={14} /></button>
+            <button className="icon-btn sm" onClick={() => open(null)} title={folders ? "Festplatten" : "Schnellzugriff"}><Home size={14} /></button>
             <span className="crumb" title={data.path}>{data.path}</span>
           </>
         ) : (
-          <span className="crumb plain">Schnellzugriff</span>
+          <span className="crumb plain">{folders ? "Festplatten" : "Schnellzugriff"}</span>
         )}
         {loading && <Loader2 size={14} className="spin muted" />}
       </div>
       {error && <div className="error-text">{error}</div>}
       <ul className="browser-list">
-        {data.dirs.map((d) => (
+        {dirs.map((d) => (
           <li key={d.path}>
             <button className="entry dir" onClick={() => open(d.path)}>
-              {isDrive(d.name) ? <HardDrive size={16} className="ico" /> : <Folder size={16} className="ico folder" />}
+              {d.laufwerk ? <HardDrive size={16} className="ico" /> : <Folder size={16} className="ico folder" />}
               <span className="name">{d.name}</span>
+              {d.frei != null && <span className="size">{formatSize(d.frei)} frei</span>}
             </button>
           </li>
         ))}
-        {data.files.map((f) => (
+        {files.map((f) => (
           <li key={f.path}>
             <button className={`entry file ${selected === f.path || multi.includes(f.path) ? "selected" : ""}`} onClick={() => onSelect(f.path)}>
               <FileVideo size={16} className="ico video" />
@@ -64,7 +66,7 @@ export default function FileBrowser({ selected, onSelect, onFolder, multi = [], 
             </button>
           </li>
         ))}
-        {data.path && data.dirs.length === 0 && data.files.length === 0 && <li className="empty-small">Keine Ordner oder Videos hier.</li>}
+        {data.path && dirs.length === 0 && files.length === 0 && <li className="empty-small">{folders ? "Keine Unterordner. Du kannst diesen Ordner nehmen." : "Keine Ordner oder Videos hier."}</li>}
       </ul>
     </div>
   );

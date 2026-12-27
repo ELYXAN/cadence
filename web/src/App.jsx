@@ -23,6 +23,7 @@ import LongStudio from "./components/LongStudio.jsx";
 import References from "./components/References.jsx";
 import Lernen from "./components/Lernen.jsx";
 import Masks from "./components/Masks.jsx";
+import { SpeicherSperre } from "./components/Speicher.jsx";
 
 // Hash-Routing: #/ (Übersicht), #/neu, #/videos, #/job/<id>, #/job/<id>/clip/<n> (Studio), #/projekt/<id>, #/projekt/<id>/studio,
 // #/plan, #/analyse, #/stil, #/masken, #/referenzen, #/einstellungen. Alte Adressen (#/konten, #/longform) leiten um.
@@ -113,7 +114,7 @@ export default function App() {
   else if (route.view === "studio") page = <ClipStudio key={route.id} jobId={route.id} clipId={route.clip} query={route.query} onChange={refreshJobs} />;
   else if (LONGFORM && route.view === "project") page = <ProjectView key={route.id} projectId={route.id} query={route.query} />;
   else if (LONGFORM && route.view === "long-studio") page = <LongStudio key={route.id} projectId={route.id} query={route.query} />;
-  else if (route.view === "plan") page = <Planning jobs={jobs} />;
+  else if (route.view === "plan") page = <Planning jobs={jobs} query={route.query} />;
   else if (route.view === "job") page = <JobView key={route.id} jobId={route.id} onChange={refreshJobs} />;
   else if (route.view === "new")
     page = config && <NewJob key={route.query.art || "shorts"} config={config} query={route.query} onCreated={(made) => { refreshJobs(); go(made.length > 1 ? "/videos" : `/job/${encodeURIComponent(made[0].id)}`); }} />;
@@ -142,6 +143,7 @@ export default function App() {
       </main>
       {showLog && <LiveLog jobs={jobs} onClose={() => setShowLog(false)} />}
       {intro && <Einstieg onClose={closeIntro} />}
+      <SpeicherSperre />
       <Toaster />
       <AskDialog />
     </div>

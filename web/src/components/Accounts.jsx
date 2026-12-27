@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUpCircle, AudioLines, Bot, Copy, Cpu, KeyRound, LogIn, Mic, Smartphone, Unplug, Upload } from "lucide-react";
+import { ArrowUpCircle, AudioLines, Bot, Copy, Cpu, HardDrive, KeyRound, LogIn, Mic, Smartphone, Unplug, Upload } from "lucide-react";
 import { api } from "../api.js";
 import { toast } from "../toast.js";
 import { PlatformIcon } from "./Status.jsx";
@@ -9,6 +9,8 @@ import ShortsSettings from "./ShortsSettings.jsx";
 import KiSettings from "./KiSettings.jsx";
 import GpuSettings from "./GpuSettings.jsx";
 import Updates from "./Updates.jsx";
+import Speicher from "./Speicher.jsx";
+import TikTokHinweis from "./TikTokHinweis.jsx";
 import { Voices } from "./Projects.jsx";
 import { LONGFORM } from "../umfang.js";
 
@@ -30,6 +32,7 @@ const NAV = [
     { id: "stimmen", label: "Eigene Stimmen", icon: Mic, hint: "Stimmklon" },
   ] }] : []),
   { group: "App", items: [
+    { id: "speicher", label: "Speicher", icon: HardDrive, hint: "Speicherort, Umzug" },
     { id: "grafikkarte", label: "Grafikkarte", icon: Cpu, hint: "Schneller transkribieren" },
     { id: "updates", label: "Updates", icon: ArrowUpCircle, hint: "Neue Versionen" },
   ] },
@@ -270,7 +273,9 @@ export default function Accounts({ query }) {
             </a>
           </li>
         </ol>
-        <div className="hint">Bis TikTok deine App geprüft hat (Audit), sind Direkt-Posts nur für dich sichtbar („Nur ich“). Das Audit beantragst du im TikTok-Entwicklerportal. TikTok hat keine eigene Planungsfunktion: Zum Termin müssen PC und Cadence laufen.</div>
+        {tt.connected ? <TikTokHinweis settings={settings.tiktok} link={false} />
+          : <div className="hint">Bis TikTok deine App geprüft hat (Audit), gehen Direkt-Posts nur mit „Nur ich“ und nur, solange dein TikTok-Konto auf „privat“ steht. Für ein öffentliches Konto nimm „Als Entwurf ins TikTok-Postfach“.</div>}
+        <p className="muted small">TikTok kennt keine Termine: Zum geplanten Zeitpunkt müssen PC und Cadence laufen.</p>
 
         <div className="form-grid settings">
           <label>
@@ -307,6 +312,7 @@ export default function Accounts({ query }) {
       {LONGFORM && tab === "stimmen" && <Voices />}
       {tab === "ki" && <KiSettings />}
       {tab === "grafikkarte" && <GpuSettings />}
+      {tab === "speicher" && <Speicher />}
       {tab === "updates" && <Updates />}
         </div>
       </div>

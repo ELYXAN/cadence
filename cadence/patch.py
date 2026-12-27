@@ -122,6 +122,8 @@ def back(busy: list[str]) -> None:
     _allowed(busy)
     if NOW is None:
         raise PatchError("Es läuft gerade keine Testversion.")
+    if config.POINTER.exists() and _num(__version__) <= (0, 6, 0):   # kennt den gewählten Speicherort noch nicht und stünde leer da
+        raise PatchError("Die installierte Version findet deine Videos am neuen Speicherort nicht. Zieh sie vorher zurück (Einstellungen → Speicher).")
     accounts.write_json(DIR / "stand.json", {"aktiv": None, "vorher": None})
     _restart()
 

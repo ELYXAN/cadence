@@ -6,7 +6,8 @@ import { cancelJobs } from "../cancel.js";
 import { summary, useUploads } from "../uploads.js";
 import { brief } from "./JobHero.jsx";
 import Logo from "./Logo.jsx";
-import { isRunning } from "./Status.jsx";
+import { PLATFORM_NAME, isRunning } from "./Status.jsx";
+import { usePostWatch } from "../postwatch.js";
 
 export const thumbUrl = (jobId, clipId) =>
   `/api/jobs/${encodeURIComponent(jobId)}/thumb${clipId != null ? `?clip=${clipId}` : ""}`;
@@ -60,6 +61,21 @@ function DownloadsState() {
         <strong>{d.title || `Video von ${from}`}</strong>
         {isLoading(d) ? <><span>{d.status === "zusammenführen" ? "Wird fertiggestellt" : `Lädt von ${from}`}<b>{Math.round(part * 100)} %</b></span>
           <div><i><i style={{ width: `${part * 100}%` }} /></i></div></> : <span className="warn-text">Download fehlgeschlagen</span>}
+      </a>
+    );
+  });
+}
+
+/** Uploads zu YouTube, TikTok und Co. Fehlgeschlagene bleiben stehen, bis man sie geöffnet hat. */
+function PostsState() {
+  return usePostWatch().map((p) => {
+    const name = PLATFORM_NAME[p.platform], part = p.progress || 0;
+    return (
+      <a key={p.id} className="side-upload side-job" href={`#/plan?post=${p.id}`} title={p.error || `${p.title || "Short"}: ${name}`}>
+        <strong>{p.title || `Clip ${p.clip_id}`}</strong>
+        {p.status === "lädt hoch" ? <><span>Lädt zu {name} hoch<b>{Math.round(part * 100)} %</b></span><div><i><i style={{ width: `${part * 100}%` }} /></i></div></>
+          : p.status === "wird verarbeitet" ? <span>{name} verarbeitet<Loader2 size={12} className="spin" /></span>
+            : <span className="error-text">{p.status === "verpasst" ? `${name}: Termin verpasst` : `${name}: nicht veröffentlicht`}</span>}
       </a>
     );
   });
@@ -122,6 +138,7 @@ export default function Sidebar({ jobs, route, update, patch, logOpen, onLog, on
       <div className="side-work">
         {route.view !== "new" && <UploadState />}
         <DownloadsState />
+        <PostsState />
         <Working jobs={jobs} route={route} onChange={onChange} />
       </div>
 

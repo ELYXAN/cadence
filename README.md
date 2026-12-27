@@ -108,7 +108,7 @@ Always use `--test` for a second instance. It turns off the scheduler, so posts 
 | `content/playbooks/` | Editing rules that go into the AI prompts |
 | `installer/` | Windows installer and quick patches ([how it works](docs/INSTALLER.md), in German) |
 | `docs/` | User guides |
-| `data/` | Your videos, clips, settings and logins; never committed |
+| `data/` | Your videos, clips, settings and logins; never committed. Move the videos to another drive in Settings → Speicher |
 
 **Good starting points in the code**
 

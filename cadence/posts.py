@@ -19,7 +19,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import accounts, config, folge, meta, texte, tiktok, youtube
+from . import accounts, config, folge, meta, speicher, texte, tiktok, youtube
 
 POSTS_FILE = config.DATA_DIR / "posts.json"
 PLATFORMS = ("youtube", "tiktok", "instagram", "facebook")
@@ -55,6 +55,20 @@ def parse_when(value: str | None) -> datetime:
     if dt.tzinfo is None:
         dt = dt.astimezone()  # lokale Zeitzone
     return dt.astimezone(timezone.utc)
+
+
+def _future(value: str | None) -> datetime:
+    """Gewählter Termin. Vergangene lehnt Cadence ab, sonst ginge der Post unbemerkt sofort raus. Leer = jetzt."""
+    when = parse_when(value)
+    if value and when < now_utc() - timedelta(minutes=2):
+        raise PostError(f"{when.astimezone():%d.%m., %H:%M} Uhr ist schon vorbei. Bitte einen späteren Termin wählen.")
+    return when
+
+
+def _connected(platform: str) -> bool:
+    if platform in META:
+        return bool(meta.status()[platform]["connected"])
+    return bool((youtube if platform == "youtube" else tiktok).status()["connected"])
 
 
 def iso(dt: datetime) -> str:
@@ -144,11 +158,13 @@ class PostManager:
         platforms = [p for p in platforms if p in PLATFORMS]
         if not platforms:
             raise PostError("Bitte mindestens eine Plattform wählen.")
+        if missing := [NAMES[p] for p in platforms if not _connected(p)]:
+            raise PostError(f"Noch nicht verbunden: {', '.join(missing)}. Verbinden kannst du unter Einstellungen.")
         for platform in platforms:
             reason = meta.problem(platform, str(job / clip["datei"])) if platform in META else None
             if reason:
                 raise PostError(reason)
-        when = parse_when(scheduled_at)
+        when = _future(scheduled_at)
         created = []
         with self.lock:
             posts = self._load()
@@ -195,7 +211,7 @@ class PostManager:
         post = self._get(post_id)
         if post["status"] not in (FAILED, MISSED, PLANNED, CANCELLED):
             raise PostError("Dieser Post ist bereits hochgeladen.")
-        fields = {"status": PLANNED, "error": None}
+        fields = {"status": PLANNED, "error": None, "warten_bis": None}
         if now or parse_when(post["scheduled_at"]) < now_utc():
             fields["scheduled_at"] = iso(now_utc())
         post = self._update(post_id, **fields)
@@ -217,7 +233,7 @@ class PostManager:
             return self._update(post_id, scheduled_at=iso(when))
         if post["status"] not in (PLANNED, FAILED, MISSED):
             raise PostError("Bereits hochgeladene Posts bitte direkt auf der Plattform umplanen.")
-        post = self._update(post_id, scheduled_at=iso(parse_when(scheduled_at)), status=PLANNED, error=None)
+        post = self._update(post_id, scheduled_at=iso(_future(scheduled_at)), status=PLANNED, error=None, warten_bis=None)
         self.wake.set()
         return post
 
@@ -267,16 +283,21 @@ class PostManager:
         with self.lock:
             posts = self._load()
             changed = False
-            for p in sorted(posts, key=lambda p: p["scheduled_at"]):
+            # YouTube-Uploads für später dürfen einen Termin, der jetzt dran ist, nicht aufhalten
+            for p in sorted(posts, key=lambda p: (p["platform"] == "youtube" and parse_when(p["scheduled_at"]) > now, p["scheduled_at"])):
                 if p["status"] != PLANNED:
                     continue
                 when = parse_when(p["scheduled_at"])
+                if p.get("warten_bis") and parse_when(p["warten_bis"]) > now:
+                    continue
                 if p["platform"] == "youtube":
+                    if changed:
+                        self._save(posts)
                     return p  # YouTube sofort hochladen, Veröffentlichung plant YouTube
                 if when <= now:
                     if now - when > late:
                         p.update(status=MISSED, error=f"Termin um mehr als {late.total_seconds() / 3600:.0f} h verpasst "
-                                                      "(PC oder Cadence lief nicht). „Jetzt veröffentlichen“ holt ihn nach.")
+                                                      "(PC oder Cadence lief nicht). „Jetzt hochladen“ holt ihn nach.")
                         changed = True
                         continue
                     if changed:
@@ -288,6 +309,9 @@ class PostManager:
 
     def _loop(self) -> None:
         while True:
+            if speicher.gesperrt():   # Umzug läuft oder die Festplatte ist abgezogen
+                time.sleep(5)
+                continue
             try:
                 post = self._due()
                 if post:
@@ -311,7 +335,16 @@ class PostManager:
             if not video.exists():
                 raise PostError("Videodatei fehlt – bitte den Clip neu rendern.")
             self._update(pid, status=UPLOADING, progress=0.0, error=None, title=clip.get("title"))
-            progress = lambda f: self._update(pid, progress=round(float(f), 2))  # noqa: E731
+            shown = [0.0]
+
+            def progress(f: float) -> None:
+                if round(float(f), 2) != shown[0]:   # höchstens einmal je Prozent speichern
+                    shown[0] = round(float(f), 2)
+                    self._update(pid, progress=shown[0])
+
+            def uploaded(remote_id: str) -> None:
+                # ab hier gilt der Post als oben: Nach einem Neustart fragt refresh_remote_status weiter, statt einen Fehler zu melden
+                self._update(pid, status=PROCESSING, progress=1.0, remote_id=remote_id, uploaded_at=iso(now_utc()))
             settings = accounts.load_settings()
             clip = texte.for_platform(clip, post["platform"], settings, episode := folge.find(job))
             if post["platform"] == "youtube":
@@ -324,7 +357,7 @@ class PostManager:
                 res = meta.publish(post["platform"], str(video), clip, settings[post["platform"]], progress)
                 status = PROCESSING if res.get("pending") else PUBLISHED
             else:
-                res = tiktok.publish(str(video), clip, settings["tiktok"], progress)
+                res = tiktok.publish(str(video), clip, settings["tiktok"], progress, uploaded)
                 if res.get("pending"):
                     status = PROCESSING
                 elif res.get("mode") == "inbox":
@@ -336,6 +369,8 @@ class PostManager:
             from . import lernen
             # Bauplan für die Analyse; erst nach dem Status. Ausgewertet wird bisher nur YouTube, gemerkt für alle.
             self._update(pid, bau=lernen.remember(job, clip))
+        except tiktok.Unreachable as exc:   # noch nichts hochgeladen: von selbst weiter versuchen, bis der Termin als verpasst gilt
+            self._update(pid, status=PLANNED, error=f"{exc}. Cadence versucht es gleich noch einmal.", warten_bis=iso(now_utc() + timedelta(minutes=2)))
         except (youtube.NeedsLogin, tiktok.NeedsLogin, meta.NeedsLogin) as exc:
             self._update(pid, status=FAILED, error=str(exc), needs_login=True)
         except (PostError, youtube.YouTubeError, tiktok.TikTokError, meta.MetaError) as exc:
@@ -392,12 +427,16 @@ class PostManager:
                     pass  # später erneut fragen
                 continue
             try:
-                st = tiktok.check_status(p["remote_id"]).get("status")
+                res = tiktok.check_status(p["remote_id"])
+                st = res.get("status")
                 if st == "PUBLISH_COMPLETE":
                     self._update(p["id"], status=PUBLISHED)
                 elif st == "SEND_TO_USER_INBOX":
                     self._update(p["id"], status=INBOX)
                 elif st == "FAILED":
-                    self._update(p["id"], status=FAILED, error="TikTok hat den Post bei der Verarbeitung abgelehnt.")
-            except Exception:
-                pass
+                    self._update(p["id"], status=FAILED, error=tiktok._rejected(res.get("fail_reason")))
+                elif now_utc() - parse_when(p["uploaded_at"]) > timedelta(hours=24):
+                    self._update(p["id"], status=FAILED, error="TikTok hat die Veröffentlichung nicht bestätigt. "
+                                 "Bitte dort nachsehen, bevor du es erneut versuchst.")
+            except tiktok.TikTokError as exc:
+                print(f"TikTok-Status gerade nicht abrufbar: {exc}")   # später erneut fragen

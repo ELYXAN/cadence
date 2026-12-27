@@ -1,9 +1,13 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CalendarPlus, ChevronLeft, ChevronRight, Clock, ExternalLink, GripVertical, Send, Trash2, Undo2, X } from "lucide-react";
 import { FolgeOffen } from "./Folge.jsx";
 import { api, toLocalInput } from "../api.js";
+import { ask } from "../ask.js";
 import { thumbUrl } from "./Sidebar.jsx";
 import { DatePicker, DateTimePicker, TimePicker } from "./Pickers.jsx";
+import TikTokHinweis from "./TikTokHinweis.jsx";
+import { AlsEntwurf, TextKopieren } from "./TikTokEntwurf.jsx";
+import { postSeen } from "../postwatch.js";
 import { PLATFORM_IDS, PLATFORM_NAME, PlatformIcon, PostBadge } from "./Status.jsx";
 
 // ---------------------------------------------------------------- Datums-Helfer (lokale Zeit)
@@ -15,6 +19,14 @@ const startOfWeek = (d) => { const x = startOfDay(d); x.setDate(x.getDate() - ((
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const WEEKDAYS = ["Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa.", "So."];
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** Liegt der Termin schon hinter uns, dann die nächste volle Stunde vorschlagen. */
+const futureTime = (date, time) => {
+  if (new Date(`${date}T${time}`) > new Date()) return time;
+  const next = new Date(Date.now() + 3600_000);
+  next.setMinutes(0, 0, 0);
+  return dateKey(next) === date ? timeOf(next) : time;
+};
 
 export const MOVABLE = ["geplant", "fehler", "verpasst"];
 // Schon bei YouTube hochgeladen und dort geplant (privat mit Termin in der Zukunft)
@@ -51,7 +63,7 @@ function rangeLabel(mode, days, cursor) {
  * Geplante Posts lassen sich auf einen anderen Tag ziehen (Uhrzeit bleibt),
  * freigegebene, noch nicht eingeplante Clips aus der rechten Spalte auf einen Tag ziehen.
  */
-export default function ContentCalendar({ posts, unplanned, jobName, accounts, defaultTime, act }) {
+export default function ContentCalendar({ posts, clips, jobName, accounts, defaultTime, act, query }) {
   const [mode, setMode] = useState(() => localStorage.getItem("cadence.cal.mode") || "monat");
   const [cursor, setCursor] = useState(() => startOfDay(new Date()));
   const [filter, setFilter] = useState(() => Object.fromEntries(PLATFORM_IDS.map((p) => [p, true])));
@@ -60,6 +72,24 @@ export default function ContentCalendar({ posts, unplanned, jobName, accounts, d
   const [overSide, setOverSide] = useState(false);
   const [openPost, setOpenPost] = useState(null);
   const [draft, setDraft] = useState(null);
+  const [missingOn, setMissingOn] = useState(null); // null: Clips ohne jeden Termin, sonst: Clips, die auf dieser Plattform fehlen
+
+  const opened = openPost && posts.find((p) => p.id === openPost.id);
+  useEffect(() => { if (query?.post) setOpenPost({ id: query.post }); }, [query]);
+  useEffect(() => { if (opened) postSeen(opened); }, [opened]);
+  const closePost = () => {
+    setOpenPost(null);
+    if (query?.post) window.history.replaceState(null, "", "#/plan");
+  };
+
+  const connected = PLATFORM_IDS.filter((p) => accounts?.[p]?.connected);
+  const unplanned = clips.filter((c) => (missingOn ? !c.taken.includes(missingOn) : !c.taken.length));
+  const plan = (clip, date) => {
+    const last = accounts?.settings.schedule.platforms;
+    const open = connected.filter((p) => !clip.taken.includes(p));
+    const usual = open.filter((p) => !last || last.includes(p));
+    setDraft({ clip, date, time: futureTime(date, defaultTime), platforms: missingOn ? [missingOn] : usual.length ? usual : open });
+  };
 
   const setModeSaved = (m) => { setMode(m); localStorage.setItem("cadence.cal.mode", m); };
   const today = startOfDay(new Date());
@@ -81,11 +111,13 @@ export default function ContentCalendar({ posts, unplanned, jobName, accounts, d
     setCursor(c);
   };
 
+  const remove = async (post) => { if (await askRemove(post)) act(() => api.cancelPost(post.id), "Termin entfernt."); };
+
   // ---------------------------------------------------------------- Drag & Drop
   const onDragStart = (e, payload) => {
     e.dataTransfer.setData("application/x-cadence", JSON.stringify(payload));
     e.dataTransfer.effectAllowed = "move";
-    setDragKind(payload.type);
+    setTimeout(() => setDragKind(payload.type)); // erst danach: Ändert sich die Seite schon beim Start, bricht Chrome das Ziehen ab
   };
   const onDragEnd = () => { setDragKind(null); setOver(null); setOverSide(false); };
   const readDrop = (e) => { try { return JSON.parse(e.dataTransfer.getData("application/x-cadence")); } catch { return null; } };
@@ -97,25 +129,28 @@ export default function ContentCalendar({ posts, unplanned, jobName, accounts, d
       e.preventDefault();
       onDragEnd();
       const data = readDrop(e);
-      if (data?.type === "post") setOpenPost({ id: data.id, confirm: true });
+      const post = data?.type === "post" && posts.find((p) => p.id === data.id);
+      if (post) remove(post);
     },
   };
   const canDrop = (d) => d >= today;
   const onDrop = (e, d) => {
     e.preventDefault();
     onDragEnd();
-    if (!canDrop(d)) return;
+    if (!canDrop(d)) return undefined;
     const data = readDrop(e);
-    if (!data) return;
+    if (!data) return undefined;
     if (data.type === "post") {
       const post = posts.find((p) => p.id === data.id);
-      if (!post || dateKey(new Date(post.scheduled_at)) === dateKey(d)) return;
+      if (!post || dateKey(new Date(post.scheduled_at)) === dateKey(d)) return undefined;
       const when = `${dateKey(d)}T${timeOf(post.scheduled_at)}`;
+      if (new Date(when) <= new Date()) return setOpenPost({ id: post.id, when: `${dateKey(d)}T${futureTime(dateKey(d), timeOf(post.scheduled_at))}` }); // Uhrzeit heute schon vorbei: neue wählen lassen
       act(() => api.reschedulePost(post.id, when), `Verschoben auf ${d.toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "short" })}.`);
     } else if (data.type === "clip") {
-      const clip = unplanned.find((c) => c.job_id === data.job_id && c.clip_id === data.clip_id);
-      if (clip) setDraft({ clip, date: dateKey(d), time: defaultTime, platforms: defaultPlatforms(accounts) });
+      const clip = clips.find((c) => c.job_id === data.job_id && c.clip_id === data.clip_id);
+      if (clip) plan(clip, dateKey(d));
     }
+    return undefined;
   };
 
   const dropProps = (d) => ({
@@ -172,7 +207,7 @@ export default function ContentCalendar({ posts, unplanned, jobName, accounts, d
                 )}
                 <div className="cal-items">
                   {items.slice(0, limit).map((p) => (
-                    <PostItem key={p.id} post={p} big={mode === "woche"} accounts={accounts} onOpen={() => setOpenPost({ id: p.id })} onRemove={() => setOpenPost({ id: p.id, confirm: true })} onDragStart={onDragStart} onDragEnd={onDragEnd} />
+                    <PostItem key={p.id} post={p} big={mode === "woche"} accounts={accounts} onOpen={() => setOpenPost({ id: p.id })} onRemove={() => remove(p)} onDragStart={onDragStart} onDragEnd={onDragEnd} />
                   ))}
                   {items.length > limit && (
                     <button className="cal-more" onClick={() => { setCursor(d); setModeSaved("woche"); }}>+{items.length - limit} weitere</button>
@@ -198,7 +233,13 @@ export default function ContentCalendar({ posts, unplanned, jobName, accounts, d
           <h2>Nicht eingeplant</h2>
           <span className="count">{unplanned.length}</span>
         </div>
-        <p className="muted small">Freigegebene Clips ohne Termin. Auf einen Tag im Kalender ziehen.</p>
+        {connected.length > 1 && (
+          <div className="segmented cal-missing">
+            <button className={missingOn ? "" : "active"} onClick={() => setMissingOn(null)}>Ohne Termin</button>
+            {connected.map((p) => <button key={p} className={missingOn === p ? "active" : ""} title={`Fehlt noch auf ${PLATFORM_NAME[p]}`} onClick={() => setMissingOn(p)}><PlatformIcon platform={p} size={18} /></button>)}
+          </div>
+        )}
+        <p className="muted small">{missingOn ? `Freigegebene Clips, die auf ${PLATFORM_NAME[missingOn]} noch fehlen.` : "Freigegebene Clips ohne Termin."} Auf einen Tag im Kalender ziehen.</p>
         <div className="cal-side-list">
           {unplanned.length === 0 && <div className="empty-small">Alles eingeplant. Neue Clips in einem Job freigeben.</div>}
           {unplanned.map((c) => (
@@ -211,7 +252,7 @@ export default function ContentCalendar({ posts, unplanned, jobName, accounts, d
               title="Auf einen Tag ziehen"
             >
               <GripVertical size={14} className="grip" />
-              <img src={thumbUrl(c.job_id, c.clip_id)} alt="" loading="lazy" onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
+              <img src={thumbUrl(c.job_id, c.clip_id)} alt="" loading="lazy" draggable={false} onError={(e) => (e.currentTarget.style.visibility = "hidden")} />
               <div className="unplanned-text">
                 <span className="ellipsis2">{c.title || `Clip ${c.clip_id}`}</span>
                 <span className="muted small ellipsis">{jobName[c.job_id] || c.job_id}{c.duration ? ` · ${Math.round(c.duration)} s` : ""}</span>
@@ -219,7 +260,7 @@ export default function ContentCalendar({ posts, unplanned, jobName, accounts, d
               <button
                 className="icon-btn sm"
                 title="Termin wählen"
-                onClick={() => setDraft({ clip: c, date: dateKey(addDays(today, 1)), time: defaultTime, platforms: defaultPlatforms(accounts) })}
+                onClick={() => plan(c, dateKey(addDays(today, 1)))}
               >
                 <CalendarPlus size={14} />
               </button>
@@ -228,26 +269,23 @@ export default function ContentCalendar({ posts, unplanned, jobName, accounts, d
         </div>
       </aside>
 
-      {openPost && (
+      {opened && (
         <PostDialog
-          key={`${openPost.id}-${openPost.confirm ? 1 : 0}`}
-          post={posts.find((p) => p.id === openPost.id)}
-          startConfirm={!!openPost.confirm}
+          key={openPost.id}
+          startWhen={openPost.when}
+          more={((p) => { const c = p && clips.find((x) => x.job_id === p.job_id && x.clip_id === p.clip_id); return c && connected.some((x) => x !== p.platform && !c.taken.includes(x)) ? c : null; })(opened)}
+          onMore={(c, date) => { closePost(); plan(c, date); }}
+          post={opened}
           accounts={accounts}
           jobName={jobName}
           act={act}
-          onClose={() => setOpenPost(null)}
+          onClose={closePost}
         />
       )}
       {draft && <PlanDialog draft={draft} setDraft={setDraft} accounts={accounts} act={act} jobName={jobName} />}
     </div>
   );
 }
-
-const defaultPlatforms = (accounts) => {
-  const connected = PLATFORM_IDS.filter((p) => accounts?.[p]?.connected);
-  return connected.length ? connected : ["youtube"];
-};
 
 function PostItem({ post, big, accounts, onOpen, onRemove, onDragStart, onDragEnd }) {
   const movable = editable(post, accounts);
@@ -282,14 +320,25 @@ function PostItem({ post, big, accounts, onOpen, onRemove, onDragStart, onDragEn
   );
 }
 
-function PostDialog({ post, accounts, startConfirm, jobName, act, onClose }) {
-  const [when, setWhen] = useState(post ? toLocalInput(post.scheduled_at) : "");
-  const [confirm, setConfirm] = useState(startConfirm);
+const askRemove = (post) => ask({
+  title: "Termin entfernen?", ok: "Termin entfernen", cancel: "Behalten", danger: true,
+  text: `„${post.title || `Clip ${post.clip_id}`}“, ${new Date(post.scheduled_at).toLocaleString("de-DE", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })} Uhr auf ${PLATFORM_NAME[post.platform]}. ${isRemoteYt(post)
+    ? "Das Video bleibt privat in YouTube Studio und wird nicht veröffentlicht." : "Es wird nichts hochgeladen."}`,
+});
+
+function PostDialog({ post, accounts, startWhen, more, onMore, jobName, act, onClose }) {
+  const [when, setWhen] = useState(startWhen || (post ? toLocalInput(post.scheduled_at) : ""));
+  const [error, setError] = useState(null);
   if (!post) return null;
   const movable = editable(post, accounts);
   const remote = isRemoteYt(post);
   const studio = post.platform === "youtube" && post.remote_id ? `https://studio.youtube.com/video/${post.remote_id}/edit` : null;
-  const run = (fn, ok) => act(async () => { await fn(); onClose(); }, ok);
+  const run = async (fn, ok) => {
+    setError(null);
+    const failed = await act(fn, ok, true);
+    if (failed) setError(failed); else onClose();
+  };
+  const dayOf = dateKey(new Date(Math.max(new Date(post.scheduled_at), Date.now())));
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal publish" onClick={(e) => e.stopPropagation()}>
@@ -313,7 +362,7 @@ function PostDialog({ post, accounts, startConfirm, jobName, act, onClose }) {
             </div>
             {post.error && <div className="error-text small">{post.error}</div>}
             <FolgeOffen post={post} act={act} />
-            {movable && !confirm && (
+            {movable && (
               <div className="field">
                 <span>Termin</span>
                 <div className="inline-form" style={{ marginTop: 0 }}>
@@ -331,38 +380,26 @@ function PostDialog({ post, accounts, startConfirm, jobName, act, onClose }) {
                 Alternativ direkt in YouTube Studio ändern.
               </div>
             )}
-            {!movable && !remote && !["veröffentlicht", "abgebrochen"].includes(post.status) && (
+            {post.status === "im tiktok-postfach" && <div className="muted small">Der Entwurf liegt in deiner TikTok-App im Postfach. Dort Text einfügen und veröffentlichen.</div>}
+            {["lädt hoch", "wird verarbeitet"].includes(post.status) && (
               <div className="muted small">Wird gerade hochgeladen bzw. verarbeitet – bitte kurz warten.</div>
             )}
           </div>
         </div>
 
-        {confirm ? (
-          <div className="confirm-box">
-            <div>
-              <strong>Termin entfernen?</strong>
-              <p className="muted small">
-                {remote
-                  ? "Der Termin bei YouTube wird zurückgenommen. Das Video bleibt privat in YouTube Studio und wird nicht veröffentlicht. Der Clip landet wieder unter „Nicht eingeplant“."
-                  : "Der Termin wird gelöscht, nichts wird hochgeladen. Der Clip landet wieder unter „Nicht eingeplant“."}
-              </p>
-            </div>
-            <div className="actions-end">
-              <button className="btn ghost" onClick={() => (startConfirm ? onClose() : setConfirm(false))}>Behalten</button>
-              <button className="btn destructive" onClick={() => run(() => api.cancelPost(post.id), "Termin entfernt.")}><Trash2 size={14} />Ja, entfernen</button>
-            </div>
-          </div>
-        ) : (
-          <div className="actions-end">
-            {movable && <button className="btn danger push-left" onClick={() => setConfirm(true)}><Trash2 size={14} />Termin entfernen</button>}
-            <a className="btn ghost" href={`#/job/${encodeURIComponent(post.job_id)}`}>Zum Job</a>
-            {studio && <a className="btn ghost" href={studio} target="_blank" rel="noreferrer"><ExternalLink size={14} />YouTube Studio</a>}
-            {post.url && !studio && <a className="btn ghost" href={post.url} target="_blank" rel="noreferrer"><ExternalLink size={14} />Öffnen</a>}
-            {MOVABLE.includes(post.status) && (
-              <button className="btn primary" onClick={() => run(() => api.retryPost(post.id, true), "Wird jetzt hochgeladen.")}><Send size={14} />Jetzt hochladen</button>
-            )}
-          </div>
-        )}
+        {error && <div className="banner error">{error}</div>}
+        <div className="actions-end">
+          {movable && <button className="btn danger push-left" onClick={async () => { if (await askRemove(post)) run(() => api.cancelPost(post.id), "Termin entfernt."); }}><Trash2 size={14} />Termin entfernen</button>}
+          {more && <button className="btn ghost" onClick={() => onMore(more, dayOf)}><CalendarPlus size={14} />Weitere Plattform</button>}
+          <a className="btn ghost" href={`#/job/${encodeURIComponent(post.job_id)}`}>Zum Job</a>
+          {studio && <a className="btn ghost" href={studio} target="_blank" rel="noreferrer"><ExternalLink size={14} />YouTube Studio</a>}
+          {post.url && !studio && <a className="btn ghost" href={post.url} target="_blank" rel="noreferrer"><ExternalLink size={14} />Öffnen</a>}
+          <TextKopieren post={post} />
+          <AlsEntwurf post={post} run={run} />
+          {MOVABLE.includes(post.status) && !post.error?.includes("unaudited_client") && (
+            <button className="btn primary" onClick={() => run(() => api.retryPost(post.id, true), "Wird jetzt hochgeladen.")}><Send size={14} />Jetzt hochladen</button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -370,12 +407,16 @@ function PostDialog({ post, accounts, startConfirm, jobName, act, onClose }) {
 
 function PlanDialog({ draft, setDraft, accounts, act, jobName }) {
   const { clip } = draft;
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
   const toggle = (p) => setDraft({ ...draft, platforms: draft.platforms.includes(p) ? draft.platforms.filter((x) => x !== p) : [...draft.platforms, p] });
-  const submit = () =>
-    act(async () => {
-      await api.createPost({ job_id: clip.job_id, clip_id: clip.clip_id, platforms: draft.platforms, scheduled_at: `${draft.date}T${draft.time}` });
-      setDraft(null);
-    }, "Eingeplant.");
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    const failed = await act(() => api.createPost({ job_id: clip.job_id, clip_id: clip.clip_id, platforms: draft.platforms, scheduled_at: `${draft.date}T${draft.time}` }), "Eingeplant.", true);
+    setBusy(false);
+    if (failed) setError(failed); else setDraft(null);
+  };
   return (
     <div className="modal-backdrop" onClick={() => setDraft(null)}>
       <div className="modal publish" onClick={(e) => e.stopPropagation()}>
@@ -391,23 +432,23 @@ function PlanDialog({ draft, setDraft, accounts, act, jobName }) {
           <div className="field"><span>Uhrzeit</span><TimePicker value={draft.time} onChange={(time) => setDraft({ ...draft, time })} /></div>
         </div>
         <div className="platform-pick">
-          {PLATFORM_IDS.map((p) => (
-            <label key={p} className={`platform-option ${draft.platforms.includes(p) ? "active" : ""}`}>
-              <input type="checkbox" checked={draft.platforms.includes(p)} onChange={() => toggle(p)} />
+          {PLATFORM_IDS.map((p) => [p, !accounts?.[p]?.connected || clip.taken.includes(p)]).map(([p, off]) => (
+            <label key={p} className={`platform-option ${draft.platforms.includes(p) ? "active" : ""} ${off ? "disabled" : ""}`}>
+              <input type="checkbox" disabled={off} checked={draft.platforms.includes(p)} onChange={() => toggle(p)} />
               <PlatformIcon platform={p} />
               <span>
                 {PLATFORM_NAME[p]}
-                <span className="muted small block">{accounts?.[p]?.connected ? "verbunden" : "nicht verbunden"}</span>
+                <span className="muted small block">{clip.taken.includes(p) ? "Schon eingeplant" : accounts?.[p]?.connected ? "Verbunden" : "Nicht verbunden"}</span>
               </span>
             </label>
           ))}
         </div>
-        <div className="hint">
-          YouTube: Das Video wird sofort hochgeladen und von YouTube zum Termin veröffentlicht. TikTok, Instagram und Facebook: Cadence lädt zum Termin hoch, PC und Cadence müssen dann laufen.
-        </div>
+        {draft.platforms.includes("tiktok") && <TikTokHinweis settings={accounts.settings.tiktok} />}
+        {draft.platforms.some((p) => p !== "youtube") && <p className="muted small">Zum Termin müssen PC und Cadence laufen.</p>}
+        {error && <div className="banner error">{error}</div>}
         <div className="actions-end">
           <button className="btn ghost" onClick={() => setDraft(null)}>Abbrechen</button>
-          <button className="btn primary" disabled={!draft.platforms.length || !draft.date || !draft.time} onClick={submit}><CalendarPlus size={14} />Einplanen</button>
+          <button className="btn primary" disabled={!draft.platforms.length || !draft.date || !draft.time || busy} onClick={submit}><CalendarPlus size={14} />Einplanen</button>
         </div>
       </div>
     </div>

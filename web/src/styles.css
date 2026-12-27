@@ -723,10 +723,11 @@ select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmln
 
 /* Kalender: Termin entfernen */
 .cal-item { position: relative; }
-.cal-x { position: absolute; top: 50%; right: 3px; transform: translateY(-50%); width: 18px; height: 18px; display: none; place-items: center; padding: 0; border: 1px solid var(--border-2); border-radius: 4px; background: var(--surface-2); color: var(--text-2); cursor: pointer; }
-.cal-item.big .cal-x { top: 6px; transform: none; }
+.cal-x { flex: none; margin-right: -3px; width: 18px; height: 18px; display: none; place-items: center; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-2); cursor: pointer; }
+.cal-item.big .cal-x { position: absolute; top: 4px; right: 2px; margin: 0; }
+.cal-item.big .cal-item-line { gap: 5px; }
 .cal-item:hover .cal-x, .cal-item:focus-visible .cal-x { display: grid; }
-.cal-x:hover { color: #fca5a5; border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.12); }
+.cal-x:hover { color: #fca5a5; background: rgba(239, 68, 68, 0.18); }
 .cal-item:focus-visible { outline: none; box-shadow: var(--ring); }
 .cal-side { transition: border-color 0.12s, background 0.12s; }
 .cal-side.drop-ready { border-style: dashed; border-color: var(--border-2); }
@@ -1957,3 +1958,19 @@ button.clip-note { border: 0; background: none; color: var(--text-2); font: inhe
 .an-src { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 26px; padding: 16px 14px; border-top: 1px solid var(--border); } .an-src > div { display: grid; gap: 10px; align-content: start; min-width: 0; }
 .an-mehr { margin-top: 12px; }
 @media (max-width: 1000px) { .an-src { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------------- Speicher (Einstellungen) ---------------- */
+.path-line { overflow-wrap: anywhere; }
+.store { display: flex; flex-direction: column; gap: 12px; }
+.store-sum { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; } .store-sum strong { font-size: 22px; font-weight: 600; }
+.store-bar { display: flex; gap: 2px; height: 10px; } .store-bar i { flex: 1 1 0; min-width: 4px; border-radius: 2px; }
+.store-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 24px; list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.store-kinds li { display: flex; align-items: center; gap: 8px; } .store-kinds li i { width: 8px; height: 8px; border-radius: 2px; flex: none; } .store-kinds li span { margin-left: auto; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.store i.videos { background: #3987e5; } .store i.shorts { background: #d95926; } .store i.material { background: #199e70; } .store i.modelle { background: #c98500; } .store i.rest { background: #6b7280; }
+.store-videos { list-style: none; margin: 0; padding: 0; } .store-videos li { display: flex; align-items: center; gap: 14px; padding: 9px 0; border-top: 1px solid var(--border); } .store-videos li:first-child { border-top: 0; }
+.store-videos li > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; font-size: 13px; } .store-size { font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.store-move { display: flex; flex-direction: column; gap: 12px; }
+.store-plan { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; border: 1px solid var(--border-2); border-radius: var(--r); } .store-plan > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; } .store-plan > span { flex: none; }
+.store-lock { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; padding: 24px; background: var(--bg); overflow-y: auto; }
+.store-lock > .card { width: min(560px, 100%); padding: 24px; display: flex; flex-direction: column; gap: 14px; } .store-lock h2 { display: flex; align-items: center; gap: 10px; font-size: 18px; } .store-lock .btn { align-self: flex-start; }
+.cal-missing { align-self: stretch; } .cal-missing button { flex: 1; justify-content: center; padding-inline: 6px; } .cal-missing button:first-child { flex: 2; white-space: nowrap; }

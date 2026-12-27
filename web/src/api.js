@@ -12,6 +12,7 @@ async function request(method, url, body) {
     // Server liefert die Seite statt Daten: läuft noch eine ältere Version
     throw new Error("Der laufende Server ist veraltet – bitte Cadence neu starten.");
   }
+  if (res.headers.get("x-speicher")) window.dispatchEvent(new Event("speicher-gesperrt")); // Umzug läuft oder Festplatte fehlt: SpeicherSperre übernimmt
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -81,6 +82,15 @@ export const api = {
   kiSetup: (name) => request("POST", `/api/ki/${name}/einrichten`),
   gpu: () => request("GET", "/api/gpu"),
   gpuDownload: () => request("POST", "/api/gpu/download"),
+  speicher: () => request("GET", "/api/speicher"),
+  speicherKurz: () => request("GET", "/api/speicher/kurz"),
+  speicherPruefen: (ordner) => request("POST", "/api/speicher/pruefen", { ordner }),
+  speicherUmziehen: (ordner) => request("POST", "/api/speicher/umziehen", { ordner }),
+  speicherAbbrechen: () => request("POST", "/api/speicher/abbrechen"),
+  speicherAufraeumen: () => request("POST", "/api/speicher/aufraeumen"),
+  speicherStandard: () => request("POST", "/api/speicher/standard"),
+  speicherNeustart: () => request("POST", "/api/speicher/neustart"),
+  speicherVideoLoeschen: (datei) => request("POST", "/api/speicher/video/loeschen", { datei }),
   update: (suchen) => request("GET", `/api/update${suchen ? "?suchen=true" : ""}`),
   updateDownload: () => request("POST", "/api/update/download"),
   updateInstall: () => request("POST", "/api/update/install"),

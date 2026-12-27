@@ -57,14 +57,16 @@ Testnutzer-Liste. Lösung (eine von beiden):
    - **Content Posting API**, dort **Direct Post** einschalten.
 4. Scopes: `user.info.basic`, `video.publish`, `video.upload`.
 5. App zur Prüfung einreichen („Submit for review“), damit Login und Scopes freigeschaltet werden.
-6. **Client Key** und **Client Secret** in Cadence unter **Konten → TikTok** eintragen und
+6. **Client Key** und **Client Secret** in Cadence unter **Einstellungen → TikTok** eintragen und
    **Verbinden** klicken.
 
 **Gut zu wissen:**
-- **Ohne Content-Posting-Audit sind Direkt-Posts nur für dich sichtbar** („Nur ich“ bzw.
-  `SELF_ONLY`). Das Audit beantragst du im Entwicklerportal unter Content Posting API. Danach kannst
-  du unter „Konten“ die Sichtbarkeit „Öffentlich“ wählen.
-- Alternative ohne Audit: Unter „Konten“ die Art des Uploads auf **„Als Entwurf ins
+- **Ohne Content-Posting-Audit nimmt TikTok Direkt-Posts nur an, wenn dein TikTok-Konto auf „privat“
+  steht** und die Sichtbarkeit „Nur ich“ (`SELF_ONLY`) ist. Bei einem öffentlichen Konto kommt der Fehler
+  `unaudited_client_can_only_post_to_private_accounts`. Das Audit ist für Apps mit
+  breitem Publikum gedacht. Werkzeuge nur für die eigenen Konten lehnt TikTok laut seinen
+  [Richtlinien](https://developers.tiktok.com/doc/content-sharing-guidelines) ab.
+- Der Weg für öffentliche Konten: Unter **Einstellungen → TikTok** die Art des Uploads auf **„Als Entwurf ins
   TikTok-Postfach“** stellen. Das Video landet dann in deiner TikTok-App, und du postest es dort mit
   einem Tipp öffentlich. Höchstens 5 offene Entwürfe pro 24 Stunden.
 - **TikTok kennt keine Planung über die API.** Cadence lädt zum Termin hoch, also müssen
@@ -72,10 +74,8 @@ Testnutzer-Liste. Lösung (eine von beiden):
   „verpasst“ markiert statt verspätet gepostet.
 - Der Login hält 180 Tage und wird automatisch verlängert.
 
-**Ungeprüft:** Der Token-Endpunkt von TikTok und die Regeln für Dateien über 64 MB stammen nicht
-aus der aktuellen Dokumentation, weil diese Seiten bei der Entwicklung nicht abrufbar waren. Normale
-Shorts liegen deutlich unter 64 MB. Klappt der erste Login nicht, steht die Fehlermeldung unter
-„Konten“ oben im roten Kasten.
+Klappt der Login nicht, steht die Fehlermeldung in den Einstellungen oben im roten Kasten. Lehnt TikTok einen Post ab, steht der
+Grund am Termin in der Planung.
 
 ## Instagram und Facebook (einmal für beide)
 

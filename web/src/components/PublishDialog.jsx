@@ -4,6 +4,7 @@ import { api, clipDownload, toLocalInput } from "../api.js";
 import { PostTexte } from "./PostTexte.jsx";
 import { PLATFORM_IDS, PLATFORMS, PlatformIcon } from "./Status.jsx";
 import { DateTimePicker } from "./Pickers.jsx";
+import TikTokHinweis from "./TikTokHinweis.jsx";
 
 function nextSlot() {
   const d = new Date();
@@ -25,6 +26,8 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
       setAccounts(a);
       setPlatforms(Object.fromEntries(PLATFORM_IDS.map((p) => [p, !!a[p]?.connected && (a.settings.schedule.platforms?.includes(p) ?? true)])));
     }).catch((e) => setError(e.message));
+  }, []); // nur einmal: onClose ist bei jeder Aktualisierung der Seite neu, das setzte sonst die Haken zurück
+  useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -36,7 +39,6 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
   const set = accounts?.settings;
   const hinweise = [
     chosen.includes("youtube") && set.youtube.privacy !== "public" && `YouTube: ${set.youtube.privacy === "private" ? "privat" : "nicht gelistet"}.`,
-    chosen.includes("tiktok") && (set.tiktok.mode === "inbox" ? "TikTok: kommt als Entwurf ins Postfach, den Text dort einfügen." : set.tiktok.privacy === "SELF_ONLY" && "TikTok: nur für dich sichtbar."),
   ].filter(Boolean);
 
   const submit = async () => {
@@ -95,6 +97,7 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
 
             <PostTexte job={job} clip={clip} only={chosen} />
             {hinweise.length > 0 && <p className="muted small">{hinweise.join(" ")}</p>}
+            {chosen.includes("tiktok") && <TikTokHinweis settings={set.tiktok} />}
             {mode === "later" && chosen.some((p) => p !== "youtube") && <p className="muted small">Zum Termin müssen PC und Cadence laufen.</p>}
 
             {error && <div className="banner error">{error}</div>}

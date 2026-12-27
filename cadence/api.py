@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.requests import ClientDisconnect
 
-from . import __version__, accounts, config, folge, lernen, livelog, meta, tiktok, youtube
+from . import __version__, accounts, config, folge, lernen, livelog, meta, speicher, tiktok, youtube
 from . import llm as llm_mod
 from .jobs import JobError, JobManager
 from .posts import PostError, PostManager
@@ -76,6 +76,7 @@ class MediaInPieces:
 
 
 app.add_middleware(MediaInPieces)
+app.add_middleware(speicher.Sperre)
 app.add_middleware(livelog.Requests)
 
 
@@ -112,8 +113,17 @@ def jobs() -> JobManager:
     return manager
 
 
+_bereit = False
+
+
 @app.on_event("startup")
 def _startup() -> None:
+    """Datenordner öffnen. Fehlt die externe Festplatte, geschieht das erst, wenn sie wieder da ist (siehe /api/speicher/kurz)."""
+    global _bereit
+    if _bereit or speicher.fehlt(sofort=True):
+        return
+    _bereit = True
+    speicher.beim_start()
     jobs()
     posts()
     projects()
@@ -948,15 +958,23 @@ AUDIO_EXT = {".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aac"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 
 
+def _free(path: str) -> int | None:
+    try:
+        return shutil.disk_usage(path).free
+    except OSError:   # leeres Kartenlaufwerk, gesperrte Festplatte
+        return None
+
+
 @app.get("/api/browse")
 def browse(path: str | None = None, audio: bool = False, images: bool = False):
     """Lokale Ordner und Videos auflisten, damit große Dateien nicht hochgeladen werden müssen."""
     if not path:
-        roots = [f"{d}:\\" for d in string.ascii_uppercase if Path(f"{d}:\\").exists()] if os.name == "nt" else ["/"]
+        roots = [f"{d}:\\" for d in string.ascii_uppercase if Path(f"{d}:\\").exists()] if os.name == "nt" else \
+            ["/", *(str(p) for base in ("/media", "/run/media") for p in sorted(Path(base).glob("*/*")) if os.path.ismount(p))]
         home = Path.home()
         quick = [p for p in (home / "Videos", home / "Music", home / "Pictures", home / "Downloads", home / "Desktop", home / "Documents") if p.exists()]
         return {"path": None, "parent": None,
-                "dirs": [{"name": str(p), "path": str(p)} for p in quick + [Path(r) for r in roots]], "files": []}
+                "dirs": [{"name": str(p), "path": str(p)} for p in quick] + [{"name": r, "path": r, "laufwerk": True, "frei": _free(r)} for r in roots], "files": []}
     p = Path(path)
     if not p.is_dir():
         raise HTTPException(404, "Ordner nicht gefunden")
@@ -2057,6 +2075,81 @@ def ki_setup(name: str):
     return llm_mod.setup(name)
 
 
+# ---------------------------------------------------------------- Speicherort (cadence/speicher.py)
+
+class SpeicherIn(BaseModel):
+    ordner: str | None = None    # leer = Standardordner
+
+
+class DateiIn(BaseModel):
+    datei: str
+
+
+def _speicher(fn, *args):
+    try:
+        return fn(*args)
+    except (speicher.SpeicherError, OSError) as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/speicher")
+def storage_status():
+    if speicher.gesperrt():
+        return speicher.kurz()
+    return {**speicher.status(jobs().list_jobs()), "busy": _busy()}
+
+
+@app.get("/api/speicher/kurz")
+def storage_short():
+    from . import patch
+
+    patch.confirm()   # /api/config ist bei fehlender Festplatte gesperrt
+    if not speicher.fehlt(sofort=True):
+        _startup()   # die Festplatte ist erst nach dem Start dazugekommen
+    return speicher.kurz()
+
+
+@app.post("/api/speicher/pruefen")
+def storage_check(body: SpeicherIn):
+    return _speicher(speicher.pruefen, body.ordner, [] if speicher.fehlt() else jobs().list_jobs())
+
+
+@app.post("/api/speicher/umziehen")
+def storage_move(body: SpeicherIn):
+    return _speicher(speicher.umziehen, body.ordner, lambda: jobs().list_jobs(), _busy)
+
+
+@app.post("/api/speicher/abbrechen")
+def storage_cancel():
+    speicher.abbrechen()
+    return speicher.kurz()
+
+
+@app.post("/api/speicher/aufraeumen")
+def storage_cleanup():
+    return _speicher(speicher.aufraeumen)
+
+
+@app.post("/api/speicher/standard")
+def storage_default():
+    return _speicher(speicher.standard)
+
+
+@app.post("/api/speicher/neustart")
+def storage_restart():
+    return _speicher(speicher.neu_starten)
+
+
+@app.post("/api/speicher/video/loeschen")
+def storage_delete_video(body: DateiIn):
+    if speicher.gesperrt():
+        raise HTTPException(503, "Der Speicherort ist gerade gesperrt.")
+    if busy := _busy():   # ein laufender Job könnte das Video gerade lesen, ein Download es schreiben
+        raise HTTPException(400, f"Cadence arbeitet noch ({', '.join(busy)}). Bitte warten, bis alles fertig ist.")
+    _speicher(speicher.video_loeschen, body.datei)
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- Updates (cadence/update.py)
 
 class UpdateTokenIn(BaseModel):
@@ -2073,8 +2166,12 @@ def _busy() -> list[str]:
         out.append("ein Short-Video ist in Arbeit")
     if any(p["status"] in projects_mod.RUNNING for p in projects().list()):
         out.append("ein Long-Form-Video ist in Arbeit")
-    if any(p["status"] == posts_mod.UPLOADING for p in posts().list()):
+    if jobs().nebenbei:
+        out.append("die KI arbeitet an einem Clip")
+    if posts().current or any(p["status"] == posts_mod.UPLOADING for p in posts().list()):
         out.append("ein Post wird hochgeladen")
+    if lernen.status()["running"]:
+        out.append("die Kanal-Analyse läuft")
     if any(d["status"] not in ("fertig", "fehler") for d in list(downloads.items.values())) or gpu.loading():
         out.append("ein Download läuft")
     return out

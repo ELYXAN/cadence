@@ -137,7 +137,7 @@ DEFAULT_KEYS = {"shorts": "style_id", "long": "style_id_long"}
 
 
 def default_style_id(kind: str = "shorts") -> str | None:
-    data = accounts.read_json(config.DATA_DIR / "settings.json", {}) or {}
+    data = accounts.read_json(accounts.SETTINGS_FILE, {}) or {}
     key = DEFAULT_KEYS.get(kind, "style_id")
     if key not in data:  # früher gab es nur einen Standard für alles – der gilt weiter, bis einer gesetzt wird
         key = "style_id"
@@ -149,9 +149,9 @@ def defaults() -> dict:
 
 
 def set_default(style_id: str | None, kind: str = "shorts") -> None:
-    data = accounts.read_json(config.DATA_DIR / "settings.json", {}) or {}
+    data = accounts.read_json(accounts.SETTINGS_FILE, {}) or {}
     data[DEFAULT_KEYS.get(kind, "style_id")] = style_id
-    accounts.write_json(config.DATA_DIR / "settings.json", data)
+    accounts.write_json(accounts.SETTINGS_FILE, data)
 
 
 def clean_cut(c: dict) -> dict:
