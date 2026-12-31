@@ -253,7 +253,7 @@ class JobManager:
 
     @_nebenbei("Sucht Ähms")
     def find_fillers(self, job_id: str, clip_id: int) -> dict:
-        """Clip auf Ähms, Füllwörter und Doppler abhören. Ähms werden gleich geschnitten; frühere Entscheidungen bleiben."""
+        """Clip auf Ähms, Füllwörter und Doppler abhören. Ähms und Neuansätze werden gleich geschnitten; frühere Entscheidungen bleiben."""
         from . import fuellwoerter
         from .transcribe import all_words
         d = self.job_dir(job_id)
@@ -278,20 +278,26 @@ class JobManager:
     def suggest_cut(self, job_id: str, clip_id: int, only_overlays: bool = False, melden=None) -> dict:
         """KI-Feinschnitt: Satzteile streichen, dann Einblendungen und Zooms im Takt (feinschnitt.py). Ersetzt frühere Vorschläge.
         only_overlays: Schnitte bleiben, wie sie sind. melden(teil): Aufruf aus _run_auto, meldet dort „kuerzen“ und „zooms“."""
-        from . import bildplatz, feinschnitt, look, preview, render
+        from . import bildplatz, feinschnitt, fuellwoerter, look, preview, render
         from .transcribe import all_words
         d = self.job_dir(job_id)
         meta = self._read_meta(d)
         clip = self._clip(d, clip_id)
         if self.current == job_id and not melden:  # sonst ist es der Job selbst
             raise JobError("Der Job arbeitet gerade. Bitte warten, bis er fertig ist.")
+        if clip.get("fueller") is None and not only_overlays and not melden:   # im Auto-Modus schon erledigt
+            try:
+                self.find_fillers(job_id, clip_id)   # Ähms und doppelt Gesprochenes, das im Transkript meist fehlt
+                clip = self._clip(d, clip_id)
+            except JobError as exc:
+                self._log(job_id, f"Feinschnitt #{clip_id}: {exc} Weiter ohne diesen Schritt.")
         try:
             eff = look.effective(d, meta, clip)
             words, llm_cfg = all_words(json.loads((d / "transcript.json").read_text(encoding="utf-8"))), {"backend": meta.get("backend") or "abo", "model": meta.get("llm_model")}
             old = clip.get("feinschnitt")
             if melden:
                 melden("kuerzen")
-            res = (old or feinschnitt.clean({"start": clip["start"], "end": clip["end"]})) if only_overlays else feinschnitt.suggest(Path(meta["video"]), clip, words, **llm_cfg,
+            res = (old or feinschnitt.clean({"start": clip["start"], "end": clip["end"]})) if only_overlays else feinschnitt.suggest(Path(meta["video"]), clip, fuellwoerter.words_for(clip, words), **llm_cfg,
                                       track=meta.get("render_track") if meta.get("render_track") is not None else meta.get("analysis_track"),
                                       log=lambda m: self._log(job_id, m))
             if melden:

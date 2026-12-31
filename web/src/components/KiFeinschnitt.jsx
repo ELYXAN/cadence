@@ -48,7 +48,7 @@ export default function KiFeinschnitt({ job, clip, pv, locked, save, reload, set
         <button className="btn sm ghost" disabled={locked} onClick={() => start(false)} title="Schnitte, Texte und Zooms neu vorschlagen lassen"><RefreshCw size={13} />Neu</button>
       </div>)}>
       {busy ? <div className="fein-busy"><Loader2 size={16} className="spin" /><span>{busy === "bild" ? "Setzt Texte und Zooms neu …" : "Schneidet, prüft und setzt Texte …"}<span className="muted small block">Dauert bis zu einer Minute</span></span></div>
-        : !ran ? <button className="btn primary block" disabled={locked} onClick={() => start(false)} title="Streicht zähe Stellen und setzt Texte und Zooms"><WandSparkles size={15} />Clip straffen lassen</button>
+        : !ran ? <button className="btn primary block" disabled={locked} onClick={() => start(false)} title="Streicht Ähms, doppelt Gesprochenes und zähe Stellen und setzt Texte und Zooms"><WandSparkles size={15} />Clip straffen lassen</button>
           : <p className="small" title={data.fazit || undefined}>{result || "Nichts geändert, der Clip war schon dicht."}</p>}
       {moved && !busy && <p className="small warn-text">Der Ausschnitt hat sich geändert. Lass am besten neu vorschlagen.</p>}
       {items.length > 0 && !busy && (

@@ -4,11 +4,11 @@ import { api, sourceUrl } from "../api.js";
 import { toast } from "../toast.js";
 import { Block, Fold } from "./Panel.jsx";
 
-// Ähms, Füllwörter und doppelte Wörter herausschneiden (Backend: cadence/fuellwoerter.py). Klick auf einen Fund schaltet den Schnitt um.
+// Ähms, Füllwörter und doppelt Gesprochenes herausschneiden (Backend: cadence/fuellwoerter.py). Klick auf einen Fund schaltet den Schnitt um.
 
 const GROUPS = [
   ["laut", "Ähms", "werden automatisch geschnitten"],
-  ["doppelt", "Doppelte Wörter", "nur, wenn du sie anklickst"],
+  ["doppelt", "Doppelt gesprochen", "zweimal angesetzte Sätze werden automatisch geschnitten, der Rest nur, wenn du ihn anklickst"],
   ["wort", "Füllwörter", "nur, wenn du sie anklickst, denn sie können zum Satz gehören"],
 ];
 
@@ -57,7 +57,7 @@ export default function Fuellwoerter({ job, clip, locked, onSaved }) {
   const sec = on.reduce((s, i) => s + i.end - i.start, 0);
   const wider = data && (clip.start < data.start - 0.5 || clip.end > data.end + 0.5);
   return (
-    <Block title="Ähms und Füllwörter" action={<button className={`btn sm ${data ? "ghost" : ""}`} disabled={busy || locked} onClick={find} title="Hört den Clip ab, schneidet Ähms heraus und zeigt Füllwörter zur Auswahl">
+    <Block title="Ähms und Füllwörter" action={<button className={`btn sm ${data ? "ghost" : ""}`} disabled={busy || locked} onClick={find} title="Hört den Clip ab, schneidet Ähms und zweimal angesetzte Sätze heraus und zeigt Füllwörter zur Auswahl">
       {busy ? <Loader2 size={13} className="spin" /> : data ? <RefreshCw size={13} /> : <AudioLines size={13} />}{busy ? "Hört ab …" : data ? "Neu" : "Herausschneiden"}</button>}>
       {data && <p className="small">{on.length ? `${on.length} ${on.length === 1 ? "Stelle" : "Stellen"} raus · ${sec.toFixed(1).replace(".", ",")} s gekürzt` : items.length ? "Nichts herausgeschnitten." : "Keine gefunden."}</p>}
       {wider && <span className="small warn-text">Der Clip ist jetzt länger als der abgehörte Teil. Such bitte neu.</span>}

@@ -269,7 +269,7 @@ function Timeline({ data, dur, subs, sel, locked, cb, head, zoomer }) {
             );
             return <button key={id} data-cut={id} className={`tl-seam ${c.art} ${len < 0.02 ? "bare" : ""} ${on ? "sel" : ""}`} style={{ left: c.o * pps }}
               onPointerDown={(e) => e.stopPropagation()} onClick={() => cb.current.openCut(c)}
-              title={`${{ ki: "Von der KI gestrichen", wort: "Füllwort geschnitten", pause: "Pause geschnitten", hand: "Eigener Schnitt" }[c.art]}${len >= 0.02 ? ` (${sec(len)})` : ""}. Klicken zum Nachstellen.`}>{c.art === "ki" && <Scissors size={10} />}</button>;
+              title={`${{ ki: "Von der KI gestrichen", wort: "Füllwort oder Doppler geschnitten", pause: "Pause geschnitten", hand: "Eigener Schnitt" }[c.art]}${len >= 0.02 ? ` (${sec(len)})` : ""}. Klicken zum Nachstellen.`}>{c.art === "ki" && <Scissors size={10} />}</button>;
           })}
           {outro > 0 && <div className="tl-piece outro" style={{ left: total * pps, width: outro * pps }} />}
         </>, { title: `Video mit ${jumps} Schnitten` })}

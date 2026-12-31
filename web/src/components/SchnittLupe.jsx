@@ -9,7 +9,7 @@ import { toast } from "../toast.js";
 const BACK = 1.1, REACH = 0.8; // sichtbare Sekunden im behaltenen bzw. geschnittenen Teil
 const H = 62;
 const LEAD = 1.2; // so weit vor dem Schnitt steht der Abspielkopf nach einer Korrektur
-const NAMES = { ki: "Schnitt der KI", wort: "Füllwort", pause: "Pause", hand: "Eigener Schnitt" };
+const NAMES = { ki: "Schnitt der KI", wort: "Füllwort oder Doppler", pause: "Pause", hand: "Eigener Schnitt" };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const ms = (s) => `${s > 0 ? "+" : "−"}${Math.round(Math.abs(s) * 1000)} ms`;
 

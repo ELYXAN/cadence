@@ -230,7 +230,8 @@ Text oben im Bild (Caption): {caption}
 Gesprochener Text, jedes Wort mit seiner Nummer davor, Zeilen mit Sekunde im Clip:
 {text}
 
-Nenne unter „schnitte“ Satzteile, die raus können: Wiederholungen, Abschweifungen, zähe Einleitungen, Ausklang nach der Pointe, Gerede ohne Bedeutung für die Geschichte.
+Nenne unter „schnitte“ Satzteile, die raus können: Wiederholungen, abgebrochene Anläufe (jemand setzt denselben Satz neu an: der erste
+Anlauf fliegt raus, der letzte bleibt), Abschweifungen, zähe Einleitungen, Ausklang nach der Pointe, Gerede ohne Bedeutung für die Geschichte.
 - Streiche ganze Sätze oder ganze Satzteile, mindestens {min_words} Wörter, nie einzelne Wörter. Was vor und nach dem Schnitt steht, muss zusammen ein
   richtiger, natürlich klingender Satz sein. Lies es dir so durch, wie es danach klingt.
 - Der Sinn darf sich nicht verschieben: keine Verneinung, Einschränkung, Bedingung, Quelle oder Ironie streichen, die eine Aussage erst richtig macht.
