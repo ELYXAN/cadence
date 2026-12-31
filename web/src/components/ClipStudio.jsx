@@ -653,7 +653,7 @@ function StudioInner({ job, clip, clips, posts, running, step, setStep, reload }
 
       {preview && <SourcePreview job={job} clip={clip} onClose={() => setPreview(false)} />}
       {publishing && (
-        <PublishDialog job={job} clip={clip} existing={clipPosts} onClose={() => setPublishing(false)}
+        <PublishDialog job={job} clip={clip} existing={clipPosts} onClose={() => setPublishing(false)} onChanged={reload}
           onDone={() => { setPublishing(false); toast("Veröffentlichung eingeplant"); reload(); }} />
       )}
     </div>

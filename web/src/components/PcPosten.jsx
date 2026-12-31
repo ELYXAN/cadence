@@ -37,6 +37,12 @@ function Dialog({ jobId, clipId, title, text, onClose, onDone }) {
   const [when, setWhen] = useState(() => { const d = new Date(Date.now() + 86400_000); d.setHours(18, 0, 0, 0); return toLocalInput(d); });
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  // Escape schließt nur dieses Fenster, nicht auch das Einplanen-Fenster dahinter
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
   const copy = () => navigator.clipboard.writeText(text).then(() => toast("Text kopiert"), () => toast("Kopieren ging nicht", "bad"));
   const save = async () => {
     setBusy(true);

@@ -162,6 +162,7 @@ export default function JobView({ jobId, onChange }) {
           clip={publishing}
           existing={posts.filter((p) => p.clip_id === publishing.id)}
           onClose={() => setPublishing(null)}
+          onChanged={load}
           onDone={() => { setPublishing(null); toast("Veröffentlichung eingeplant"); load(); }}
         />
       )}

@@ -15,7 +15,7 @@ function nextSlot() {
   return d;
 }
 
-export default function PublishDialog({ job, clip, existing, onClose, onDone }) {
+export default function PublishDialog({ job, clip, existing, onClose, onDone, onChanged }) {
   const [accounts, setAccounts] = useState(null);
   const [platforms, setPlatforms] = useState({});
   const [mode, setMode] = useState("later");
@@ -104,7 +104,7 @@ export default function PublishDialog({ job, clip, existing, onClose, onDone }) 
 
             {error && <div className="banner error">{error}</div>}
             <div className="actions-end">
-              {(!taken.has("tiktok") || existing.some((p) => p.platform === "tiktok" && canPostHere(p))) && <PcPosten jobId={job.id} clipId={clip.id} title={clip.title} onDone={onClose} className="btn push-left" label="TikTok am PC posten" />}
+              {(!taken.has("tiktok") || existing.some((p) => p.platform === "tiktok" && canPostHere(p))) && <PcPosten jobId={job.id} clipId={clip.id} title={clip.title} onDone={onChanged} className="btn push-left" label="TikTok am PC posten" />}
               <button className="btn primary" disabled={!chosen.length || busy} onClick={submit}><Send size={16} />
                 {busy ? "…" : mode === "now" ? "Jetzt veröffentlichen" : "Einplanen"}
               </button>
